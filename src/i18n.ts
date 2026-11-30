@@ -479,7 +479,7 @@ Data directory: ~/.ocs (override with OCS_HOME). Language: OCS_LANG=en|zh.`,
   },
   doctorCodexQueueWindows: "`codex queue` is not used on Windows (no lsof to prove a task is live); Desktop tasks go through Desktop IPC below",
   doctorCodexQueueMissing:
-    "`codex queue` unavailable (no codex CLI on PATH, or too old): only ChatGPT Desktop IPC / cmux remain",
+    "`codex queue` unavailable (no codex CLI on PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, or too old): only ChatGPT Desktop IPC / cmux remain",
   doctorIpcOk: (path) => `Desktop IPC router socket available (${path})`,
   doctorIpcMissing: (path) => `Desktop IPC unavailable (${path} missing or wrong perms) — is ChatGPT Desktop running?`,
   doctorIpcPipeVerified: (path, pid, image) =>
@@ -897,7 +897,7 @@ ${lanMessages("zh").help}
   },
   doctorCodexQueueWindows: "Windows 上不走 `codex queue`（没有 lsof 证明任务活着）；Desktop 里的任务走下面的 Desktop IPC",
   doctorCodexQueueMissing:
-    "`codex queue` 不可用（PATH 上没有 codex，或版本过旧）：只剩 ChatGPT Desktop IPC / cmux",
+    "`codex queue` 不可用（PATH 和 ~/.local/bin、/opt/homebrew/bin、/usr/local/bin 里都没有 codex，或版本过旧）：只剩 ChatGPT Desktop IPC / cmux",
   doctorIpcOk: (path) => `Desktop IPC 路由 socket 存在（${path}）`,
   doctorIpcMissing: (path) => `Desktop IPC 不可用（${path} 缺失或权限不对）——ChatGPT Desktop 开着吗？`,
   doctorIpcPipeVerified: (path, pid, image) =>
