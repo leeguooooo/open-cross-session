@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import fs from "node:fs";
 import { closeSync, mkdirSync, openSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -237,6 +238,21 @@ describe("codex-queue：列不出时说清原因", () => {
 });
 
 describe("codex-queue：投递", () => {
+  // These fixtures cover hosts both with and without a CLI. Keep the two
+  // machine-wide fallback locations from picking up the developer's real CLI.
+  const access = fs.accessSync;
+  function isolateSystemCodex() {
+    return spyOn(fs, "accessSync").mockImplementation((path, mode) => {
+      if (path === "/opt/homebrew/bin/codex" || path === "/usr/local/bin/codex") {
+        throw new Error("codex is absent from the fixture's system directories");
+      }
+      return access(path, mode);
+    });
+  }
+  let systemAccess: ReturnType<typeof isolateSystemCodex>;
+  beforeEach(() => { systemAccess = isolateSystemCodex(); });
+  afterEach(() => { systemAccess.mockRestore(); });
+
   test("目标活着时才真的 queue，参数按 --thread/--message 传", () => {
     const rollout = rolloutFixture();
     const bin = fakeCodexBin();

@@ -18,7 +18,7 @@
 // 超时/信号杀死一律记 unknown-outcome：帧可能已写进 store（铁律 5，绝不重放）。
 
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import fs, { constants, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isCodexThreadId, listCodexRolloutFiles, codexSessionsRoot } from "./codex-sessions.ts";
 import { codexDaemonLoadedPid } from "./codex-daemon.ts";
@@ -74,7 +74,7 @@ export function resolveCodexBinary(env: NodeJS.ProcessEnv = process.env): string
   for (const dir of dirs) {
     const candidate = join(dir, "codex");
     try {
-      accessSync(candidate, constants.X_OK);
+      fs.accessSync(candidate, constants.X_OK);
       if (!statSync(candidate).isFile()) continue;
       return candidate;
     } catch {
