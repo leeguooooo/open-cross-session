@@ -35,6 +35,7 @@ import {
   discoverCodexDesktopOwners,
 } from "./codex-ipc.ts";
 import {
+  codexLanKey,
   codexSessionsRoot,
   formatCodexSessionLine,
   isCodexThreadId,
@@ -829,7 +830,7 @@ function lanDmSender(parsed: Parsed, from: string): LanDmSender {
       : owner.kind === "hermes" ? hermesIdentity(owner.id) : `${owner.kind}:${owner.kind === "opencode" ? owner.id : owner.id.toLowerCase()}`;
     return {
       display: name ?? id ?? from,
-      key: id ?? from,
+      key: owner.kind === "codex" ? codexLanKey(owner.id) : id ?? from,
       logFrom: from,
       identity: OCS_IDENTITY_RE.test(identity) ? identity : null,
     };

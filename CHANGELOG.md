@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Codex short addresses no longer collide for tasks opened around the same time (#93). Codex thread ids are UUIDv7, so their first 8 hex digits only change about once a minute, and `ocs who` showed near-identical addresses such as `codex-01a21b2c` / `codex-01a21b2b`. The short address shown by `ocs who`, `ocs whoami` and delivery output is now a hash of the full thread id, like OpenCode's `oc-<8hex>`. Old `codex-<8hex>` prefixes still resolve, and any address that matches more than one thread is still refused. LAN conversation channels are unchanged
+- When a DM goes to a Codex thread that has ended, the "parked" notice now says when the thread was last active (for example `last active 2026-10-14 15:11 (43 days ago)`), including threads whose rollout Codex has archived as `.jsonl.zst` (#93)
 - Codex sessions on a Mac are reachable over the LAN again when ChatGPT Desktop IPC is not available. The LAN daemon that `ocs lan up` starts through launchd only gets `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, so it could not find a `codex` installed in `~/.local/bin` (the official installer) or `/opt/homebrew/bin`, decided `codex queue` was unavailable, and parked every DM to a Desktop task in the inbox. ocs now also looks for `codex` in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` after `PATH`, and runs it by absolute path (#96). Liveness rules are unchanged: a thread still has to be proven live before anything is queued
 
 ## 0.9.25
