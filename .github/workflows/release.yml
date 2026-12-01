@@ -26,7 +26,7 @@ jobs:
             target: bun-darwin-x64
             asset: ocs-darwin-x64
           - os: ubuntu-latest
-            target: bun-linux-x64
+            target: bun-linux-x64-baseline
             asset: ocs-linux-x64
     runs-on: ${{ matrix.os }}
     # secrets 不能出现在步骤级 if 里（整个 workflow 会被拒、没有日志），提到 job 级 env。
