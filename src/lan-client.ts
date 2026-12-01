@@ -250,7 +250,7 @@ export type RemoteDmResult =
 export async function sendRemoteDm(
   peer: LanPeer,
   identity: LanIdentity,
-  payload: { from: string; from_key: string; to: string; body: string; lang: "en" | "zh"; noWake?: boolean },
+  payload: { from: string; from_key: string; to: string; body: string; lang: "en" | "zh"; noWake?: boolean; project?: string },
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<RemoteDmResult> {
   const conn = await connectPeer(peer, identity, env);
@@ -262,7 +262,9 @@ export async function sendRemoteDm(
   // New op: old receivers reject it before storing instead of ignoring a flag and waking.
   let raw: unknown;
   try {
-    conn.channel.send({ op: noWake === true ? "dm-quiet" : "dm", ...fields });
+    const op = noWake === true ? "dm-quiet" : "dm";
+    // A peer that predates project guards must reject the operation before storing it.
+    conn.channel.send({ op: fields.project === undefined ? op : `${op}-project`, ...fields });
     raw = await conn.channel.receive(LAN_REQUEST_TIMEOUT_MS);
   } catch (error) {
     conn.channel.destroy();
@@ -292,6 +294,11 @@ export async function sendRemoteDm(
   return { delivered: true, reply: { ok: false, error, ...(detail === undefined ? {} : { detail }) } };
 }
 
+/** A peer's `project` field (#93): peer-controlled, so only a plain NAME_RE name survives. */
+export function cleanWhoProject(value: unknown): string | undefined {
+  return typeof value === "string" && NAME_RE.test(value) ? value : undefined;
+}
+
 export async function remoteWho(
   peer: LanPeer,
   identity: LanIdentity,
@@ -315,6 +322,7 @@ export async function remoteWho(
     if (e.kind !== "opencode" && e.kind !== "claude" && e.kind !== "codex" && e.kind !== "pi" && e.kind !== "hermes" && e.kind !== "grok" && e.kind !== "agy" && e.kind !== "antigravity") continue;
     const status = clean(e.status, 16);
     const label = clean(e.label, 60);
+    const project = cleanWhoProject(e.project);
     const capabilities = parseCapabilities(e.capabilities);
     entries.push({
       address,
@@ -322,6 +330,7 @@ export async function remoteWho(
       ...(capabilities === undefined ? {} : { capabilities }),
       ...(status === undefined ? {} : { status }),
       ...(label === undefined ? {} : { label }),
+      ...(project === undefined ? {} : { project }),
     });
   }
   return { name: clean(reply.name, 64) ?? peer.name, entries };

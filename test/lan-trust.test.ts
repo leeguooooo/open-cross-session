@@ -273,7 +273,11 @@ describe("trust that runs out", () => {
       const typo = await sendRemoteDm(peerOnB, b.identity, { ...payload, to: "nobody-here" }, b.env);
       expect(typo).toMatchObject({ delivered: true, reply: { ok: false, error: "not-found" } });
       expect(findPeer("bee", a.env)?.uses_left).toBe(1);
-      const first = await sendRemoteDm(peerOnB, b.identity, { ...payload, to: "worker" }, b.env);
+      const wrongProject = await sendRemoteDm(peerOnB, b.identity, { ...payload, to: "worker", project: "elsewhere" }, b.env);
+      expect(wrongProject).toMatchObject({ delivered: true, reply: { ok: false, error: "project-mismatch" } });
+      expect(findPeer("bee", a.env)?.uses_left).toBe(1);
+      expect(session.frames).toHaveLength(0);
+      const first = await sendRemoteDm(peerOnB, b.identity, { ...payload, to: "worker", project: "work" }, b.env);
       expect(first).toMatchObject({ delivered: true, reply: { ok: true } });
       if (!noWake) await waitFor(() => session.frames[0]);
       else expect(session.frames.length).toBe(0);
