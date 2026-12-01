@@ -250,7 +250,7 @@ export type RemoteDmResult =
 export async function sendRemoteDm(
   peer: LanPeer,
   identity: LanIdentity,
-  payload: { from: string; from_key: string; to: string; body: string; lang: "en" | "zh"; noWake?: boolean },
+  payload: { from: string; from_key: string; to: string; body: string; lang: "en" | "zh"; noWake?: boolean; project?: string },
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<RemoteDmResult> {
   const conn = await connectPeer(peer, identity, env);
@@ -262,7 +262,9 @@ export async function sendRemoteDm(
   // New op: old receivers reject it before storing instead of ignoring a flag and waking.
   let raw: unknown;
   try {
-    conn.channel.send({ op: noWake === true ? "dm-quiet" : "dm", ...fields });
+    const op = noWake === true ? "dm-quiet" : "dm";
+    // A peer that predates project guards must reject the operation before storing it.
+    conn.channel.send({ op: fields.project === undefined ? op : `${op}-project`, ...fields });
     raw = await conn.channel.receive(LAN_REQUEST_TIMEOUT_MS);
   } catch (error) {
     conn.channel.destroy();

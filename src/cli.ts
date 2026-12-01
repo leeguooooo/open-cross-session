@@ -869,7 +869,7 @@ async function cmdDm(parsed: Parsed): Promise<void> {
           : M.dmProjectMismatch(target, expectedProject, check.actual));
       }
     }
-    await lanDm(lanContext(parsed), target, body, lanDmSender(parsed, from));
+    await lanDm(lanContext(parsed), target, body, lanDmSender(parsed, from), expectedProject);
     return;
   }
   // 订阅方在任何 workspace 索引 / 频道写入前就要确定：失败必须保持零落盘。

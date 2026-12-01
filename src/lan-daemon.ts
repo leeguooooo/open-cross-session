@@ -14,7 +14,7 @@ import { appendFileSync, renameSync, statSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { createHash } from "node:crypto";
 import { codexShortId } from "./codex-sessions.ts";
-import { expandProjectAddress } from "./project-address.ts";
+import { checkTargetProject, expandProjectAddress } from "./project-address.ts";
 import { collectingSink, deliverDm } from "./deliver.ts";
 import { messages, type Lang } from "./i18n.ts";
 import { LanProtocolError, type LanIdentity } from "./lan-crypto.ts";
@@ -314,6 +314,14 @@ export async function handleLanDm(
       return { ok: false, error: "not-found" };
     }
   }
+  if (req.op === "dm-project" || req.op === "dm-quiet-project") {
+    if (typeof req.project !== "string" || !NAME_RE.test(req.project)) {
+      return { ok: false, error: "bad-request", detail: "project" };
+    }
+    // Check the identity actually selected by this request, before consuming trust or writing.
+    const check = await checkTargetProject(resolved, req.project, env);
+    if (!check.ok) return { ok: false, error: check.reason === "unknown" ? "project-unverifiable" : "project-mismatch" };
+  }
   const local = localAddressOf(resolved, target, env);
   if (local === null) return { ok: false, error: "not-found" };
 
@@ -335,7 +343,7 @@ export async function handleLanDm(
     env,
   });
   const sink = collectingSink();
-  const quiet = req.op === "dm-quiet";
+  const quiet = req.op === "dm-quiet" || req.op === "dm-quiet-project";
   const traffic: TrafficEvent = { v: 1, kind: "message", channel, seq: message.seq,
     at: new Date().toISOString(), outcome: quiet ? "skipped" : "unknown", items: 1 };
   const trafficId = writeTraffic(traffic, env);
@@ -561,6 +569,7 @@ export async function startLanServer(
       if (peer !== null) release();
       const req = await conn.channel.receive(peer !== null ? REQUEST_TIMEOUT_MS : UNPAIRED_REQUEST_TIMEOUT_MS) as Record<string, unknown>;
       const op = typeof req?.op === "string" ? req.op : "?";
+      const dm = op === "dm" || op === "dm-quiet" || op === "dm-project" || op === "dm-quiet-project";
       let reply: Reply;
       if (op === "pair") {
         if (!pairLimiter.take(ip)) reply = { ok: false, error: "rate-limited" };
@@ -595,10 +604,10 @@ export async function startLanServer(
         if (conn.clientPort !== null) notePeerAddress(peer.fingerprint, `${ip}:${conn.clientPort}`, env);
         if (op === "ping") reply = { ok: true, name: config.name };
         else if (op === "who") reply = { ok: true, name: config.name, entries: await lanWhoEntries(env) };
-        else if ((op === "dm" || op === "dm-quiet") && !quota.take(peer.fingerprint, typeof req.body === "string" ? Buffer.byteLength(req.body, "utf8") : 0)) {
+        else if (dm && !quota.take(peer.fingerprint, typeof req.body === "string" ? Buffer.byteLength(req.body, "utf8") : 0)) {
           reply = { ok: false, error: "quota-exceeded" };
           log(`quota exceeded for ${peer.label}`);
-        } else if (op === "dm" || op === "dm-quiet") {
+        } else if (dm) {
           reply = await handleLanDm(req, peer, input.lang, env, () => consumePeerUse(peer.fingerprint, env));
           log(`dm from ${peer.label} to ${String(req.to)}: ${reply.ok ? `seq ${String(reply.seq)} ${String(reply.outcome)}` : String(reply.error)}`);
         } else reply = { ok: false, error: "unknown-op" };

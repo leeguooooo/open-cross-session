@@ -829,7 +829,7 @@ export async function verifyLanProject(
   return lanProjectVerdict(entries, parsed.address, expected, peer.label);
 }
 
-export async function lanDm(ctx: LanCliContext, target: string, body: string, sender: LanDmSender): Promise<void> {
+export async function lanDm(ctx: LanCliContext, target: string, body: string, sender: LanDmSender, expectedProject: string | null = null): Promise<void> {
   const L = lanMessages(ctx.lang);
   const parsed = splitRemoteAddress(target);
   if (parsed === null) ctx.fail(L.dmAddressInvalid(target));
@@ -845,6 +845,7 @@ export async function lanDm(ctx: LanCliContext, target: string, body: string, se
       body,
       lang: ctx.lang,
       noWake: ctx.flags.has("no-wake"),
+      ...(expectedProject === null ? {} : { project: expectedProject }),
     });
   } catch (error) {
     ctx.fail(isRejected(error) ? rejectedMessage(ctx.lang, peer) : describeClientError(ctx, peer.label, error));
