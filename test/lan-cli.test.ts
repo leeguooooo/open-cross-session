@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { CLAUDE_NATIVE_SESSIONS_DIR_ENV } from "../src/claude-inject.ts";
 import { OCS_HOME_ENV, readReceipts, readMessages } from "../src/store.ts";
 import { fakeClaudeInbox, type FakeInbox } from "./fake-claude";
+import { lanChannel } from "../src/lan-daemon.ts";
+import { listPeers } from "../src/lan-store.ts";
 import { autoCleanupTempDirs, tempDir } from "./tmp";
 
 autoCleanupTempDirs();
@@ -243,6 +245,16 @@ describe("ocs lan 端到端（两台机器）", () => {
       expect(a.frames.length).toBe(framesA + 1); // 只有那条唤醒；A 上没有可通知的发送方会话
       expect(b.frames.length).toBe(framesB); // 没有跨机终态通知
       a.inbox.policy = "accept";
+
+      // A Codex sender keeps its old LAN channel even though its display address is hashed.
+      const codexSender = { ...b, env: {
+        ...b.env, CODEX_THREAD_ID: "12345678-0000-7000-8000-000000000001",
+        [CLAUDE_NATIVE_SESSIONS_DIR_ENV]: tempDir("ocs-empty-claude-"),
+      } };
+      const codexDm = await run(codexSender, ["dm", "worker-a@alpha", "preserve this channel", "--no-wake", "--json"]);
+      expect(codexDm.code).toBe(0);
+      const senderPeer = listPeers(a.env).find((peer) => peer.label === "bee")!;
+      expect(JSON.parse(codexDm.stdout).channel).toBe(lanChannel(senderPeer.fingerprint, "claude-aaaaaaaa", "codex-12345678"));
 
       // 解除配对后 A 再也进不了 B
       expect((await run(b, ["lan", "unpair", "alpha"])).code).toBe(0);

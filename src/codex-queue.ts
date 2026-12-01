@@ -18,8 +18,8 @@
 // 超时/信号杀死一律记 unknown-outcome：帧可能已写进 store（铁律 5，绝不重放）。
 
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
-import { join } from "node:path";
+import fs, { constants, realpathSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { isCodexThreadId, listCodexRolloutFiles, codexSessionsRoot } from "./codex-sessions.ts";
 import { codexDaemonLoadedPid } from "./codex-daemon.ts";
 
@@ -38,41 +38,73 @@ export type CodexQueueResult =
       detail?: string;
     };
 
-let cliProbeCache: boolean | null = null;
+let cliProbeCache: string | null | undefined;
 
 /** 测试用：清掉 `codex` CLI 可用性缓存。 */
 export function resetCodexCliProbeCache(): void {
-  cliProbeCache = null;
+  cliProbeCache = undefined;
 }
 
 /**
- * PATH 上可执行的 `codex` 路径；找不到返回 null。
+ * PATH 之外再找的常见安装目录。launchd（`ocs lan up` 的 LaunchAgent）和 systemd --user
+ * 拉起的进程 PATH 只有 `/usr/bin:/bin:/usr/sbin:/sbin`，官方安装脚本放的 `~/.local/bin/codex`、
+ * Homebrew 的 `/opt/homebrew/bin/codex` 都不在里面——局域网守护进程因此判定 `codex queue`
+ * 不可用，Desktop IPC 又投不进时消息只能停在 inbox。只认这几个固定目录，不扫描任意路径。
+ */
+export function codexFallbackDirs(env: NodeJS.ProcessEnv = process.env): string[] {
+  const home = env.HOME?.trim();
+  return [
+    ...(home ? [join(home, ".local", "bin")] : []),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+  ];
+}
+
+/**
+ * 可执行的 `codex` 绝对路径：先按 PATH，再按 codexFallbackDirs；找不到返回 null。
  *
  * 这里刻意不 spawn：起一次 `codex queue --help` 实测 489ms，而 send 路径和 `ocs who`
  * 每次都要问一遍，等于给每条消息白付半秒。可执行位检查是纯 stat，同样能答出「codex
- * 是不是 PATH 上的真实二进制」——shell 别名/函数照样答 null，那正是我们要拦的情况。
+ * 是不是真实二进制」——shell 别名/函数照样答 null，那正是我们要拦的情况。
  * 「装了但版本太老、没有 queue 子命令」交给真实调用去报错（owner 已定：不考虑老版本），
  * doctor 另有完整探测。
  */
 export function resolveCodexBinary(env: NodeJS.ProcessEnv = process.env): string | null {
-  for (const dir of (env.PATH ?? "").split(":")) {
-    if (dir === "") continue;
+  const dirs = [...(env.PATH ?? "").split(":").filter((dir) => dir !== ""), ...codexFallbackDirs(env)];
+  for (const dir of dirs) {
     const candidate = join(dir, "codex");
     try {
-      accessSync(candidate, constants.X_OK);
+      fs.accessSync(candidate, constants.X_OK);
+      if (!statSync(candidate).isFile()) continue;
       return candidate;
     } catch {
-      // 下一个 PATH 段
+      // 下一个目录
     }
   }
   return null;
 }
 
-/** 本机能不能走 `codex queue`。只判一次并缓存——send 路径上每个 codex 目标都会问。 */
-export function codexQueueAvailable(env: NodeJS.ProcessEnv = process.env): boolean {
-  if (cliProbeCache !== null) return cliProbeCache;
-  cliProbeCache = resolveCodexBinary(env) !== null;
+/** 解析出的 `codex` 路径，只解析一次并缓存——send 路径上每个 codex 目标都会问。 */
+function codexBinary(env: NodeJS.ProcessEnv): string | null {
+  if (cliProbeCache === undefined) cliProbeCache = resolveCodexBinary(env);
   return cliProbeCache;
+}
+
+/** 本机能不能走 `codex queue`。 */
+export function codexQueueAvailable(env: NodeJS.ProcessEnv = process.env): boolean {
+  return codexBinary(env) !== null;
+}
+
+/**
+ * 起 `codex` 子进程用的命令和环境：用解析出的绝对路径，并把它所在目录放到 PATH 最前，
+ * 这样 npm 装的 `#!/usr/bin/env node` 包装脚本在精简 PATH 下也能找到同目录的解释器。
+ */
+function codexSpawn(env: NodeJS.ProcessEnv): { command: string; env: NodeJS.ProcessEnv } {
+  const binary = codexBinary(env);
+  if (binary === null) return { command: "codex", env };
+  const dir = dirname(binary);
+  const path = env.PATH ?? "";
+  return { command: binary, env: path.split(":").includes(dir) ? env : { ...env, PATH: path ? `${dir}:${path}` : dir } };
 }
 
 /**
@@ -80,10 +112,11 @@ export function codexQueueAvailable(env: NodeJS.ProcessEnv = process.env): boole
  * doctor 用——诊断愿意为准确性付这个钱，热路径不该付。
  */
 export function codexQueueSupported(env: NodeJS.ProcessEnv = process.env): boolean {
-  const probe = spawnSync("codex", ["queue", "--help"], {
+  const codex = codexSpawn(env);
+  const probe = spawnSync(codex.command, ["queue", "--help"], {
     encoding: "utf8",
     timeout: CODEX_CLI_PROBE_TIMEOUT_MS,
-    env,
+    env: codex.env,
   });
   return probe.status === 0 && (probe.stdout ?? "").includes("--thread");
 }
@@ -320,7 +353,7 @@ export function queueCodexThread(input: {
     return {
       ok: false,
       reason: "unavailable",
-      detail: "`codex queue` unavailable (no codex CLI on PATH, or too old to have the subcommand)",
+      detail: "`codex queue` unavailable (no codex CLI on PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin)",
     };
   }
   const pid = input.livePid ?? codexThreadLivePid(threadId, env);
@@ -333,10 +366,11 @@ export function queueCodexThread(input: {
         `\`codex queue\` would write to the thread store with nobody to read it`,
     };
   }
-  const proc = spawnSync("codex", ["queue", "--thread", threadId, "--message", input.prompt], {
+  const codex = codexSpawn(env);
+  const proc = spawnSync(codex.command, ["queue", "--thread", threadId, "--message", input.prompt], {
     encoding: "utf8",
     timeout: CODEX_QUEUE_TIMEOUT_MS,
-    env,
+    env: codex.env,
   });
   // 超时/被信号杀死：帧可能已经写进 thread store，结果未知——如实上报，绝不重放。
   if (proc.error !== undefined || proc.signal !== null) {
