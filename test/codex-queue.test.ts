@@ -1,8 +1,10 @@
-import { describe, expect, test } from "bun:test";
-import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import fs from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   classifyQueueOutcome,
+  codexFallbackDirs,
   codexHosts,
   codexQueueAvailable,
   codexQueueSupported,
@@ -14,6 +16,7 @@ import {
   diagnoseCodexLiveness,
   queueCodexThread,
   resetCodexCliProbeCache,
+  resolveCodexBinary,
 } from "../src/codex-queue.ts";
 import { autoCleanupTempDirs, tempDir } from "./tmp";
 
@@ -235,6 +238,21 @@ describe("codex-queue：列不出时说清原因", () => {
 });
 
 describe("codex-queue：投递", () => {
+  // These fixtures cover hosts both with and without a CLI. Keep the two
+  // machine-wide fallback locations from picking up the developer's real CLI.
+  const access = fs.accessSync;
+  function isolateSystemCodex() {
+    return spyOn(fs, "accessSync").mockImplementation((path, mode) => {
+      if (path === "/opt/homebrew/bin/codex" || path === "/usr/local/bin/codex") {
+        throw new Error("codex is absent from the fixture's system directories");
+      }
+      return access(path, mode);
+    });
+  }
+  let systemAccess: ReturnType<typeof isolateSystemCodex>;
+  beforeEach(() => { systemAccess = isolateSystemCodex(); });
+  afterEach(() => { systemAccess.mockRestore(); });
+
   test("目标活着时才真的 queue，参数按 --thread/--message 传", () => {
     const rollout = rolloutFixture();
     const bin = fakeCodexBin();
@@ -299,6 +317,36 @@ describe("codex-queue：投递", () => {
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("unreachable");
     expect(result.reason).toBe("unavailable");
+    resetCodexCliProbeCache();
+  });
+
+  // launchd / systemd --user 拉起的局域网守护进程 PATH 只有系统目录，
+  // 官方安装脚本放在 ~/.local/bin 的 codex 不在里面（真实复现：PATH=/usr/bin:/bin:/usr/sbin:/sbin）。
+  test("精简 PATH 下也能用 ~/.local/bin 里的 codex，并用绝对路径 spawn", async () => {
+    resetCodexCliProbeCache();
+    const rollout = rolloutFixture();
+    const bin = fakeCodexBin();
+    const home = tempDir("ocs-home-");
+    mkdirSync(join(home, ".local"), { recursive: true });
+    const dir = (bin.env.PATH ?? "").split(":")[0]!;
+    symlinkSync(dir, join(home, ".local", "bin"));
+    const env = { ...rollout.env, HOME: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
+    resetCodexCliProbeCache();
+    expect(resolveCodexBinary(env)).toBe(join(home, ".local", "bin", "codex"));
+    expect(codexQueueAvailable(env)).toBe(true);
+    const result = queueCodexThread({ threadId: THREAD_LIVE, prompt: "hello", env, livePid: process.pid });
+    expect(result.ok).toBe(true);
+    expect(await Bun.file(bin.argsLog).text()).toContain(`queue --thread ${THREAD_LIVE} --message hello`);
+    resetCodexCliProbeCache();
+  });
+
+  test("PATH 优先于兜底目录；兜底目录只认可执行的普通文件", () => {
+    const onPath = fakeCodexBin();
+    const home = tempDir("ocs-home-");
+    mkdirSync(join(home, ".local", "bin", "codex"), { recursive: true }); // 目录不是可执行文件
+    expect(resolveCodexBinary({ HOME: home, PATH: "/nonexistent" })).toBeNull();
+    expect(resolveCodexBinary({ ...onPath.env, HOME: home })).toBe(join((onPath.env.PATH ?? "").split(":")[0]!, "codex"));
+    expect(codexFallbackDirs({ HOME: home })).toEqual([join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"]);
     resetCodexCliProbeCache();
   });
 
