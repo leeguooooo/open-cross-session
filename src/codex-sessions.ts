@@ -58,6 +58,11 @@ export function codexShortId(threadId: string): string {
   return `codex-${createHash("sha256").update(threadId.toLowerCase()).digest("hex").slice(0, 8)}`;
 }
 
+/** Existing LAN histories are keyed by this prefix on both sending and receiving peers. */
+export function codexLanKey(threadId: string): string {
+  return `codex-${threadId.slice(0, 8).toLowerCase()}`;
+}
+
 /** `$CODEX_HOME/sessions`, else `~/.codex/sessions`. */
 export function codexSessionsRoot(
   env: NodeJS.ProcessEnv = process.env,
