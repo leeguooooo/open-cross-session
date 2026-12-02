@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.26
+
 - Deliver a Claude wake directly if its receipt helper executable has already disappeared before launch. A helper that starts and then exits without a receipt still leaves the outcome unknown.
 - The Linux x64 release binary runs on CPUs without AVX, including x86_64 Linux VMs that expose SSE4.2.
 - Codex short addresses no longer collide for tasks opened around the same time (#93). Codex thread ids are UUIDv7, so their first 8 hex digits only change about once a minute, and `ocs who` showed near-identical addresses such as `codex-01a21b2c` / `codex-01a21b2b`. The short address shown by `ocs who`, `ocs whoami` and delivery output is now a hash of the full thread id, like OpenCode's `oc-<8hex>`. Old `codex-<8hex>` prefixes still resolve, and any address that matches more than one thread is still refused. LAN conversation channels are unchanged
