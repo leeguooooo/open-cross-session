@@ -11,7 +11,7 @@
 
 import { spawnDetached } from "./detach.ts";
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { NativeClaudeSession } from "./claude-inject.ts";
 import type { PeerReceiptStatus } from "./claude-receipt.ts";
@@ -273,9 +273,20 @@ export async function wakeClaudeTracked(
   const receiverName = session.name ?? `pid-${session.pid}`;
   const viaChannel = await wakeViaClaudeChannel(session, wakeNote({ ...input, receiver: receiverName, implicitReceiver: true }), { ...input, env });
   if (viaChannel !== null) return viaChannel.kind === "accepted" ? { kind: "channel" } : viaChannel;
-  const command = options.command ?? helperCommand;
-  if (command === null || command.length === 0 || !receiptsAvailable(env, options.platform)) {
+  const [executable, ...args] = options.command ?? helperCommand ?? [];
+  if (!executable || !receiptsAvailable(env, options.platform)) {
     return plainWake(session, { ...input, env });
+  }
+  // Some Linux launchers report a missing executable as a spawned process that exits 127.
+  // Before spawning a path we know is absent, the original caller can still deliver safely.
+  if (executable.includes("/")) {
+    try {
+      statSync(executable);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return plainWake(session, { ...input, env });
+      // Let spawn handle permission and other errors as it normally would.
+    }
   }
   const receiver = session.name ?? `pid-${session.pid}`;
   const job: WakeJob = {
@@ -295,8 +306,7 @@ export async function wakeClaudeTracked(
   try {
     sweepWakeJobs(env);
     saveWakeJob(job, env);
-    const [cmd, ...args] = command;
-    child = spawnDetached(cmd!, [...args, WAKE_HELPER_COMMAND, job.id], {
+    child = spawnDetached(executable, [...args, WAKE_HELPER_COMMAND, job.id], {
       stdio: ["ignore", "pipe", "ignore"],
       env: { ...env },
     });

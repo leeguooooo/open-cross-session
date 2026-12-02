@@ -509,6 +509,22 @@ describe("helper 进程内行为", () => {
     }
   }, T);
 
+  test("a helper that starts and exits 127 has unknown outcome and is never replayed", async () => {
+    const f = fixture({ policy: "hold" });
+    try {
+      const target = listNativeSessions(f.env).find((session) => session.pid === f.peerPid)!;
+      const wake = await wakeClaudeTracked(
+        target,
+        { channel: "chat", seq: 1, from: "tester", body: "hi", env: f.env },
+        { sender: null, env: f.env, command: ["/bin/sh", "-c", "exit 127"] },
+      );
+      expect(wake.kind).toBe("unknown");
+      expect(f.inbox.frames).toHaveLength(0);
+    } finally {
+      f.close();
+    }
+  }, T);
+
   test("helper 根本派不出去（命令不存在）→ 没写过帧，安全回落到本进程旧路径", async () => {
     const f = fixture({ policy: "hold" });
     try {
