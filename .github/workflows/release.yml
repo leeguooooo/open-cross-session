@@ -1,4 +1,6 @@
 name: release
+# Runners: the self-hosted `build` Mac by default; set the repository variable USE_HOSTED_RUNNERS=true
+# to go back to GitHub-hosted runners.
 on:
   push:
     tags: ["v*"]
@@ -18,17 +20,10 @@ jobs:
   binaries:
     strategy:
       matrix:
-        include:
-          - os: macos-26
-            target: bun-darwin-arm64
-            asset: ocs-darwin-arm64
-          - os: macos-26-intel
-            target: bun-darwin-x64
-            asset: ocs-darwin-x64
-          - os: ubuntu-latest
-            target: bun-linux-x64-baseline
-            asset: ocs-linux-x64
-    runs-on: ${{ matrix.os }}
+        # Self-hosted: darwin-arm64 only (the build Mac has no Rosetta for an x64 smoke test, and Linux
+        # stays on GitHub-hosted runners).
+        include: ${{ fromJSON(vars.USE_HOSTED_RUNNERS == 'true' && '[{"os":"macos-26","target":"bun-darwin-arm64","asset":"ocs-darwin-arm64"},{"os":"macos-26-intel","target":"bun-darwin-x64","asset":"ocs-darwin-x64"},{"os":"ubuntu-latest","target":"bun-linux-x64-baseline","asset":"ocs-linux-x64"}]' || '[{"os":"build","target":"bun-darwin-arm64","asset":"ocs-darwin-arm64"}]') }}
+    runs-on: ${{ matrix.os == 'build' && fromJSON('["self-hosted","build"]') || matrix.os }}
     # secrets 不能出现在步骤级 if 里（整个 workflow 会被拒、没有日志），提到 job 级 env。
     # secret 名与 leeguooooo/chrome-use、iphone-use 一致。
     env:
@@ -95,7 +90,15 @@ jobs:
         run: |
           tar -czf ${{ matrix.asset }}.tar.gz ocs
           shasum -a 256 ${{ matrix.asset }}.tar.gz > ${{ matrix.asset }}.tar.gz.sha256
+      # Self-hosted: hand the files to publish through a local folder on the build Mac (GitHub artifact
+      # storage is unavailable on this account).
+      - name: hand off locally (self-hosted)
+        if: ${{ vars.USE_HOSTED_RUNNERS != 'true' }}
+        run: |
+          d="$HOME/.ci-artifacts/open-cross-session/$GITHUB_RUN_ID"
+          mkdir -p "$d" && cp ${{ matrix.asset }}.tar.gz ${{ matrix.asset }}.tar.gz.sha256 "$d/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ vars.USE_HOSTED_RUNNERS == 'true' }}
         with:
           name: ${{ matrix.asset }}
           path: |
@@ -104,6 +107,8 @@ jobs:
   windows:
     # Windows 只出二进制：仓库测试依赖 Unix socket / ps，照常在上面三个平台跑。
     # 冒烟测试必须在真 Windows 上跑编译产物（交叉编译出来不跑一次不算数）。
+    # 只能在 GitHub 托管的 Windows 上跑：USE_HOSTED_RUNNERS=true 时才跑，自托管时跳过。
+    if: vars.USE_HOSTED_RUNNERS == 'true'
     runs-on: windows-latest
     defaults:
       run:
@@ -136,12 +141,21 @@ jobs:
             ocs-windows-x64.zip.sha256
   publish:
     needs: [binaries, windows]
-    runs-on: ubuntu-latest
+    # windows is skipped on the self-hosted runner.
+    if: ${{ !cancelled() && needs.binaries.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.windows.result) }}
+    runs-on: ${{ vars.USE_HOSTED_RUNNERS == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.RELEASE_TAG }}
+      - name: take the local hand-off (self-hosted)
+        if: ${{ vars.USE_HOSTED_RUNNERS != 'true' }}
+        run: |
+          d="$HOME/.ci-artifacts/open-cross-session/$GITHUB_RUN_ID"
+          mkdir -p artifacts && cp "$d"/* artifacts/
+          rm -rf "$d"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ vars.USE_HOSTED_RUNNERS == 'true' }}
         with:
           path: artifacts
           merge-multiple: true
@@ -149,9 +163,15 @@ jobs:
         run: |
           set -euo pipefail
           cd artifacts
-          for asset in ocs-darwin-arm64.tar.gz ocs-darwin-x64.tar.gz ocs-linux-x64.tar.gz ocs-windows-x64.zip; do
+          # All four platforms on GitHub-hosted runners; darwin-arm64 alone on the self-hosted build Mac.
+          if [ "${{ vars.USE_HOSTED_RUNNERS == 'true' }}" = true ]; then
+            expected="ocs-darwin-arm64.tar.gz ocs-darwin-x64.tar.gz ocs-linux-x64.tar.gz ocs-windows-x64.zip"
+          else
+            expected="ocs-darwin-arm64.tar.gz"
+          fi
+          for asset in $expected; do
             test -s "$asset"
-            sha256sum -c "$asset.sha256"
+            if command -v sha256sum >/dev/null; then sha256sum -c "$asset.sha256"; else shasum -a 256 -c "$asset.sha256"; fi
           done
       - name: publish complete release
         env:

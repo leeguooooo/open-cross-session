@@ -8,8 +8,9 @@ test("release workflow signs and smokes macOS binaries before packaging", () => 
   const verify = workflow.indexOf("codesign --verify --deep --strict --verbose=4 ocs");
   const smoke = workflow.indexOf("run: ./ocs help");
   const archive = workflow.indexOf("tar -czf ${{ matrix.asset }}.tar.gz ocs");
-  expect(workflow).toContain("os: macos-26\n            target: bun-darwin-arm64");
-  expect(workflow).toContain("os: macos-26-intel\n            target: bun-darwin-x64");
+  // matrix comes from fromJSON(...) so USE_HOSTED_RUNNERS can switch runners
+  expect(workflow).toContain('{"os":"macos-26","target":"bun-darwin-arm64"');
+  expect(workflow).toContain('{"os":"macos-26-intel","target":"bun-darwin-x64"');
   expect(sign).toBeGreaterThan(0);
   expect(verify).toBeGreaterThan(sign);
   expect(smoke).toBeGreaterThan(verify);
