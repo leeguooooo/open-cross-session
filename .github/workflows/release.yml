@@ -1,3 +1,4 @@
+# Forks (repository owner other than leeguooooo) always run on GitHub-hosted runners: the build Mac is not theirs.
 name: release
 # Runners: the self-hosted `build` Mac by default; set the repository variable USE_HOSTED_RUNNERS=true
 # to go back to GitHub-hosted runners.
@@ -22,7 +23,7 @@ jobs:
       matrix:
         # Self-hosted: darwin-arm64 only (the build Mac has no Rosetta for an x64 smoke test, and Linux
         # stays on GitHub-hosted runners).
-        include: ${{ fromJSON(vars.USE_HOSTED_RUNNERS == 'true' && '[{"os":"macos-26","target":"bun-darwin-arm64","asset":"ocs-darwin-arm64"},{"os":"macos-26-intel","target":"bun-darwin-x64","asset":"ocs-darwin-x64"},{"os":"ubuntu-latest","target":"bun-linux-x64-baseline","asset":"ocs-linux-x64"}]' || '[{"os":"build","target":"bun-darwin-arm64","asset":"ocs-darwin-arm64"}]') }}
+        include: ${{ fromJSON((vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') && '[{"os":"macos-26","target":"bun-darwin-arm64","asset":"ocs-darwin-arm64"},{"os":"macos-26-intel","target":"bun-darwin-x64","asset":"ocs-darwin-x64"},{"os":"ubuntu-latest","target":"bun-linux-x64-baseline","asset":"ocs-linux-x64"}]' || '[{"os":"build","target":"bun-darwin-arm64","asset":"ocs-darwin-arm64"}]') }}
     runs-on: ${{ matrix.os == 'build' && fromJSON('["self-hosted","build"]') || matrix.os }}
     # secrets 不能出现在步骤级 if 里（整个 workflow 会被拒、没有日志），提到 job 级 env。
     # secret 名与 leeguooooo/chrome-use、iphone-use 一致。
@@ -93,12 +94,12 @@ jobs:
       # Self-hosted: hand the files to publish through a local folder on the build Mac (GitHub artifact
       # storage is unavailable on this account).
       - name: hand off locally (self-hosted)
-        if: ${{ vars.USE_HOSTED_RUNNERS != 'true' }}
+        if: ${{ (vars.USE_HOSTED_RUNNERS != 'true' && github.repository_owner == 'leeguooooo') }}
         run: |
           d="$HOME/.ci-artifacts/open-cross-session/$GITHUB_RUN_ID"
           mkdir -p "$d" && cp ${{ matrix.asset }}.tar.gz ${{ matrix.asset }}.tar.gz.sha256 "$d/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ vars.USE_HOSTED_RUNNERS == 'true' }}
+        if: ${{ (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') }}
         with:
           name: ${{ matrix.asset }}
           path: |
@@ -108,7 +109,7 @@ jobs:
     # Windows 只出二进制：仓库测试依赖 Unix socket / ps，照常在上面三个平台跑。
     # 冒烟测试必须在真 Windows 上跑编译产物（交叉编译出来不跑一次不算数）。
     # 只能在 GitHub 托管的 Windows 上跑：USE_HOSTED_RUNNERS=true 时才跑，自托管时跳过。
-    if: vars.USE_HOSTED_RUNNERS == 'true'
+    if: (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo')
     runs-on: windows-latest
     defaults:
       run:
@@ -143,19 +144,19 @@ jobs:
     needs: [binaries, windows]
     # windows is skipped on the self-hosted runner.
     if: ${{ !cancelled() && needs.binaries.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.windows.result) }}
-    runs-on: ${{ vars.USE_HOSTED_RUNNERS == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
+    runs-on: ${{ (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.RELEASE_TAG }}
       - name: take the local hand-off (self-hosted)
-        if: ${{ vars.USE_HOSTED_RUNNERS != 'true' }}
+        if: ${{ (vars.USE_HOSTED_RUNNERS != 'true' && github.repository_owner == 'leeguooooo') }}
         run: |
           d="$HOME/.ci-artifacts/open-cross-session/$GITHUB_RUN_ID"
           mkdir -p artifacts && cp "$d"/* artifacts/
           rm -rf "$d"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ vars.USE_HOSTED_RUNNERS == 'true' }}
+        if: ${{ (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') }}
         with:
           path: artifacts
           merge-multiple: true
@@ -164,7 +165,7 @@ jobs:
           set -euo pipefail
           cd artifacts
           # All four platforms on GitHub-hosted runners; darwin-arm64 alone on the self-hosted build Mac.
-          if [ "${{ vars.USE_HOSTED_RUNNERS == 'true' }}" = true ]; then
+          if [ "${{ (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') }}" = true ]; then
             expected="ocs-darwin-arm64.tar.gz ocs-darwin-x64.tar.gz ocs-linux-x64.tar.gz ocs-windows-x64.zip"
           else
             expected="ocs-darwin-arm64.tar.gz"

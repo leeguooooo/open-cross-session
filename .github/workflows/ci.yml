@@ -1,3 +1,4 @@
+# Forks (repository owner other than leeguooooo) always run on GitHub-hosted runners: the build Mac is not theirs.
 name: ci
 # Runners: the self-hosted `build` Mac by default; set the repository variable USE_HOSTED_RUNNERS=true
 # to go back to GitHub-hosted runners.
@@ -8,8 +9,8 @@ on:
 jobs:
   check:
     # self-hosted: fork PRs must not run on the build Mac
-    if: vars.USE_HOSTED_RUNNERS == 'true' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ vars.USE_HOSTED_RUNNERS == 'true' && 'macos-latest' || fromJSON('["self-hosted","build"]') }}
+    if: (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') && 'macos-latest' || fromJSON('["self-hosted","build"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -24,7 +25,7 @@ jobs:
           /tmp/ocs help
   linux-check:
     # Linux only: GitHub-hosted, so it runs only when USE_HOSTED_RUNNERS=true.
-    if: vars.USE_HOSTED_RUNNERS == 'true'
+    if: (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,7 +37,7 @@ jobs:
       - run: /tmp/ocs help
   windows-agy:
     # Windows only: GitHub-hosted, so it runs only when USE_HOSTED_RUNNERS=true.
-    if: vars.USE_HOSTED_RUNNERS == 'true'
+    if: (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo')
     runs-on: windows-latest
     defaults:
       run:
@@ -62,7 +63,7 @@ jobs:
       && contains(fromJSON('["success","skipped"]'), needs.linux-check.result)
       && contains(fromJSON('["success","skipped"]'), needs.windows-agy.result)
       && github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ${{ vars.USE_HOSTED_RUNNERS == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
+    runs-on: ${{ (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
     permissions:
       contents: write
     concurrency:
