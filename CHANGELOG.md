@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ocs dm <address> --project <project>`, and `codex.<project>@<peer>` over the LAN, no longer refuse a live Codex session with `project-unverifiable` (or its local equivalent) when its rollout starts with a long `session_meta` line. The project check read only the first 16 KB of the rollout, but Codex stores its base instructions in that line and it is often 28-62 KB, so the working directory could not be read even though `ocs who` showed the right `[project]`. Both now read the same amount
+
 ## 0.9.26
 
 - Deliver a Claude wake directly if its receipt helper executable has already disappeared before launch. A helper that starts and then exits without a receipt still leaves the outcome unknown.

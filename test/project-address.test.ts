@@ -14,6 +14,7 @@ import {
   liveProjectPeers,
   parseProjectAddress,
   pickProjectTarget,
+  projectOfCodexThread,
   type CheckDeps,
   type ProjectDeps,
 } from "../src/project-address.ts";
@@ -138,6 +139,22 @@ describe("liveProjectPeers (parked-notice hint)", () => {
     expect(peers.map((p) => p.target)).toEqual([T3, T4]);
     const all = await liveProjectPeers("codex", "api", T1, {}, deps);
     expect(all.map((p) => p.target)).toEqual([T2, T3, T4]);
+  });
+});
+
+describe("projectOfCodexThread", () => {
+  // Codex writes its base instructions into session_meta, so that first line is routinely 28-62 KB.
+  // Cutting it short makes it unparsable, and every project check then refuses a live session.
+  test.each([1, 64, 200])("reads the project from a %d KB session_meta line", (kb) => {
+    const home = tempDir("ocs-project-meta-");
+    const cwd = join(home, "api");
+    const day = join(home, "sessions", "2026", "12", "02");
+    mkdirSync(cwd);
+    mkdirSync(day, { recursive: true });
+    writeFileSync(join(day, `rollout-2026-12-02T10-00-00-${T1}.jsonl`), `${JSON.stringify({
+      type: "session_meta", payload: { id: T1, cwd, base_instructions: { text: "x".repeat(kb * 1024) } },
+    })}\n`);
+    expect(projectOfCodexThread(T1, { CODEX_HOME: home })).toBe("api");
   });
 });
 
