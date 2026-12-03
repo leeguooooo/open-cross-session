@@ -18,10 +18,10 @@ jobs:
       - run: bunx tsc --noEmit
       - name: build, sign, and smoke test binary
         run: |
-          bun build --compile src/cli.ts --outfile "$RUNNER_TEMP/ocs"
-          codesign --force --sign - "$RUNNER_TEMP/ocs"
-          codesign --verify --deep --strict --verbose=4 "$RUNNER_TEMP/ocs"
-          "$RUNNER_TEMP/ocs" help
+          bun build --compile src/cli.ts --outfile /tmp/ocs
+          codesign --force --sign - /tmp/ocs
+          codesign --verify --deep --strict --verbose=4 /tmp/ocs
+          /tmp/ocs help
   linux-check:
     # Linux only: GitHub-hosted, so it runs only when USE_HOSTED_RUNNERS=true.
     if: vars.USE_HOSTED_RUNNERS == 'true'
