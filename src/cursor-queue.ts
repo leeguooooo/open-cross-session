@@ -40,7 +40,7 @@ export class CursorQueue {
       CREATE TABLE IF NOT EXISTS lease (id INTEGER PRIMARY KEY CHECK(id=1), pid INTEGER NOT NULL, token TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, input TEXT NOT NULL, state TEXT NOT NULL,
         created REAL NOT NULL, response TEXT, reply_state TEXT NOT NULL DEFAULT 'pending', reply_code INTEGER);
-      CREATE TABLE IF NOT EXISTS chats (channel TEXT PRIMARY KEY, chat TEXT NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS chats (channel TEXT NOT NULL, cwd TEXT NOT NULL, chat TEXT NOT NULL, PRIMARY KEY (channel, cwd));`);
   }
   claim(pid: number, token: string): void {
     this.database.transaction(() => {
@@ -67,7 +67,7 @@ export class CursorQueue {
   next(): CursorJob | null {
     return this.database.transaction(() => {
       const row = this.database.query<JobRow, []>(`SELECT id,input,state,response FROM jobs WHERE state IN ('queued','interrupted')
-        OR (state IN ('completed','failed') AND reply_state='pending') ORDER BY created,id LIMIT 1`).get();
+        OR (state IN ('completed','failed') AND reply_state='pending') ORDER BY created,rowid LIMIT 1`).get();
       if (row === null) return null;
       // Marked running before the CLI is started, so a crash can never run it twice.
       if (row.state === "queued") this.database.query("UPDATE jobs SET state='running' WHERE id=?").run(row.id);
@@ -83,12 +83,15 @@ export class CursorQueue {
   finishReply(id: string, code: number): void {
     this.database.query("UPDATE jobs SET reply_state=?,reply_code=? WHERE id=?").run(code === 0 ? "accepted" : "unknown", code, id);
   }
-  /** The chat this receiver created for a channel. Only chats minted by create-chat are ever stored. */
-  chat(channel: string): string | null {
-    return this.database.query<{ chat: string }, [string]>("SELECT chat FROM chats WHERE channel=?").get(channel)?.chat ?? null;
+  /**
+   * The chat this receiver created for a channel in this workspace. Only chats minted by create-chat
+   * are stored; a receiver restarted on another workspace starts a new chat rather than carry context over.
+   */
+  chat(channel: string, cwd: string): string | null {
+    return this.database.query<{ chat: string }, [string, string]>("SELECT chat FROM chats WHERE channel=? AND cwd=?").get(channel, cwd)?.chat ?? null;
   }
-  saveChat(channel: string, id: string): void {
-    this.database.query("INSERT OR REPLACE INTO chats VALUES (?,?)").run(channel, id);
+  saveChat(channel: string, cwd: string, id: string): void {
+    this.database.query("INSERT OR REPLACE INTO chats VALUES (?,?,?)").run(channel, cwd, id);
   }
   close(): void { this.database.close(); }
 }

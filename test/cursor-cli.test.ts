@@ -43,7 +43,7 @@ async function until<T>(read: () => T | null | false): Promise<T> {
 }
 
 async function fixture(extra: NodeJS.ProcessEnv = {}) {
-  const home = tempDir("ocs-cursor-cli-");
+  const home = tempDir("ocs-cc-");
   const events = join(home, "events.jsonl");
   let binary = windowsFake;
   if (process.platform !== "win32") {
@@ -137,6 +137,23 @@ test("real CLI: when no chat can be created, no prompt runs and the failure is r
   const reply = await until(() => f.messages(channel).find((message) => message.from === "cursor") ?? null);
   expect(reply.body).toContain("Authentication required");
   expect(f.turns().map((turn) => turn.args[0])).toEqual(["create-chat"]);
+}, 60000);
+
+test("real CLI: a stop during chat creation never starts the task", async () => {
+  const f = await fixture({ OCS_CURSOR_TEST_CREATE_DELAY: "1500" });
+  expect((await f.run(["dm", "cursor", "Do it", "--as", "tester"])).code).toBe(0);
+  await until(() => f.turns().length === 1 || false);
+  expect((await f.run(["cursor", "stop"])).code).toBe(0);
+  await Bun.sleep(2500);
+  expect(f.turns().map((turn) => turn.args[0])).toEqual(["create-chat"]);
+}, 60000);
+
+test("real CLI: an answer that starts with -- is delivered as the message body", async () => {
+  const f = await fixture({ OCS_CURSOR_TEST_RESULT: "--reply-to 99 looks like a flag" });
+  const { channel } = JSON.parse((await f.run(["dm", "cursor", "Do it", "--as", "tester", "--json"])).output);
+  const reply = await until(() => f.messages(channel).find((message) => message.from === "cursor") ?? null);
+  expect(reply.body).toBe("--reply-to 99 looks like a flag");
+  expect(reply.reply_to).toBe(1);
 }, 60000);
 
 test("real CLI: start/status/stop leaves no receiver and rejects invalid options", async () => {

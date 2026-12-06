@@ -22,6 +22,7 @@ if (process.env.OCS_CURSOR_TEST_LOG) appendFileSync(process.env.OCS_CURSOR_TEST_
 }) + "\n");
 
 if (args[0] === "create-chat") {
+  await new Promise((wait) => setTimeout(wait, Number(process.env.OCS_CURSOR_TEST_CREATE_DELAY ?? 0)));
   if (process.env.OCS_CURSOR_TEST_CREATE_FAIL === "1") { console.error("Error: Authentication required."); process.exit(1); }
   console.log(CHAT);
   process.exit(0);
@@ -33,4 +34,4 @@ if (process.env.OCS_CURSOR_TEST_FAIL === "1") {
 }
 const chat = args[args.indexOf("--resume") + 1];
 console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 1, duration_api_ms: 1,
-  result: process.env.OCS_CURSOR_TEST_LARGE === "1" ? "结果".repeat(20000) : "FAKE_CURSOR_OK", session_id: chat, request_id: "r-1" }));
+  result: process.env.OCS_CURSOR_TEST_LARGE === "1" ? "结果".repeat(20000) : process.env.OCS_CURSOR_TEST_RESULT ?? "FAKE_CURSOR_OK", session_id: chat, request_id: "r-1" }));

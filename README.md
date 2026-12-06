@@ -276,7 +276,7 @@ ocs cursor stop
 
 Each OCS channel gets its own Cursor chat. Tasks run one at a time with `cursor-agent -p`,
 and the final answer comes back automatically. Chats you have open in the Cursor IDE or in an
-interactive `cursor-agent` terminal cannot be reached, because Cursor exposes no local channel into a live chat.
+interactive `cursor-agent` terminal cannot be reached, because nothing in Cursor lets another process wake an open chat.
 See [receiver setup, limits and delivery semantics](docs/cursor.md).
 
 ## Who can be woken

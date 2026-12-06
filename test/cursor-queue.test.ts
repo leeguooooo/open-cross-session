@@ -48,6 +48,21 @@ test("a job is marked running before the CLI starts, and crash recovery never ru
   expect(queue.next()).toBeNull();
 });
 
+test("jobs committed in the same millisecond run in arrival order", () => {
+  const { env, queue } = setup();
+  const now = Date.now;
+  Date.now = () => 1_000;
+  try {
+    for (const body of ["first", "second", "third"]) {
+      const seq = appendMessage({ channel: "team", from: "tester", body, env }).seq;
+      queue.submit({ channel: "team", seq, note: body });
+    }
+  } finally { Date.now = now; }
+  const order: string[] = [];
+  for (let job = queue.next(); job !== null; job = queue.next()) { order.push(job.note); queue.complete(job.id, true, "ok"); queue.beginReply(job.id); }
+  expect(order).toEqual(["first", "second", "third"]);
+});
+
 test("a reply interrupted while sending is never resent", () => {
   const { env, queue } = setup();
   appendMessage({ channel: "team", from: "tester", body: "task", env });
@@ -64,13 +79,14 @@ test("per-channel chat ids and queued tasks survive reopening; one receiver per 
   const { env, queue } = setup();
   appendMessage({ channel: "team", from: "tester", body: "task", env });
   queue.submit({ channel: "team", seq: 1, note: "task" });
-  queue.saveChat("team", CHAT);
+  queue.saveChat("team", "/ws", CHAT);
   queue.claim(process.pid, "a");
   queue.close(); queues.pop();
   const reopened = new CursorQueue(env);
   queues.push(reopened);
-  expect(reopened.chat("team")).toBe(CHAT);
-  expect(reopened.chat("other")).toBeNull();
+  expect(reopened.chat("team", "/ws")).toBe(CHAT);
+  expect(reopened.chat("team", "/other-ws")).toBeNull();
+  expect(reopened.chat("other", "/ws")).toBeNull();
   expect(reopened.next()?.note).toBe("task");
   expect(() => reopened.claim(process.pid + 1, "b")).toThrow("already running");
   reopened.release("a");
@@ -134,6 +150,7 @@ test("Windows: the CLI is never detached and never reached through a cmd/PowerSh
   expect(cursorLaunch({ LOCALAPPDATA: base }, "win32")).toEqual([
     join(install, "versions", "2026.11.17-f532c45", "node.exe"), join(install, "versions", "2026.11.17-f532c45", "index.js")]);
   expect(() => cursorLaunch({ LOCALAPPDATA: tempDir("ocs-cursor-none-") }, "win32")).toThrow("not found");
+  expect(() => cursorLaunch({}, "win32")).toThrow("LOCALAPPDATA");
   expect(cursorLaunch({}, "linux")).toEqual(["cursor-agent"]);
 });
 

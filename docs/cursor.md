@@ -22,9 +22,9 @@ API key beyond what `cursor-agent` itself uses (its saved login or `CURSOR_API_K
 ## What it reaches, and what it cannot
 
 `cursor` is a dedicated receiver. Chats you have open yourself, in the Cursor IDE or in
-an interactive `cursor-agent` terminal, are **not** reachable. Cursor offers no local
-channel into a live chat. This was checked against cursor-agent 2026.11.17 and Cursor
-3.20:
+an interactive `cursor-agent` terminal, are **not** reachable: nothing in Cursor lets
+another process wake an idle chat or add a turn to it. This was checked against
+cursor-agent 2026.11.17 and Cursor 3.20:
 
 - The interactive CLI listens on no socket or pipe for chat input. The local servers in
   its bundle are a debug log viewer, the git askpass pipe, and a codebase-indexing and
@@ -36,8 +36,15 @@ channel into a live chat. This was checked against cursor-agent 2026.11.17 and C
 - `agent persist` runs on tmux, which amounts to sending keystrokes, and it is
   macOS/Linux only. The hidden `agent acp` is an ACP server that a client spawns; it
   cannot attach to a running chat. `agent worker` is driven by Cursor's cloud.
-- The IDE's `cursor --chat` only opens a chat window, and prompt deeplinks pre-fill
-  the UI for a person to send. Both are UI automation, so ocs does not use them.
+- The IDE's `cursor --chat` only opens a chat window, and prompt deeplinks act through
+  the UI. ocs does not automate the UI.
+- Hooks (`hooks.json`) come closest. A `stop` hook may return a `followup_message`,
+  which Cursor submits as the chat's next turn, and hook input carries the chat's
+  `conversation_id`. But a hook runs only when that chat itself reaches the event, at
+  the end of one of its own turns. It cannot wake a chat that is sitting idle, so it
+  is not a delivery channel. It could later serve to identify open chats, or to hand
+  over messages that are waiting at the end of a turn. That would be a separate,
+  opt-in feature, because it means installing a hook in the user's Cursor setup.
 
 ## How it works
 
@@ -97,9 +104,10 @@ user directory's ACL. The OCS channel log remains the only authority for sequenc
 numbers. `ocs doctor` reports whether the receiver is running, which CLI it would
 run, and that open chats are not reachable.
 
-## The ocs skill
+## The ocs skill and rules
 
-Cursor reads Agent Skills from `~/.cursor/skills/<name>/SKILL.md`. The receiver does
+Cursor reads Agent Skills from `~/.cursor/skills/<name>/SKILL.md` and rules from
+`.cursor/rules/` (`cursor-agent generate-rule` writes one). The receiver does
 not need the ocs skill, because the receiver sends replies itself. If you want an
 interactive Cursor chat to send ocs messages, copy `skills/ocs/SKILL.md` to
 `~/.cursor/skills/ocs/SKILL.md`. `ocs skill install` does not do this.

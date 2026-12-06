@@ -251,7 +251,7 @@ ocs cursor stop
 ```
 
 每个 OCS 频道对应一个专属 Cursor 对话，任务用 `cursor-agent -p` 逐个执行，最终结果自动回传。
-你自己在 Cursor IDE 或交互式 `cursor-agent` 终端里打开的对话无法投递：Cursor 没有通往活对话的本地通道。
+你自己在 Cursor IDE 或交互式 `cursor-agent` 终端里打开的对话无法投递：Cursor 不允许别的进程唤醒已打开的对话。
 详见[接收端安装、限制及送达语义](docs/cursor.md)。
 
 ## 能唤醒谁

@@ -55,7 +55,7 @@ test("Windows cursor pipe: same-handle pid and user are verified before any task
 
 /** A real receiver double: a Unix socket, or on Windows a real named pipe served by this test process. */
 async function worker(drop = false) {
-  const home = tempDir("ocs-cursor-");
+  const home = tempDir("ocs-cu-");
   const dir = join(home, "cursor");
   mkdirSync(dir, { mode: 0o700 });
   const token = nextToken();

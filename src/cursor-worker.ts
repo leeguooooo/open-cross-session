@@ -45,7 +45,8 @@ export function cursorLaunch(env: NodeJS.ProcessEnv = process.env, platform: Nod
     return [override];
   }
   if (platform !== "win32") return ["cursor-agent"];
-  const base = join(env.LOCALAPPDATA ?? "", "cursor-agent");
+  if (env.LOCALAPPDATA === undefined || env.LOCALAPPDATA === "") throw new Error("Cursor agent CLI not found: LOCALAPPDATA is not set; set OCS_CURSOR_BIN");
+  const base = join(env.LOCALAPPDATA, "cursor-agent");
   const flat = [join(base, "node.exe"), join(base, "index.js")];
   if (flat.every((file) => existsSync(file))) return flat;
   let best: { key: number; name: string } | null = null;
@@ -198,7 +199,7 @@ export async function runCursorWorker(options: CursorOptions, env: NodeJS.Proces
   const publish = (status: "idle" | "working" = worker.status) => { worker.status = status; worker.heartbeat = Date.now(); saveRegistration(worker, clean); };
   const ocs = selfCommand();
   const deliver = async (job: CursorJob, response: string) => {
-    if (!queue.beginReply(job.id)) return;
+    // Prepare everything (including a long result file) before the reply enters the no-retry state.
     let text = response.trim() || "(cursor returned an empty response)";
     const replyLimit = process.platform === "win32" ? 12000 : 90000;
     if (Buffer.byteLength(text) > replyLimit) {
@@ -206,9 +207,11 @@ export async function runCursorWorker(options: CursorOptions, env: NodeJS.Proces
       writeFileSync(path, text, { mode: 0o600 });
       text = Buffer.from(text).subarray(0, process.platform === "win32" ? 10000 : 80000).toString("utf8") + `\n\nFull result: ${path}`;
     }
+    // "--" ends the options, so an answer that starts with "--" is still the message body.
     const command = job.replyTarget === undefined
-      ? [...ocs, "send", job.channel, text, "--reply-to", String(job.seq)]
-      : [...ocs, "dm", job.replyTarget, text];
+      ? [...ocs, "send", "--reply-to", String(job.seq), "--", job.channel, text]
+      : [...ocs, "dm", "--", job.replyTarget, text];
+    if (!queue.beginReply(job.id)) return;
     try {
       const result = await runProcess(command, { cwd: options.cwd, env: clean, timeout: 90000 });
       queue.finishReply(job.id, result.code);
@@ -216,17 +219,21 @@ export async function runCursorWorker(options: CursorOptions, env: NodeJS.Proces
     // Exit 2/3 and timeouts are stored-only/unknown; a possibly committed reply is never resent.
   };
   const chatFor = async (channel: string): Promise<string> => {
-    const known = queue.chat(channel);
+    const known = queue.chat(channel, options.cwd);
     if (known !== null) return known;
-    const created = await runProcess([...launch, "create-chat"], { cwd: options.cwd, env: clean, timeout: 60000 });
+    const created = await runProcess([...launch, "create-chat"], { cwd: options.cwd, env: clean, timeout: 60000,
+      child: (child) => { agent = child; } });
+    if (closing) throw new Error(M.interrupted);
     const id = created.code === 0 && created.reason === null ? parseCreatedChat(created.output) : null;
     if (id === null) throw new Error(errorText(created.error) || M.chatFailed);
-    queue.saveChat(channel, id); // stored before any prompt runs in it
+    queue.saveChat(channel, options.cwd, id); // stored before any prompt runs in it
     return id;
   };
   const execute = async (job: CursorJob) => {
     try {
       const chat = await chatFor(job.channel);
+      // A stop that arrived while the chat was being created must not start the task.
+      if (closing) return { success: false, response: M.taskFailed(M.interrupted) };
       const result = await runProcess(cursorCommand(launch, options, chat, job.note), {
         cwd: options.cwd, env: clean, timeout: options.timeout * 1000 + 5000, child: (child) => { agent = child; } });
       const parsed = parseCursorResult(result.output);
@@ -312,6 +319,9 @@ export async function runCursorWorker(options: CursorOptions, env: NodeJS.Proces
   } finally {
     clearInterval(heartbeat);
     process.removeListener("SIGTERM", shutdown); process.removeListener("SIGINT", shutdown);
+    // Release the lease before the registration disappears: a new start waits only for the registration.
+    if (claimed) queue.release(token);
+    queue.close();
     try {
       const path = join(cursorDir(clean), "worker.json");
       if (JSON.parse(readFileSync(path, "utf8")).token === token) unlinkSync(path);
@@ -319,8 +329,6 @@ export async function runCursorWorker(options: CursorOptions, env: NodeJS.Proces
     if (process.platform !== "win32") {
       try { unlinkSync(worker.socketPath); } catch { /* already absent */ }
     }
-    if (claimed) queue.release(token);
-    queue.close();
   }
 }
 
