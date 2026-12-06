@@ -45,6 +45,7 @@ import { acceptSecure } from "./lan-wire.ts";
 import { claudeShortId, entryShortId, listOcsNames, ocsNameFor, readOcsName } from "./names.ts";
 import { buildRoster, resolveDmTarget, type ResolvedDmTarget } from "./roster.ts";
 import { findAgyWorker } from "./agy.ts";
+import { findCursorWorker } from "./cursor.ts";
 import { grokTargetName, listGrokSessions } from "./grok.ts";
 import { agyWindowTargetName, listAgyWindows } from "./agy-session.ts";
 import { codexThreadLivePid } from "./codex-queue.ts";
@@ -99,6 +100,7 @@ export function localAddressOf(
 ): LocalAddress | null {
   const names = listOcsNames(env);
   if (resolved.kind === "agy") return findAgyWorker(env) === null ? null : { key: "agy", display: "agy" };
+  if (resolved.kind === "cursor") return findCursorWorker(env) === null ? null : { key: "cursor", display: "cursor" };
   if (resolved.kind === "claude") {
     if (resolved.claude !== undefined) {
       const key = claudeShortId(resolved.claude.sessionId) ?? resolved.claude.name ?? requested;
@@ -141,7 +143,7 @@ export function localAddressOf(
 
 export interface LanWhoEntry {
   address: string;
-  kind: "opencode" | "claude" | "codex" | "pi" | "hermes" | "grok" | "agy" | "antigravity";
+  kind: "opencode" | "claude" | "codex" | "pi" | "hermes" | "grok" | "agy" | "cursor" | "antigravity";
   status?: string;
   label?: string;
   /** Project name only (#93) — never a path. Peer-controlled on the receiving side. */
@@ -184,6 +186,10 @@ export async function lanWhoEntries(env: NodeJS.ProcessEnv = process.env): Promi
     }
     if (entry.kind === "agy") {
       out.push({ capabilities, address: "agy", kind: "agy", status: entry.status, label: "Antigravity CLI worker" });
+      continue;
+    }
+    if (entry.kind === "cursor") {
+      out.push({ capabilities, address: "cursor", kind: "cursor", status: entry.status, label: "Cursor agent receiver" });
       continue;
     }
     if (entry.kind === "antigravity") {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Optional Cursor agent CLI receiver. Run `ocs cursor start --cwd <workspace>`; `ocs who` then lists `cursor`, and `ocs dm cursor "…"` / `@cursor` queue a task. Each task runs `cursor-agent -p` in a chat the receiver created for that OCS channel, and the final answer comes back automatically. Tasks run one at a time. A task whose outcome is unknown is never re-run, and a reply is never resent. ocs adds no permission flags; `--mode ask|plan` makes the receiver read-only. On Windows the CLI is run as `node.exe index.js` (never through `cursor-agent.cmd`), in a console with no window, and the receiver pipe is verified on the handle that carries the request. Chats open in the Cursor IDE or an interactive `cursor-agent` are not reachable: Cursor offers no local channel into a live chat. `ocs doctor` has a Cursor section. See docs/cursor.md
+
 ## 0.9.26
 
 - Deliver a Claude wake directly if its receipt helper executable has already disappeared before launch. A helper that starts and then exits without a receipt still leaves the outcome unknown.

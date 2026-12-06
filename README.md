@@ -263,6 +263,22 @@ Windows of `agy` you opened yourself (macOS / Linux) appear in `ocs who` as
 `ocs dm agy-<8hex> "…"` reaches that window's existing conversation. See
 [interactive windows](docs/agy.md#interactive-windows-89).
 
+## Cursor agent CLI (`cursor`)
+
+On macOS, Linux, or Windows, sign in with `cursor-agent login`, then explicitly start the optional receiver:
+
+```sh
+ocs cursor start --cwd /path/to/workspace   # add --mode ask for a read-only receiver
+ocs dm cursor "Review this project and report findings"
+ocs cursor status
+ocs cursor stop
+```
+
+Each OCS channel gets its own Cursor chat. Tasks run one at a time with `cursor-agent -p`,
+and the final answer comes back automatically. Chats you have open in the Cursor IDE or in an
+interactive `cursor-agent` terminal cannot be reached, because Cursor exposes no local channel into a live chat.
+See [receiver setup, limits and delivery semantics](docs/cursor.md).
+
 ## Who can be woken
 
 `ocs who` lists live sessions with a supported discovery/wake carrier, not every

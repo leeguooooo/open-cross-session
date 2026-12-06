@@ -11,7 +11,7 @@ export function entryCapabilities(entry: RosterEntry, roster: Pick<Roster, "code
   const canWake = kind === "antigravity" ? (entry.kind === "antigravity" && entry.registered ? "available" : "unavailable") : kind === "claude" && resolveSessionSocketByPid(entry.pid, { env }) === null ? "unverified" : kind === "cmux" ? "unverified" : kind === "codex-task"
     ? (desktopClaimed || (entry.livePid !== null && roster.codexQueue) ? "available" : "unverified") : "available";
   return { v: 1, wake: canWake, noWake: kind !== "cmux",
-    busyDelivery: kind === "antigravity" ? "host-controlled" : kind === "agy" ? "serial" : kind === "opencode" || kind === "pi" || kind === "hermes" || kind === "grok" ? "queued"
+    busyDelivery: kind === "antigravity" ? "host-controlled" : kind === "agy" || kind === "cursor" ? "serial" : kind === "opencode" || kind === "pi" || kind === "hermes" || kind === "grok" ? "queued"
       : kind === "codex-task" ? "steer-or-coalesce" : channel ? "queued" : "host-controlled",
     deliveryReceipt: kind === "claude" && platform !== "win32" && !channel ? "conditional" : "none",
     completionReceipt: false, batch: kind !== "cmux" };

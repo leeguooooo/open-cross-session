@@ -9,6 +9,8 @@ import { startDeliveryObservation, type TrafficOutcome } from "./traffic.ts";
 
 import { resolveSessionSocketByPid, type InjectResult, type NativeClaudeSession } from "./claude-inject.ts";
 import { wakeAgy } from "./agy.ts";
+import { wakeCursor } from "./cursor.ts";
+import { cursorMessages } from "./i18n-cursor.ts";
 import { grokTargetName, selfGrokSessionId, wakeGrokSession, type GrokWakeResult } from "./grok.ts";
 import { agyWindowTargetName, selfAgyConversationId, wakeAgyWindow, type AgyWindowWakeResult } from "./agy-session.ts";
 import { agyMessages } from "./i18n-agy.ts";
@@ -629,6 +631,31 @@ async function deliverDmImpl(
     if (result.ok) sink.log(A.queued(result.job));
     else {
       sink.log(A.failed(result.reason, result.detail ?? ""));
+      sink.fail(result.reason === "unknown-outcome" ? "unknown" : "failed");
+    }
+    return null;
+  }
+  if (resolved.kind === "cursor") {
+    const C = cursorMessages(input.wakeInput.lang ?? detectLang(env));
+    if (resolved.ambiguousNameTargets !== undefined) {
+      sink.log(C.failed("ambiguous", resolved.ambiguousNameTargets.join(", ")));
+      sink.fail("failed");
+      return null;
+    }
+    if (env.OCS_NAME === "cursor" || input.wakeInput.from === "cursor") {
+      sink.log(C.self);
+      sink.skipped?.();
+      return null;
+    }
+    const result = await wakeCursor({
+      channel: input.channel,
+      seq: input.wakeInput.seq,
+      note: wakeNote({ ...input.wakeInput, ...anyReply, receiver: "cursor", implicitReceiver: true }),
+      ...(input.anyReplyTarget === undefined ? {} : { replyTarget: input.anyReplyTarget }),
+    }, env);
+    if (result.ok) sink.log(C.queued(result.job));
+    else {
+      sink.log(C.failed(result.reason, result.detail ?? ""));
       sink.fail(result.reason === "unknown-outcome" ? "unknown" : "failed");
     }
     return null;
