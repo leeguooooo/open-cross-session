@@ -1,5 +1,5 @@
 // Optional headless agy carrier; uses Bun's bundled SQLite, no Python/systemd dependency.
-import { spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, closeSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
@@ -73,7 +73,14 @@ export function agyPrompt(note: string): string {
 async function runProcess(command: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeout: number;
     child?: (child: ChildProcess | null) => void }): Promise<{ code: number; output: string; reason: "timeout" | "output-limit" | null }> {
   return new Promise((done, reject) => {
-    const child = spawnDetached(command[0]!, command.slice(1), { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "inherit"] });
+    // Windows: a detached child (DETACHED_PROCESS) has no console, so every console program agy starts (hooks,
+    // npx/node MCP servers, docker) opens its own visible window. Give agy one hidden console instead
+    // (CREATE_NO_WINDOW, which needs no inherited std handle); its children share it. taskkill /T still ends the tree.
+    const win = process.platform === "win32";
+    const child = win
+      ? spawn(command[0]!, command.slice(1), { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true })
+      : spawnDetached(command[0]!, command.slice(1), { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "inherit"] });
+    if (win) child.stderr!.on("data", (chunk: Buffer) => { process.stderr.write(chunk); });
     options.child?.(child);
     const chunks: Buffer[] = [];
     let size = 0;

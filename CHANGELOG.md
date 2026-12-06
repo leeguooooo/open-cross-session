@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The Antigravity receiver (`ocs agy start`) no longer opens a visible console window for every program agy starts on Windows. Each agy task was started detached, so it had no console, and Windows gave every console child (agy hooks, `npx`/`node` MCP servers, `docker`) its own window: a dozen or more per task. agy now runs in one hidden console that its children share. Stopping a task still ends the whole process tree with `taskkill /T`. macOS and Linux are unchanged
+
 ## 0.9.26
 
 - Deliver a Claude wake directly if its receipt helper executable has already disappeared before launch. A helper that starts and then exits without a receipt still leaves the outcome unknown.
