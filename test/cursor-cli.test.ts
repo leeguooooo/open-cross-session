@@ -139,6 +139,14 @@ test("real CLI: when no chat can be created, no prompt runs and the failure is r
   expect(f.turns().map((turn) => turn.args[0])).toEqual(["create-chat"]);
 }, 60000);
 
+test("real CLI: create-chat without an id or stderr reports its exit status and id count", async () => {
+  const f = await fixture({ OCS_CURSOR_TEST_CREATE_EMPTY: "1" });
+  const { channel } = JSON.parse((await f.run(["dm", "cursor", "Do it", "--as", "tester", "--json"])).output);
+  const reply = await until(() => f.messages(channel).find((message) => message.from === "cursor") ?? null);
+  expect(reply.body).toContain("did not return a chat id (exit 0, 0 chat ids on stdout)");
+  expect(f.turns().map((turn) => turn.args[0])).toEqual(["create-chat"]);
+}, 60000);
+
 test("real CLI: a stop during chat creation never starts the task", async () => {
   const f = await fixture({ OCS_CURSOR_TEST_CREATE_DELAY: "1500" });
   expect((await f.run(["dm", "cursor", "Do it", "--as", "tester"])).code).toBe(0);

@@ -104,8 +104,12 @@ export function parseCursorResult(output: string): { success: boolean; response:
     response: typeof result?.result === "string" ? result.result : "", chat };
 }
 
+function createdChatIds(output: string): string[] {
+  return output.split(/\s+/).filter((word) => UUID_RE.test(word));
+}
+
 export function parseCreatedChat(output: string): string | null {
-  const ids = output.split(/\s+/).filter((word) => UUID_RE.test(word));
+  const ids = createdChatIds(output);
   return ids.length === 1 ? ids[0]!.toLowerCase() : null;
 }
 
@@ -225,7 +229,9 @@ export async function runCursorWorker(options: CursorOptions, env: NodeJS.Proces
       child: (child) => { agent = child; } });
     if (closing) throw new Error(M.interrupted);
     const id = created.code === 0 && created.reason === null ? parseCreatedChat(created.output) : null;
-    if (id === null) throw new Error(errorText(created.error) || M.chatFailed);
+    // Exit code, timeout and how many ids stdout held: a failure with an empty stderr is still diagnosable.
+    if (id === null) throw new Error(errorText(created.error) ||
+      M.chatFailed(created.reason ?? `exit ${created.code}`, createdChatIds(created.output).length));
     queue.saveChat(channel, options.cwd, id); // stored before any prompt runs in it
     return id;
   };

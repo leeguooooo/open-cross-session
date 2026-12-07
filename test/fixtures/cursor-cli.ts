@@ -24,6 +24,8 @@ if (process.env.OCS_CURSOR_TEST_LOG) appendFileSync(process.env.OCS_CURSOR_TEST_
 if (args[0] === "create-chat") {
   await new Promise((wait) => setTimeout(wait, Number(process.env.OCS_CURSOR_TEST_CREATE_DELAY ?? 0)));
   if (process.env.OCS_CURSOR_TEST_CREATE_FAIL === "1") { console.error("Error: Authentication required."); process.exit(1); }
+  // Exit 0 with no id and nothing on stderr: the shape of the unexplained live failure.
+  if (process.env.OCS_CURSOR_TEST_CREATE_EMPTY === "1") process.exit(0);
   console.log(CHAT);
   process.exit(0);
 }

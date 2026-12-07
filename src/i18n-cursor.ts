@@ -19,7 +19,7 @@ const en = {
   taskTimeout: "cursor task timed out; partial effects are unknown",
   malformed: "cursor returned no valid final JSON result",
   outputLimit: "cursor exceeded the output limit; partial effects are unknown",
-  chatFailed: "cursor-agent create-chat did not return a chat id",
+  chatFailed: (status: string, ids: number) => `cursor-agent create-chat did not return a chat id (${status}, ${ids} chat ids on stdout)`,
 };
 const zh: typeof en = {
   header: "Cursor agent 接收端（唤醒: ocs dm cursor / @cursor）",
@@ -41,6 +41,6 @@ const zh: typeof en = {
   taskTimeout: "cursor 任务超时，部分操作结果未知",
   malformed: "cursor 未返回有效的最终 JSON 结果",
   outputLimit: "cursor 输出超过上限，部分操作结果未知",
-  chatFailed: "cursor-agent create-chat 没有返回对话 id",
+  chatFailed: (status, ids) => `cursor-agent create-chat 没有返回对话 id（${status}，stdout 中有 ${ids} 个对话 id）`,
 };
 export function cursorMessages(lang: Lang): typeof en { return lang === "zh" ? zh : en; }
