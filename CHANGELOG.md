@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Interactive Antigravity CLI windows and `agy acp` sessions installed via Homebrew Cask (whose process binary is `antigravity` behind the `/opt/homebrew/bin/agy` wrapper) are now recognized for discovery, `ocs whoami`, registration, and wake delivery.
+
 ## 0.9.26
 
 - Deliver a Claude wake directly if its receipt helper executable has already disappeared before launch. A helper that starts and then exits without a receipt still leaves the outcome unknown.

@@ -42,6 +42,13 @@ const NOTE_MAX_BYTES = 5120;
 /** agy subcommands; any of these as argv[1] is not an interactive window. */
 const SUBCOMMANDS = new Set(["acp", "agent", "agents", "agentapi", "changelog", "help", "install", "mcp", "mic-serve", "models",
   "plugin", "plugins", "remote-control", "update"]);
+// Homebrew Cask installs the binary as `antigravity` with `/opt/homebrew/bin/agy` as a wrapper.
+// Keep exact basenames so look-alike processes (e.g. `agy-indexer`, `antigravity-helper`, or
+// desktop `Antigravity`) are still excluded.
+const AGY_EXECUTABLE_NAMES = new Set(["agy", "antigravity"]);
+export function isAgyExecutable(pathOrComm: string): boolean {
+  return AGY_EXECUTABLE_NAMES.has(basename(pathOrComm).replace(/\.exe$/i, ""));
+}
 
 export const isAgyConversationId = (id: string): boolean => UUID.test(id);
 /** Canonical address: the full conversation id, so sender name and DM identity never drift. */
@@ -145,7 +152,7 @@ function defaultRun(exe: string, args: string[], env: NodeJS.ProcessEnv, timeout
 
 /** Interactive TUI only: print mode (-p/--print/--prompt) and subcommands hold presence locks too. */
 export function isInteractiveAgy(p: AgyProc): boolean {
-  if (basename(p.comm).replace(/\.exe$/i, "") !== "agy") return false;
+  if (!isAgyExecutable(p.comm)) return false;
   if (p.tty === "??" || p.tty === "?" || p.tty === "") return false;
   const argv = p.args.split(/\s+/).slice(1);
   if (argv.length > 0 && SUBCOMMANDS.has(argv[0]!)) return false;
@@ -154,7 +161,7 @@ export function isInteractiveAgy(p: AgyProc): boolean {
 
 /** An ACP stdio server (or its per-session worker). It has no tty; its sessions are proved by brain-dir holding. */
 export function isAcpAgy(p: AgyProc): boolean {
-  if (basename(p.comm).replace(/\.exe$/i, "") !== "agy") return false;
+  if (!isAgyExecutable(p.comm)) return false;
   const argv = p.args.split(/\s+/).slice(1);
   return argv[0] === "acp" && !argv.some((a) => a === "--login" || a === "-h" || a === "--help");
 }
@@ -213,7 +220,7 @@ function nearestAgyAncestor(proc: (pid: number) => AgyProc | null, env: NodeJS.P
     const p = table.get(pid);
     if (p === undefined) return null;
     const name = basename(p.comm).replace(/\.exe$/i, "");
-    if (name === "agy") return proc(pid);
+    if (AGY_EXECUTABLE_NAMES.has(name)) return proc(pid);
     if (/^(codex|codex-cxs|claude|pi|pi-rpc|hermes|opencode)$/.test(name) || /^grok(?:-\d[^/]*)?$/.test(name) ||
         /\/(?:ChatGPT|Claude)\.app\//.test(p.comm)) return null;
     if (p.ppid === pid) return null;
@@ -262,7 +269,7 @@ export function registerSelfAgyWindow(env: NodeJS.ProcessEnv = process.env, deps
   const port = Number(LS_ADDRESS_RE.exec(address)![1]);
   if (!(deps.listener ?? defaultListener)(host.pid, port)) return null;
   const exe = typeof env.ANTIGRAVITY_AGENTAPI_EXE === "string" && isAbsolute(env.ANTIGRAVITY_AGENTAPI_EXE) &&
-    basename(env.ANTIGRAVITY_AGENTAPI_EXE) === "agy" ? env.ANTIGRAVITY_AGENTAPI_EXE : isAbsolute(host.comm) ? host.comm : null;
+    isAgyExecutable(env.ANTIGRAVITY_AGENTAPI_EXE) ? env.ANTIGRAVITY_AGENTAPI_EXE : isAbsolute(host.comm) ? host.comm : null;
   const current = readRegistration(host.pid, env);
   if (current === null || current.start !== host.start || current.lsAddress !== address || current.token !== token || current.exe !== exe) {
     try {
@@ -365,7 +372,7 @@ export function wakeAgyWindow(conversationId: string, note: string, deps: AgyWin
   const port = Number(LS_ADDRESS_RE.exec(reg.lsAddress)![1]);
   if (!(deps.listener ?? defaultListener)(window.pid, port)) return { ok: false, reason: "unavailable", detail: "window's local server is not listening on its registered port" };
   const exe = reg.exe ?? (isAbsolute(p.comm) ? p.comm : null);
-  if (exe === null || basename(exe) !== "agy") return { ok: false, reason: "unavailable", detail: "cannot locate the agy executable" };
+  if (exe === null || !isAgyExecutable(exe)) return { ok: false, reason: "unavailable", detail: "cannot locate the agy executable" };
   // Only the address and token: the child must not inherit this shell's identity variables.
   const childEnv: NodeJS.ProcessEnv = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: env.HOME ?? homedir(),
     ANTIGRAVITY_LS_ADDRESS: reg.lsAddress, ANTIGRAVITY_CSRF_TOKEN: reg.token };

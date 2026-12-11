@@ -31,7 +31,7 @@ export function selfGrokSessionId(env: NodeJS.ProcessEnv = process.env,
       const p = table.get(pid); if (!p) return null;
       const name = basename(p.comm).replace(/\.exe$/i, "");
       if (/^grok(?:-\d[^/]*)?$/.test(name)) return id.toLowerCase();
-      if (/^(codex|claude|pi|hermes|agy)$/.test(name) || /\/(?:ChatGPT|Claude)\.app\//.test(p.comm)) return null;
+      if (/^(codex|claude|pi|hermes|agy|antigravity)$/.test(name) || /\/(?:ChatGPT|Claude)\.app\//.test(p.comm)) return null;
       if (p.ppid === pid) break;
       pid = p.ppid;
     }
