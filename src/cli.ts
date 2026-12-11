@@ -1224,7 +1224,7 @@ async function cmdWhoLocal(parsed: Parsed, peers?: Awaited<ReturnType<typeof lan
   } else if (codexCandidates.length > 0) {
     console.log(M.whoCodexNone(roster.codexIpc));
     // 只在列不出时才多花一次探测：几种原因在用户那里都长成上面那一句。
-    if (process.platform !== "win32") console.log(`  ${M.codexLivenessWhy(diagnoseCodexLiveness())}`);
+    console.log(`  ${M.codexLivenessWhy(diagnoseCodexLiveness())}`);
   }
   // 静默降级最难查：`codex` 是 shell 函数/别名时探测判不可用，终端里活着的 codex 就
   // 只能靠 IPC/cmux 够——而它们够不着终端。有活的非 Desktop 目标时必须把这句说出来。
@@ -1584,7 +1584,7 @@ async function cmdDoctor(parsed: Parsed): Promise<void> {
   // Desktop IPC 是私有协议降级路径，它不可用不再等于「codex 不可达」。
   // doctor 用完整探测（真起一次 codex queue --help）：热路径只做 PATH 检查图快，
   // 诊断这里愿意为准确性付那半秒。
-  if (process.platform === "win32") console.log(`  ｰ  ${M.doctorCodexQueueWindows}`);
+  if (process.platform === "win32") ok(M.doctorCodexQueueWindows);
   else if (codexQueueSupported()) ok(M.doctorCodexQueueOk);
   else warn(M.doctorCodexQueueMissing);
   if (process.platform !== "win32") console.log(`  ｰ  ${M.doctorCodexDaemon(await diagnoseCodexDaemon())}`);
@@ -1615,11 +1615,9 @@ async function cmdDoctor(parsed: Parsed): Promise<void> {
   if (codex.length >= 2) ok(M.doctorRollouts(codex.length));
   else if (codex.length === 1) warn(M.doctorOneRollout);
   else warn(M.doctorNoRollouts);
-  if (process.platform !== "win32") {
-    const why = diagnoseCodexLiveness();
-    if (why.kind === "live") ok(M.codexLivenessWhy(why));
-    else warn(M.codexLivenessWhy(why));
-  }
+  const why = diagnoseCodexLiveness();
+  if (why.kind === "live") ok(M.codexLivenessWhy(why));
+  else warn(M.codexLivenessWhy(why));
 
   console.log(M.doctorOpenCode);
   if (!openCodePluginCurrent() && parsed.flags.has("fix")) {

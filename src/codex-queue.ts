@@ -22,6 +22,7 @@ import fs, { constants, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isCodexThreadId, listCodexRolloutFiles, codexSessionsRoot } from "./codex-sessions.ts";
 import { codexDaemonLoadedPid } from "./codex-daemon.ts";
+import { windowsProcessTable, windowsRolloutHolders } from "./codex-holders-win.ts";
 
 /** `codex --version` 探测预算。 */
 export const CODEX_CLI_PROBE_TIMEOUT_MS = 3000;
@@ -52,6 +53,11 @@ export function resetCodexCliProbeCache(): void {
  * 不可用，Desktop IPC 又投不进时消息只能停在 inbox。只认这几个固定目录，不扫描任意路径。
  */
 export function codexFallbackDirs(env: NodeJS.ProcessEnv = process.env): string[] {
+  if (process.platform === "win32") {
+    // The official standalone installer puts codex.exe here (not on PATH in every shell).
+    const local = windowsEnv(env, "LOCALAPPDATA")?.trim();
+    return local ? [join(local, "Programs", "OpenAI", "Codex", "bin")] : [];
+  }
   const home = env.HOME?.trim();
   return [
     ...(home ? [join(home, ".local", "bin")] : []),
@@ -70,9 +76,12 @@ export function codexFallbackDirs(env: NodeJS.ProcessEnv = process.env): string[
  * doctor 另有完整探测。
  */
 export function resolveCodexBinary(env: NodeJS.ProcessEnv = process.env): string | null {
-  const dirs = [...(env.PATH ?? "").split(":").filter((dir) => dir !== ""), ...codexFallbackDirs(env)];
+  const windows = process.platform === "win32";
+  const searchPath = windows ? windowsEnv(env, "PATH") ?? "" : env.PATH ?? "";
+  const dirs = [...searchPath.split(windows ? ";" : ":").filter((dir) => dir !== ""), ...codexFallbackDirs(env)];
   for (const dir of dirs) {
-    const candidate = join(dir, "codex");
+    // Windows: only a real codex.exe. A `codex.cmd` npm shim would need a shell to run.
+    const candidate = join(dir, windows ? "codex.exe" : "codex");
     try {
       fs.accessSync(candidate, constants.X_OK);
       if (!statSync(candidate).isFile()) continue;
@@ -90,18 +99,57 @@ function codexBinary(env: NodeJS.ProcessEnv): string | null {
   return cliProbeCache;
 }
 
-/** 本机能不能走 `codex queue`。 */
+/**
+ * Windows env lookup ignoring key case: `process.env` does this itself, but a copied env
+ * (`{ ...process.env }`) keeps Windows' own spelling, usually `Path`.
+ */
+function windowsEnv(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  if (env[name] !== undefined) return env[name];
+  const key = Object.keys(env).find((candidate) => candidate.toUpperCase() === name);
+  return key === undefined ? undefined : env[key];
+}
+
+/**
+ * 本机能不能走 `codex queue`。
+ *
+ * Windows: yes whenever a target is live. There the queue runs the rollout holder's own
+ * codex.exe (see queueBinaryFor), and a holder passes isCodexRolloutHolder only as a codex
+ * executable or as ChatGPT Desktop. So "available" depends on the target, not on PATH.
+ */
 export function codexQueueAvailable(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (process.platform === "win32") return true;
   return codexBinary(env) !== null;
+}
+
+/**
+ * The `codex` binary that queues to a live target.
+ *
+ * Windows: the holder's own image when it is a codex executable running as us. ChatGPT Desktop
+ * ships its own codex.exe inside its package, and it may be newer than a standalone CLI on PATH.
+ * Writing with the exact binary that owns the thread store rules out a version mismatch. Real
+ * test (Desktop 26.1209, its bundled codex 0.177): `codex queue` started a turn in the open
+ * Desktop task within seconds (`turn_trigger: "queue"`). Otherwise PATH / codexFallbackDirs.
+ */
+function queueBinaryFor(pid: number, env: NodeJS.ProcessEnv, table?: ReadonlyMap<number, PsEntry>): string | null {
+  if (process.platform === "win32") {
+    const holder = (table ?? psTable(env)).get(pid);
+    if (holder !== undefined && holder.owned === true && CODEX_EXECUTABLE_NAMES.has(executableName(holder)) &&
+        /^[a-z]:\\/i.test(holder.comm)) {
+      return holder.comm;
+    }
+  }
+  return codexBinary(env);
 }
 
 /**
  * 起 `codex` 子进程用的命令和环境：用解析出的绝对路径，并把它所在目录放到 PATH 最前，
  * 这样 npm 装的 `#!/usr/bin/env node` 包装脚本在精简 PATH 下也能找到同目录的解释器。
  */
-function codexSpawn(env: NodeJS.ProcessEnv): { command: string; env: NodeJS.ProcessEnv } {
-  const binary = codexBinary(env);
+function codexSpawn(env: NodeJS.ProcessEnv, binary_?: string | null): { command: string; env: NodeJS.ProcessEnv } {
+  const binary = binary_ === undefined ? codexBinary(env) : binary_;
   if (binary === null) return { command: "codex", env };
+  // A real .exe needs no interpreter next to it, so PATH stays as it is.
+  if (process.platform === "win32") return { command: binary, env };
   const dir = dirname(binary);
   const path = env.PATH ?? "";
   return { command: binary, env: path.split(":").includes(dir) ? env : { ...env, PATH: path ? `${dir}:${path}` : dir } };
@@ -200,6 +248,16 @@ export function codexRolloutHolderPids(
     byPath.set(realpathOrSelf(file.path), file.threadId);
   }
   if (byPath.size === 0) return live;
+  if (process.platform === "win32") {
+    // Restart Manager instead of lsof (codex-holders-win.ts). With a table, only verified holders
+    // count, so batches holding nothing but indexers are dropped without bisecting them.
+    const accept = table === undefined ? undefined : (pid: number) => isCodexRolloutHolder(pid, table);
+    for (const [path, holders] of windowsRolloutHolders([...byPath.keys()], accept).holders) {
+      const id = byPath.get(path);
+      if (id !== undefined && !live.has(id)) live.set(id, holders[0]!);
+    }
+    return live;
+  }
   // Process-scoped enumeration avoids ARG_MAX when checking the entire rollout history.
   // The raw diagnostic API still accepts any holder when no process table is supplied.
   const pids = table === undefined ? null : [...table.keys()].filter((pid) => isCodexRolloutHolder(pid, table));
@@ -276,7 +334,7 @@ const CODEX_DIAGNOSE_MAX_FILES = 64;
  */
 export type CodexLivenessDiagnosis =
   | { kind: "no-rollouts"; root: string }
-  | { kind: "probe-failed"; tool: "lsof" | "ps"; detail: string }
+  | { kind: "probe-failed"; tool: "lsof" | "ps" | "Restart Manager"; detail: string }
   | { kind: "no-holder"; recent: number; root: string }
   | { kind: "holder-rejected"; holders: Array<{ pid: number; comm: string }> }
   | { kind: "live"; pids: number[] };
@@ -303,10 +361,16 @@ export function diagnoseCodexLiveness(
   const table = options.table ?? psTable(env);
   if (table.size === 0) return { kind: "probe-failed", tool: "ps", detail: "empty process table" };
   // 故意不按身份预过滤：要看到「谁持有」，才分得清「没人持有」和「持有者没过身份校验」。
-  const probe = runLsof(["--", ...recent], env);
-  if (probe.failure !== null) return { kind: "probe-failed", tool: "lsof", detail: probe.failure };
   const pids = new Set<number>();
-  for (const holders of parseLsofRegHolders(probe.stdout).values()) for (const pid of holders) pids.add(pid);
+  if (process.platform === "win32") {
+    const probe = windowsRolloutHolders(recent);
+    if (probe.failure !== null) return { kind: "probe-failed", tool: "Restart Manager", detail: probe.failure };
+    for (const holders of probe.holders.values()) for (const pid of holders) pids.add(pid);
+  } else {
+    const probe = runLsof(["--", ...recent], env);
+    if (probe.failure !== null) return { kind: "probe-failed", tool: "lsof", detail: probe.failure };
+    for (const holders of parseLsofRegHolders(probe.stdout).values()) for (const pid of holders) pids.add(pid);
+  }
   if (pids.size === 0) return { kind: "no-holder", recent: recent.length, root };
   const accepted = [...pids].filter((pid) => isCodexRolloutHolder(pid, table));
   if (accepted.length > 0) return { kind: "live", pids: accepted };
@@ -356,7 +420,9 @@ export function queueCodexThread(input: {
       detail: "`codex queue` unavailable (no codex CLI on PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin)",
     };
   }
-  const pid = input.livePid ?? codexThreadLivePid(threadId, env);
+  // One process table for liveness and for picking the binary: both describe the same holder.
+  const table = process.platform === "win32" ? psTable(env) : undefined;
+  const pid = input.livePid ?? codexThreadLivePid(threadId, env, table);
   if (pid === null) {
     return {
       ok: false,
@@ -366,7 +432,25 @@ export function queueCodexThread(input: {
         `\`codex queue\` would write to the thread store with nobody to read it`,
     };
   }
-  const codex = codexSpawn(env);
+  // Windows: a holder that is gone from the fresh snapshot exited after the liveness check.
+  // Queueing now would leave the message unread in the thread store, so refuse before writing.
+  if (table !== undefined && table.size > 0 && !table.has(pid)) {
+    return {
+      ok: false,
+      reason: "not-live",
+      detail: `rollout holder pid ${pid} for thread ${threadId} exited before \`codex queue\` ran`,
+    };
+  }
+  const binary = queueBinaryFor(pid, env, table);
+  if (binary === null) {
+    return {
+      ok: false,
+      reason: "unavailable",
+      detail: `\`codex queue\` unavailable: holder pid ${pid} is not a codex.exe and no codex.exe is on PATH or in ` +
+        `${codexFallbackDirs(env).join(", ") || "%LOCALAPPDATA%\\Programs\\OpenAI\\Codex\\bin"}`,
+    };
+  }
+  const codex = codexSpawn(env, binary);
   const proc = spawnSync(codex.command, ["queue", "--thread", threadId, "--message", input.prompt], {
     encoding: "utf8",
     timeout: CODEX_QUEUE_TIMEOUT_MS,
@@ -468,8 +552,13 @@ export function codexHosts(
     let cursor: number | undefined = pid;
     // 深度封顶：进程表理论上无环，但 pid 复用下的坏数据不该把 who 卡死。
     for (let hop = 0; hop < 12 && cursor !== undefined && cursor > 1; hop++) {
-      const node: { ppid: number; tty: string; comm: string } | undefined = table.get(cursor);
+      const node: PsEntry | undefined = table.get(cursor);
       if (node === undefined) break;
+      // Windows: ChatGPT Desktop is a Store package, not a .app bundle (codex-holders-win.ts).
+      if (node.desktop === true) {
+        app = "ChatGPT";
+        break;
+      }
       const bundle = APP_BUNDLE_RE.exec(node.comm);
       if (bundle !== null) {
         app = bundle[1]!;
@@ -488,10 +577,23 @@ export interface PsEntry {
   tty: string;
   /** 可执行文件的完整路径（macOS 的 `comm` 就是路径）。 */
   comm: string;
+  /** Windows only: lower-case exe name without `.exe`. POSIX entries use comm's basename. */
+  name?: string;
+  /** Windows only: runs as the current user (false also when its token is unreadable). */
+  owned?: boolean;
+  /** Windows only: ChatGPT Desktop, by package identity plus an image inside its package. */
+  desktop?: boolean;
+}
+
+/** The name a holder is judged by: exact basename on POSIX, normalized exe name on Windows. */
+function executableName(entry: PsEntry): string {
+  return entry.name ?? entry.comm.split("/").pop() ?? "";
 }
 
 /** 全机进程表。一次 spawn，判活和宿主解析共用。 */
 export function psTable(env: NodeJS.ProcessEnv = process.env): Map<number, PsEntry> {
+  // Windows has no `ps`: a Toolhelp snapshot with image paths, owner and package identity.
+  if (process.platform === "win32") return windowsProcessTable();
   const probe = spawnSync("ps", ["-A", "-o", "pid=,ppid=,tty=,comm="], {
     encoding: "utf8",
     timeout: CODEX_LSOF_TIMEOUT_MS,
@@ -523,6 +625,9 @@ const CODEX_EXECUTABLE_NAMES = new Set(["codex", "codex-cxs"]);
  *   * 终端 TUI：持有者自己（或祖先）就是 `codex` / `codex-cxs` 二进制；
  *   * Desktop 托管：持有者挂在 ChatGPT.app 的进程树下。
  * 名字按 basename 精确比（codex / codex-cxs），不用 includes；索引器、监控器不算。
+ * Windows（#108）：名字是去掉 `.exe` 的小写 exe 名（codex.exe / codex-cxs.exe 精确比），
+ * Desktop 按包身份 `OpenAI.Codex_…` + 映像在包目录内认（codex-holders-win.ts），
+ * 并且整条链上不许出现别的用户的进程。
  */
 export function isCodexRolloutHolder(pid: number, table: ReadonlyMap<number, PsEntry>): boolean {
   let cursor: number | undefined = pid;
@@ -530,8 +635,11 @@ export function isCodexRolloutHolder(pid: number, table: ReadonlyMap<number, PsE
   for (let hop = 0; hop < 12 && cursor !== undefined && cursor > 1; hop++) {
     const node: PsEntry | undefined = table.get(cursor);
     if (node === undefined) return false;
-    if (CODEX_EXECUTABLE_NAMES.has(node.comm.split("/").pop() ?? "")) return true;
-    if (CHATGPT_BUNDLE_RE.test(node.comm)) return true;
+    // Windows reports holders of every account (lsof as a normal user only sees our own).
+    // Another user's process, or one whose token we cannot read, is never our session.
+    if (node.owned === false) return false;
+    if (CODEX_EXECUTABLE_NAMES.has(executableName(node))) return true;
+    if (CHATGPT_BUNDLE_RE.test(node.comm) || node.desktop === true) return true;
     cursor = node.ppid;
   }
   return false;

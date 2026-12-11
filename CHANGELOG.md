@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Codex tasks on Windows are reachable again (#108). ChatGPT Desktop 26.1120 and later no longer serve `\\.\pipe\codex-ipc` (the Windows side of #96), and on Windows ocs had no other way into a Codex task, so `ocs who` listed none and every DM stayed in the inbox. ocs now uses the same `codex queue` fallback as macOS. Before anything is queued, it proves that the task is live: the Windows Restart Manager (`rstrtmgr.dll`, no admin rights needed) must show that the thread's rollout is held open by codex.exe or by ChatGPT Desktop (package `OpenAI.Codex`, image inside the package), running as you. Processes of other accounts never count. On Windows the process table is a Toolhelp snapshot instead of `ps`, and a parent link through a reused pid is dropped. The message is queued with the holder's own codex.exe, so the binary always matches the version that owns the thread store; a codex.exe on PATH or in `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin` is the fallback. `ocs doctor` and `ocs who` now explain Windows liveness too. As on macOS, a queued message shows up in the task as a plain user message, not with Desktop's native source envelope
+
 ## 0.9.26
 
 - Deliver a Claude wake directly if its receipt helper executable has already disappeared before launch. A helper that starts and then exits without a receipt still leaves the outcome unknown.
