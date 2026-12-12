@@ -5,6 +5,12 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to rebuild
+        type: string
+        required: true
   workflow_call:
     inputs:
       tag:
@@ -19,6 +25,7 @@ env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 jobs:
   binaries:
+    if: github.event_name != 'workflow_dispatch' || (github.ref == 'refs/heads/main' && startsWith(inputs.tag, 'v'))
     strategy:
       matrix:
         # Self-hosted: darwin-arm64 only (the build Mac has no Rosetta for an x64 smoke test, and Linux
@@ -30,9 +37,13 @@ jobs:
     env:
       HAS_SIGNING: ${{ secrets.APPLE_SIGNING_CERTIFICATE != '' && secrets.APPLE_SIGNING_CERTIFICATE_PASSWORD != '' && secrets.APPLE_SIGN_IDENTITY != '' }}
     steps:
+      - name: Validate release tag
+        shell: bash
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - name: release notes exist in CHANGELOG.md
         run: scripts/release-notes.sh "${RELEASE_TAG}" > /dev/null
@@ -56,6 +67,11 @@ jobs:
         run: |
           set -euo pipefail
           kc="$RUNNER_TEMP/signing.keychain-db"
+          cleanup() {
+            rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/asc.p8" "$RUNNER_TEMP/notarize.zip"
+            security delete-keychain "$kc" || true
+          }
+          trap cleanup EXIT
           pw="$(openssl rand -hex 20)"
           security create-keychain -p "$pw" "$kc"
           security set-keychain-settings -lut 21600 "$kc"
@@ -63,6 +79,18 @@ jobs:
           echo "$APPLE_SIGNING_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$APPLE_SIGNING_CERTIFICATE_PASSWORD" \
             -T /usr/bin/codesign -T /usr/bin/security
+          for ca in DeveloperIDG2CA DeveloperIDCA; do
+            file="$RUNNER_TEMP/$ca.cer"
+            curl -fsSL "https://www.apple.com/certificateauthority/$ca.cer" -o "$file"
+            case "$ca" in
+              DeveloperIDG2CA) digest=f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a ;;
+              DeveloperIDCA) digest=7afc9d01a62f03a2de9637936d4afe68090d2de18d03f29c88cfb0b1ba63587f ;;
+            esac
+            printf '%s  %s\n' "$digest" "$file" | shasum -a 256 -c -
+            if ! security find-certificate -a -Z "$kc" | grep -i "$digest" >/dev/null; then
+              security add-certificates -k "$kc" "$file"
+            fi
+          done
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$kc" >/dev/null
           # Runner keychain paths have no spaces; preserve the existing search list.
           # shellcheck disable=SC2046
@@ -78,7 +106,6 @@ jobs:
             --wait --timeout 30m
           rm -f "$RUNNER_TEMP/asc.p8" "$RUNNER_TEMP/notarize.zip"
           spctl -a -vvv -t install ocs
-          security delete-keychain "$kc" || true
       # 没有签名 secrets（fork 构建 tag）时退回 ad-hoc：未签名的构建照样能用，不算失败。
       - name: ad-hoc sign macOS binary
         if: runner.os == 'macOS' && env.HAS_SIGNING != 'true'
@@ -117,7 +144,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - run: bun install
       - name: build binary
@@ -148,7 +175,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
       - name: take the local hand-off (self-hosted)
         if: ${{ (vars.USE_HOSTED_RUNNERS != 'true' && github.repository_owner == 'leeguooooo') }}
         run: |
