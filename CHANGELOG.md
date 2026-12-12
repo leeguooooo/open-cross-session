@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On Windows, check rollout ownership with Restart Manager and Toolhelp before queueing to a live Codex task. Refuse delivery if the process snapshot fails.
+
 ## 0.9.27
 
 - Verify Codex project addresses even when the session metadata exceeds 16 KB.

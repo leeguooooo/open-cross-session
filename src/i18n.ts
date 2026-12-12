@@ -522,7 +522,7 @@ Data directory: ~/.ocs (override with OCS_HOME). Language: OCS_LANG=en|zh.`,
       case "loaded": return `Codex app-server daemon: pid ${d.pid}, ${d.threads} loaded session(s) (0 can also mean the probe failed)`;
     }
   },
-  doctorCodexQueueWindows: "`codex queue` is not used on Windows (no lsof to prove a task is live); Desktop tasks go through Desktop IPC below",
+  doctorCodexQueueWindows: "`codex queue` on Windows: a task counts as live only while codex.exe or ChatGPT Desktop, running as you, holds its rollout open (Windows Restart Manager); the message is queued with that holder's own codex.exe",
   doctorCodexQueueMissing:
     "`codex queue` unavailable (no codex CLI on PATH or in ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, or too old): only ChatGPT Desktop IPC / cmux remain",
   doctorIpcOk: (path) => `Desktop IPC router socket available (${path})`,
@@ -530,7 +530,7 @@ Data directory: ~/.ocs (override with OCS_HOME). Language: OCS_LANG=en|zh.`,
   doctorIpcPipeVerified: (path, pid, image) =>
     `Desktop IPC pipe passed the identity check (${path}): served by ChatGPT Desktop, pid ${pid ?? "?"}, ${image ?? "?"}, same user`,
   doctorIpcPipeRefused: (reason) =>
-    `Desktop IPC pipe not used — ${reason}. ocs only talks to a pipe served by ChatGPT Desktop running as you; messages stay in the inbox`,
+    `Desktop IPC pipe not used — ${reason}. ocs only talks to a pipe served by ChatGPT Desktop running as you; Desktop tasks whose rollout is held open still get \`codex queue\` (above), the rest stay in the inbox`,
   doctorIpcRouteOk: "this Codex task is claimed by an open Desktop renderer (wakeable)",
   doctorIpcRouteMissing: (thread) =>
     `this Codex task (${thread.slice(0, 8)}) is not claimed by an open Desktop renderer; Desktop IPC needs its task view open/selected. Terminal sessions with a verified live rollout use \`codex queue\` independently; stored messages remain in \`ocs inbox\``,
@@ -544,7 +544,9 @@ Data directory: ~/.ocs (override with OCS_HOME). Language: OCS_LANG=en|zh.`,
       case "no-rollouts":
         return `why: no rollout files under ${d.root} — Codex writes elsewhere (check CODEX_HOME) or runs on another machine / in the cloud`;
       case "probe-failed":
-        return `why: liveness probe failed (${d.tool}: ${d.detail}) — treated as offline; check that ${d.tool} is installed and responsive`;
+        return d.tool === "Restart Manager"
+          ? `why: liveness probe failed (Windows Restart Manager: ${d.detail}) — treated as offline`
+          : `why: liveness probe failed (${d.tool}: ${d.detail}) — treated as offline; check that ${d.tool} is installed and responsive`;
       case "no-holder":
         return d.recent === 0
           ? `why: no rollout under ${d.root} was written in the last 24h — the running Codex likely uses a different CODEX_HOME`
@@ -958,7 +960,7 @@ ${lanMessages("zh").help}
       case "loaded": return `Codex app-server 守护进程：pid ${d.pid}，${d.threads} 个会话 loaded（0 也可能是探测失败）`;
     }
   },
-  doctorCodexQueueWindows: "Windows 上不走 `codex queue`（没有 lsof 证明任务活着）；Desktop 里的任务走下面的 Desktop IPC",
+  doctorCodexQueueWindows: "Windows 上的 `codex queue`：只有以你的身份运行的 codex.exe 或 ChatGPT Desktop 开着 rollout 时才算活着（Windows Restart Manager）；消息用这个持有者自己的 codex.exe 排队",
   doctorCodexQueueMissing:
     "`codex queue` 不可用（PATH 和 ~/.local/bin、/opt/homebrew/bin、/usr/local/bin 里都没有 codex，或版本过旧）：只剩 ChatGPT Desktop IPC / cmux",
   doctorIpcOk: (path) => `Desktop IPC 路由 socket 存在（${path}）`,
@@ -966,7 +968,7 @@ ${lanMessages("zh").help}
   doctorIpcPipeVerified: (path, pid, image) =>
     `Desktop IPC 管道通过身份校验（${path}）：服务端是 ChatGPT Desktop，pid ${pid ?? "?"}，${image ?? "?"}，与你同一用户`,
   doctorIpcPipeRefused: (reason) =>
-    `Desktop IPC 管道不用——${reason}。ocs 只跟「以你的身份运行的 ChatGPT Desktop」提供的管道通信，消息留在收件箱`,
+    `Desktop IPC 管道不用——${reason}。ocs 只跟「以你的身份运行的 ChatGPT Desktop」提供的管道通信；rollout 仍被开着的 Desktop 任务照样走 \`codex queue\`（见上），其余留在收件箱`,
   doctorIpcRouteOk: "当前 Codex task 已被打开的 Desktop renderer 认领（可唤醒）",
   doctorIpcRouteMissing: (thread) =>
     `当前 Codex task（${thread.slice(0, 8)}）未被打开的 Desktop renderer 认领；Desktop IPC 需要打开或选中该 task 页面。持有 rollout 且通过活性校验的终端会话独立走 \`codex queue\`，持久消息仍可通过 \`ocs inbox\` 读取`,
@@ -980,7 +982,9 @@ ${lanMessages("zh").help}
       case "no-rollouts":
         return `原因：${d.root} 下没有 rollout 文件——Codex 写在别处（查 CODEX_HOME），或跑在另一台机器/云端`;
       case "probe-failed":
-        return `原因：活性探测失败（${d.tool}：${d.detail}），按离线处理；检查 ${d.tool} 是否安装、是否卡住`;
+        return d.tool === "Restart Manager"
+          ? `原因：活性探测失败（Windows Restart Manager：${d.detail}），按离线处理`
+          : `原因：活性探测失败（${d.tool}：${d.detail}），按离线处理；检查 ${d.tool} 是否安装、是否卡住`;
       case "no-holder":
         return d.recent === 0
           ? `原因：${d.root} 下 24 小时内没有写过的 rollout——正在跑的 Codex 多半用的是别的 CODEX_HOME`

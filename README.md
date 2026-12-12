@@ -515,7 +515,7 @@ Yes, on the same LAN. Run `ocs lan up` on both machines, pair them once with `oc
 
 ### Does it work on Windows?
 
-Yes. `ocs` ships a Windows x64 binary (`irm https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.ps1 | iex`), wakes Claude Code through its named-pipe inbox and ChatGPT Desktop's Codex through its local IPC pipe, and joins the LAN mode.
+Yes. `ocs` ships a Windows x64 binary (`irm https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.ps1 | iex`), wakes Claude Code through its named-pipe inbox and ChatGPT Desktop's Codex through `codex queue` (or its local IPC pipe, where Desktop still serves one), and joins the LAN mode. Before queueing, ocs uses the Windows Restart Manager to check that the task's rollout is held open by codex.exe or ChatGPT Desktop running as you, then prefers the holder's codex.exe. If the holder is Desktop itself, ocs looks for codex.exe on PATH or in the standalone install directory.
 
 The Codex pipe name (`\\.\pipe\codex-ipc`) is fixed and any local process could create it first, so since 0.7.1 ocs checks who is serving the pipe on the very connection it is about to use: the pipe must be owned by your user, and its server process must run as you and be ChatGPT Desktop (Store package `OpenAI.Codex`, image inside the package's install directory). Otherwise nothing is sent, the message stays in the inbox, and `ocs doctor` prints the reason. A Desktop that is not the Store package, or that runs elevated, is refused too.
 
