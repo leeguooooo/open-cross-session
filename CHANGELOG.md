@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.27
+
 - Verify Codex project addresses even when the session metadata exceeds 16 KB.
 - Recognize Homebrew Antigravity CLI and isolated ACP sessions using custom app data directories. Recheck directory ownership before delivery.
 - Hide child console windows for Antigravity receiver tasks on Windows.
