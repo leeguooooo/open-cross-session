@@ -145,7 +145,7 @@ export async function expandProjectAddress(
 /** Project of a Codex thread from its rollout head, else the daemon's loaded-thread record. */
 export function projectOfCodexThread(threadId: string, env: NodeJS.ProcessEnv = process.env): string | null {
   const id = threadId.toLowerCase();
-  const [session] = listCodexSessions(codexSessionsRoot(env), { limit: 1, threadIds: new Set([id]), headBytes: 16 * 1024 });
+  const [session] = listCodexSessions(codexSessionsRoot(env), { limit: 1, threadIds: new Set([id]) });
   return workspaceAliasForCwd(session?.cwd ?? codexDaemonSnapshot().threads.get(id)?.cwd ?? null);
 }
 

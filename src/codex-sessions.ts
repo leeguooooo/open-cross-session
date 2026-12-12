@@ -20,7 +20,7 @@ function sanitizeSingleLine(text: string): string {
   return text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, "").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/[\t\n]+/g, " ");
 }
 
-/** Bytes of each rollout read while building a listing. */
+/** Bytes of each rollout read for its metadata. Must hold the whole session_meta line (28-62 KB seen), or cwd is lost. */
 export const CODEX_ROLLOUT_HEAD_BYTES = 512 * 1024;
 
 const ROLLOUT_NAME_RE =
@@ -251,7 +251,6 @@ export interface ListCodexSessionsOptions {
   limit?: number;
   /** Only sessions whose recorded cwd is exactly this path. */
   cwd?: string;
-  headBytes?: number;
 }
 
 export function listCodexSessions(
@@ -259,14 +258,13 @@ export function listCodexSessions(
   options: ListCodexSessionsOptions = {},
 ): CodexSessionSummary[] {
   const limit = options.limit ?? 20;
-  const headBytes = options.headBytes ?? CODEX_ROLLOUT_HEAD_BYTES;
   const sessions: CodexSessionSummary[] = [];
   for (const file of listCodexRolloutFiles(root)) {
     if (sessions.length >= limit) break;
     if (options.threadIds !== undefined && !options.threadIds.has(file.threadId)) continue;
     let details: ReturnType<typeof summarizeCodexRolloutHead>;
     try {
-      details = summarizeCodexRolloutHead(readHead(file.path, headBytes));
+      details = summarizeCodexRolloutHead(readHead(file.path, CODEX_ROLLOUT_HEAD_BYTES));
     } catch {
       // An unreadable rollout is not a listing failure; it simply cannot be
       // described. Its thread id is still valid, so keep the row.

@@ -51,6 +51,8 @@ function setup(over: Partial<AgyWindowDeps> = {}, procOver: Partial<AgyProc> = {
   return { env, deps, runs, listenerCalls, shellEnv, home };
 }
 
+const HOMEBREW_AGY_BIN = "/opt/homebrew/Caskroom/antigravity-cli/1.5.28,5974023193100288/antigravity";
+
 describe("agy interactive windows (#89)", () => {
   test("addresses: full conversation id is canonical; short alias is reserved", () => {
     expect(agyWindowTargetName(CONV.toUpperCase())).toBe("agy-" + CONV);
@@ -77,6 +79,10 @@ describe("agy interactive windows (#89)", () => {
     expect(isInteractiveAgy(proc({ tty: "??" }))).toBe(false);
     expect(isInteractiveAgy(proc({ tty: "?" }))).toBe(false);
     expect(isInteractiveAgy(proc({ comm: "/usr/local/bin/agy-indexer" }))).toBe(false);
+    expect(isInteractiveAgy(proc({ comm: HOMEBREW_AGY_BIN, args: `${HOMEBREW_AGY_BIN} --model flash` }))).toBe(true);
+    expect(isInteractiveAgy(proc({ comm: HOMEBREW_AGY_BIN, args: `${HOMEBREW_AGY_BIN} -p hello` }))).toBe(false);
+    expect(isInteractiveAgy(proc({ comm: "/Applications/Antigravity.app/Contents/MacOS/Antigravity", args: "Antigravity" }))).toBe(false);
+    expect(isInteractiveAgy(proc({ comm: "/usr/local/bin/antigravity-helper", args: "antigravity-helper" }))).toBe(false);
   });
 
   test("discovery lists lock holders; unregistered windows are identify-only", () => {
@@ -268,6 +274,7 @@ describe("agy interactive windows (#89)", () => {
     // shell 10 → host 20 → 1; the nearest host decides, whatever started the test run.
     const chain = (host: string) => ({ start: 10, table: new Map([[10, { ppid: 20, comm: "/bin/zsh" }], [20, { ppid: 1, comm: host }]]) });
     expect(selfGrokSessionId(both, chain("/opt/homebrew/bin/agy"))).toBeNull();
+    expect(selfGrokSessionId(both, chain(HOMEBREW_AGY_BIN))).toBeNull();
     expect(selfGrokSessionId(both, chain("/usr/local/bin/grok"))).toBe(grokId);
   });
   test("a print-mode agy ancestor gives no window identity", () => {
@@ -295,6 +302,23 @@ describe("agy interactive windows (#89)", () => {
     expect(wakeAgyWindow(CONV, "hello", down)).toMatchObject({ ok: false, reason: "unavailable" });
     expect(s.runs).toEqual([]);
   });
+
+  test("Homebrew Cask binary (antigravity): discovery, whoami, registration, and wake", () => {
+    const s = setup(
+      { ancestors: () => new Map([[4242, { ppid: PID, comm: "/bin/zsh" }], [PID, { ppid: 936, comm: HOMEBREW_AGY_BIN }]]) },
+      { comm: HOMEBREW_AGY_BIN, args: HOMEBREW_AGY_BIN },
+    );
+    const shellEnv = { ...s.shellEnv, ANTIGRAVITY_AGENTAPI_EXE: HOMEBREW_AGY_BIN } as NodeJS.ProcessEnv;
+    expect(listAgyWindows(s.deps).windows).toEqual([{ conversationId: CONV, pid: PID, cwd: "/work/agy", registered: false }]);
+    expect(selfAgyConversationId(shellEnv, s.deps, 4242)).toBe(CONV);
+    expect(registerSelfAgyWindow(shellEnv, s.deps, 4242)).toMatchObject({ conversationId: CONV, pid: PID, registered: true });
+    expect(JSON.parse(readFileSync(join(s.home, "agy-windows", PID + ".json"), "utf8"))).toMatchObject({ exe: HOMEBREW_AGY_BIN });
+    expect(listAgyWindows(s.deps).windows[0]!.registered).toBe(true);
+    expect(wakeAgyWindow(CONV, "hello", s.deps)).toEqual({ ok: true });
+    expect(s.runs).toHaveLength(1);
+    expect(s.runs[0]!.exe).toBe(HOMEBREW_AGY_BIN);
+    expect(s.runs[0]!.args.slice(0, 4)).toEqual(["agentapi", "send-message", "--title=ocs", CONV]);
+  });
 });
 
 describe("agy ACP sessions (agy acp, e.g. Orca Bot)", () => {
@@ -319,6 +343,8 @@ describe("agy ACP sessions (agy acp, e.g. Orca Bot)", () => {
     expect(isAcpAgy(proc({ args: "agy acp --help" }))).toBe(false);
     expect(isAcpAgy(proc({ args: "agy" }))).toBe(false);
     expect(isAcpAgy(proc({ comm: "/usr/local/bin/agy-proxy", args: "agy-proxy acp" }))).toBe(false);
+    expect(isAcpAgy(proc({ comm: HOMEBREW_AGY_BIN, tty: "??", args: `${HOMEBREW_AGY_BIN} acp --worker` }))).toBe(true);
+    expect(isAcpAgy(proc({ comm: "/usr/local/bin/antigravity-proxy", tty: "??", args: "antigravity-proxy acp" }))).toBe(false);
     expect(isInteractiveAgy(proc({ tty: "??", args: ACP_ARGS }))).toBe(false);
     expect(isInteractiveAgy(proc({ args: ACP_ARGS }))).toBe(false); // even on a pty
   });
@@ -342,6 +368,20 @@ describe("agy ACP sessions (agy acp, e.g. Orca Bot)", () => {
   test("a failed brain-dir probe is reported", () => {
     const { deps } = acpSetup({ brainHolders: () => null });
     expect(listAgyWindows(deps).reason).toContain("lsof");
+  });
+
+  test("isolated ACP resolves relative paths with spaces and rechecks ownership", () => {
+    const s = acpSetup({}, { args: "agy acp --app-data-dir ../Application Support/session --worker" });
+    const root = join(s.home, "Application Support", "session");
+    mkdirSync(join(root, "brain"), { recursive: true });
+    s.deps.cwdOf = () => join(s.home, "project");
+    s.deps.brainHolders = dir => dir === join(root, "brain") ? new Map([[CONV, [PID]]]) : new Map();
+    s.shellEnv.ANTIGRAVITY_APP_DATA_DIR = root;
+    expect(registerSelfAgyWindow(s.shellEnv, s.deps, 4242)?.registered).toBe(true);
+    expect(wakeAgyWindow(CONV, "hello", s.deps)).toEqual({ ok: true });
+    s.deps.brainHolders = () => new Map();
+    expect(wakeAgyWindow(CONV, "hello", s.deps).ok).toBe(false);
+    expect(s.runs).toHaveLength(1);
   });
 
   test("registration with the empty ACP token, then DM through its own server", () => {

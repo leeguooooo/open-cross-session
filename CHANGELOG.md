@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Verify Codex project addresses even when the session metadata exceeds 16 KB.
+- Recognize Homebrew Antigravity CLI and isolated ACP sessions using custom app data directories. Recheck directory ownership before delivery.
+- Hide child console windows for Antigravity receiver tasks on Windows.
+
 ## 0.9.26
 
 - Deliver a Claude wake directly if its receipt helper executable has already disappeared before launch. A helper that starts and then exits without a receipt still leaves the outcome unknown.

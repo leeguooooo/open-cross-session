@@ -27,7 +27,7 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { psTable } from "./codex-queue.ts";
 import { ocsHome } from "./store.ts";
 
@@ -42,6 +42,13 @@ const NOTE_MAX_BYTES = 5120;
 /** agy subcommands; any of these as argv[1] is not an interactive window. */
 const SUBCOMMANDS = new Set(["acp", "agent", "agents", "agentapi", "changelog", "help", "install", "mcp", "mic-serve", "models",
   "plugin", "plugins", "remote-control", "update"]);
+// Homebrew Cask installs the binary as `antigravity` with `/opt/homebrew/bin/agy` as a wrapper.
+// Keep exact basenames so look-alike processes (e.g. `agy-indexer`, `antigravity-helper`, or
+// desktop `Antigravity`) are still excluded.
+const AGY_EXECUTABLE_NAMES = new Set(["agy", "antigravity"]);
+export function isAgyExecutable(pathOrComm: string): boolean {
+  return AGY_EXECUTABLE_NAMES.has(basename(pathOrComm).replace(/\.exe$/i, ""));
+}
 
 export const isAgyConversationId = (id: string): boolean => UUID.test(id);
 /** Canonical address: the full conversation id, so sender name and DM identity never drift. */
@@ -145,7 +152,7 @@ function defaultRun(exe: string, args: string[], env: NodeJS.ProcessEnv, timeout
 
 /** Interactive TUI only: print mode (-p/--print/--prompt) and subcommands hold presence locks too. */
 export function isInteractiveAgy(p: AgyProc): boolean {
-  if (basename(p.comm).replace(/\.exe$/i, "") !== "agy") return false;
+  if (!isAgyExecutable(p.comm)) return false;
   if (p.tty === "??" || p.tty === "?" || p.tty === "") return false;
   const argv = p.args.split(/\s+/).slice(1);
   if (argv.length > 0 && SUBCOMMANDS.has(argv[0]!)) return false;
@@ -154,7 +161,7 @@ export function isInteractiveAgy(p: AgyProc): boolean {
 
 /** An ACP stdio server (or its per-session worker). It has no tty; its sessions are proved by brain-dir holding. */
 export function isAcpAgy(p: AgyProc): boolean {
-  if (basename(p.comm).replace(/\.exe$/i, "") !== "agy") return false;
+  if (!isAgyExecutable(p.comm)) return false;
   const argv = p.args.split(/\s+/).slice(1);
   return argv[0] === "acp" && !argv.some((a) => a === "--login" || a === "-h" || a === "--help");
 }
@@ -213,7 +220,7 @@ function nearestAgyAncestor(proc: (pid: number) => AgyProc | null, env: NodeJS.P
     const p = table.get(pid);
     if (p === undefined) return null;
     const name = basename(p.comm).replace(/\.exe$/i, "");
-    if (name === "agy") return proc(pid);
+    if (AGY_EXECUTABLE_NAMES.has(name)) return proc(pid);
     if (/^(codex|codex-cxs|claude|pi|pi-rpc|hermes|opencode)$/.test(name) || /^grok(?:-\d[^/]*)?$/.test(name) ||
         /\/(?:ChatGPT|Claude)\.app\//.test(p.comm)) return null;
     if (p.ppid === pid) return null;
@@ -252,7 +259,9 @@ export function registerSelfAgyWindow(env: NodeJS.ProcessEnv = process.env, deps
   if (acp) {
     // ACP servers run with an empty CSRF token; an interactive window always has one.
     if (token !== "" && !TOKEN_RE.test(token)) return null;
-    const holders = (deps.brainHolders ?? defaultBrainHolders)(join(agyAppDataDir(env), "brain"));
+    const dir = env.ANTIGRAVITY_APP_DATA_DIR;
+    const root = dir && isAbsolute(dir) ? dir : acpRoot(host, deps) ?? agyAppDataDir(env);
+    const holders = (deps.brainHolders ?? defaultBrainHolders)(join(root, "brain"));
     if (acpOwner(holders, conversation, proc, new Map([[host.pid, host]]))?.pid !== host.pid) return null;
   } else {
     if (!isInteractiveAgy(host) || !TOKEN_RE.test(token)) return null;
@@ -262,7 +271,7 @@ export function registerSelfAgyWindow(env: NodeJS.ProcessEnv = process.env, deps
   const port = Number(LS_ADDRESS_RE.exec(address)![1]);
   if (!(deps.listener ?? defaultListener)(host.pid, port)) return null;
   const exe = typeof env.ANTIGRAVITY_AGENTAPI_EXE === "string" && isAbsolute(env.ANTIGRAVITY_AGENTAPI_EXE) &&
-    basename(env.ANTIGRAVITY_AGENTAPI_EXE) === "agy" ? env.ANTIGRAVITY_AGENTAPI_EXE : isAbsolute(host.comm) ? host.comm : null;
+    isAgyExecutable(env.ANTIGRAVITY_AGENTAPI_EXE) ? env.ANTIGRAVITY_AGENTAPI_EXE : isAbsolute(host.comm) ? host.comm : null;
   const current = readRegistration(host.pid, env);
   if (current === null || current.start !== host.start || current.lsAddress !== address || current.token !== token || current.exe !== exe) {
     try {
@@ -280,6 +289,17 @@ function pruneRegistrations(live: ReadonlySet<number>, env: NodeJS.ProcessEnv, a
     if (m === null || live.has(Number(m[1])) || alive(Number(m[1]))) continue;
     try { unlinkSync(join(agyWindowsDir(env), name)); } catch { /* concurrent prune */ }
   }
+}
+
+// ps flattens argv, including unquoted spaces in Application Support.
+// Use a path only as a probe hint. A live directory holder still proves ownership.
+function acpRoot(host: AgyProc, deps: AgyWindowDeps): string | null {
+  const raw = /(?:^|\s)--app-data-dir(?:=|\s+)(.+?)(?=\s+--|$)/.exec(host.args)?.[1]?.trim();
+  if (!raw) return null;
+  const path = raw.replace(/^"(.*)"$/, "$1");
+  if (isAbsolute(path)) return path;
+  const cwd = (deps.cwdOf ?? defaultCwd)(host.pid);
+  return cwd && isAbsolute(cwd) ? resolve(cwd, path) : null;
 }
 
 /** Live interactive windows and ACP sessions. registered = DM-able; otherwise identify-only. */
@@ -314,14 +334,29 @@ export function listAgyWindows(deps: AgyWindowDeps = {}): { windows: AgyWindow[]
       if (p !== null && isInteractiveAgy(p)) add(id, p, false);
     }
   }
-  if (isDir(brain)) {
-    const holders = (deps.brainHolders ?? defaultBrainHolders)(brain);
-    if (holders === null) { if (reasons.length === 0) reasons.push("lsof unavailable; cannot prove which agy ACP sessions are open"); }
-    else for (const id of holders.keys()) {
-      if (windows.some((w) => w.conversationId === id)) continue;
-      const owner = acpOwner(holders, id, procOf, procs);
-      if (owner !== null) add(id, owner, true);
+  const brains = new Set([brain]);
+  const table = deps.ancestors ? deps.ancestors() : psTable(env);
+  for (const [pid, entry] of table) {
+    if (!isAgyExecutable(entry.comm)) continue;
+    const host = procOf(pid);
+    if (!host || !isAcpAgy(host)) continue;
+    const root = acpRoot(host, deps);
+    if (root) brains.add(join(root, "brain"));
+  }
+  const all = new Map<string, number[]>();
+  for (const dir of brains) {
+    if (!isDir(dir)) continue;
+    const holders = (deps.brainHolders ?? defaultBrainHolders)(dir);
+    if (holders === null) {
+      if (!reasons.length) reasons.push("lsof unavailable; cannot prove which agy ACP sessions are open");
+      continue;
     }
+    for (const [id, pids] of holders) all.set(id, [...new Set([...(all.get(id) ?? []), ...pids])]);
+  }
+  for (const id of all.keys()) {
+    if (windows.some((w) => w.conversationId === id)) continue;
+    const owner = acpOwner(all, id, procOf, procs);
+    if (owner !== null) add(id, owner, true);
   }
   pruneRegistrations(new Set(windows.map((w) => w.pid)), env, alive);
   return reasons.length > 0 ? { windows, reason: reasons[0]! } : { windows };
@@ -365,7 +400,7 @@ export function wakeAgyWindow(conversationId: string, note: string, deps: AgyWin
   const port = Number(LS_ADDRESS_RE.exec(reg.lsAddress)![1]);
   if (!(deps.listener ?? defaultListener)(window.pid, port)) return { ok: false, reason: "unavailable", detail: "window's local server is not listening on its registered port" };
   const exe = reg.exe ?? (isAbsolute(p.comm) ? p.comm : null);
-  if (exe === null || basename(exe) !== "agy") return { ok: false, reason: "unavailable", detail: "cannot locate the agy executable" };
+  if (exe === null || !isAgyExecutable(exe)) return { ok: false, reason: "unavailable", detail: "cannot locate the agy executable" };
   // Only the address and token: the child must not inherit this shell's identity variables.
   const childEnv: NodeJS.ProcessEnv = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: env.HOME ?? homedir(),
     ANTIGRAVITY_LS_ADDRESS: reg.lsAddress, ANTIGRAVITY_CSRF_TOKEN: reg.token };
