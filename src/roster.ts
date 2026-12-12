@@ -8,6 +8,7 @@ import { listOpenCodeSessions, selfOpenCodeSessionId, opencodeTargetName, openco
 
 import { spawnSync } from "node:child_process";
 import { findAgyWorker } from "./agy.ts";
+import { findCursorWorker } from "./cursor.ts";
 import { grokSessionIdFromTarget, grokTargetName, selfGrokSessionId, type GrokSession } from "./grok.ts";
 import { AGY_SHORT_TARGET_RE, agyConversationIdFromTarget, agyWindowShortId, agyWindowTargetName, resolveAgyShortTarget, selfAgyConversationId, type AgyWindow } from "./agy-session.ts";
 import { createHash } from "node:crypto";
@@ -392,6 +393,8 @@ export type RosterEntry =
   | { kind: "opencode"; target: string; shortId: string; sessionId: string; name: string | null; pid: number; cwd: string; self: boolean; ocsName?: string }
   | { kind: "grok"; target: string; sessionId: string; cwd: string; title: string | null; status: string; self: boolean; ocsName?: string }
   | { kind: "agy"; target: "agy"; pid: number; cwd: string; status: string; self: boolean; ocsName: "agy" }
+  /** Headless Cursor agent receiver (docs/cursor.md); never a chat a person has open. */
+  | { kind: "cursor"; target: "cursor"; pid: number; cwd: string; status: string; self: boolean; ocsName: "cursor" }
   /** Interactive agy window (#89). registered=false: identify-only until its agent runs ocs once. */
   | { kind: "antigravity"; target: string; shortId: string; conversationId: string; pid: number; cwd: string | null; registered: boolean; self: boolean; ocsName?: string; acp?: true }
   | { kind: "cmux"; ref: string; title: string };
@@ -414,6 +417,8 @@ export function buildRoster(env: NodeJS.ProcessEnv = process.env, hermes: readon
   const entries: RosterEntry[] = [];
   const agy = findAgyWorker(env);
   if (agy !== null) entries.push({ kind: "agy", target: "agy", pid: agy.pid, cwd: agy.cwd, status: agy.status, self: env.OCS_NAME === "agy", ocsName: "agy" });
+  const cursor = findCursorWorker(env);
+  if (cursor !== null) entries.push({ kind: "cursor", target: "cursor", pid: cursor.pid, cwd: cursor.cwd, status: cursor.status, self: env.OCS_NAME === "cursor", ocsName: "cursor" });
   const selfPid = findSelfClaudePid(env);
   const nativeSessions = listNativeSessions(env).filter((session) => session.name !== null);
   const names = listOcsNames(env);
@@ -543,7 +548,7 @@ export function buildRoster(env: NodeJS.ProcessEnv = process.env, hermes: readon
   return { entries, codexIpc, codexQueue: codexQueueAvailable(env), cmux, home: ocsHome(env) };
 }
 
-export type DmTargetKind = "opencode" | "claude" | "codex-task" | "pi" | "hermes" | "grok" | "agy" | "antigravity" | "cmux";
+export type DmTargetKind = "opencode" | "claude" | "codex-task" | "pi" | "hermes" | "grok" | "agy" | "cursor" | "antigravity" | "cmux";
 
 export interface ResolvedDmTarget {
   kind: DmTargetKind;
@@ -813,6 +818,16 @@ export function resolveDmTarget(
       ...(named === null && collision === undefined ? {} : { ambiguousNameTargets: [
         "agy (Antigravity CLI receiver)",
         named === null ? `agy (Claude session ${collision?.sessionId ?? "unknown"})` : `agy (${named.kind} ${named.id})`,
+      ] }),
+    };
+  }
+  if (target.toLowerCase() === "cursor") {
+    const named = readOcsName("cursor", env);
+    const collision = listNativeSessions(env).find((session) => session.name?.toLowerCase() === "cursor" || claudeWorkspaceTargetMatches(session, "cursor"));
+    return { kind: "cursor", name: "cursor", identity: "name:cursor",
+      ...(named === null && collision === undefined ? {} : { ambiguousNameTargets: [
+        "cursor (Cursor agent receiver)",
+        named === null ? `cursor (Claude session ${collision?.sessionId ?? "unknown"})` : `cursor (${named.kind} ${named.id})`,
       ] }),
     };
   }

@@ -36,7 +36,7 @@ const RESERVED_RE = /^(?:claude|codex|pi)-[0-9a-f]{8}$/i;
 const PROJECT_ADDRESS_SHAPE_RE = /^(?:codex|pi|claude)\.[A-Za-z0-9]/i;
 
 export function isReservedOcsName(name: string): boolean {
-  return PROJECT_ADDRESS_SHAPE_RE.test(name) || opencodeSessionIdFromTarget(name) !== null || /^oc-[0-9a-f]{8}$/i.test(name) || name.toLowerCase() === "agy" || RESERVED_RE.test(name) ||
+  return PROJECT_ADDRESS_SHAPE_RE.test(name) || opencodeSessionIdFromTarget(name) !== null || /^oc-[0-9a-f]{8}$/i.test(name) || name.toLowerCase() === "agy" || name.toLowerCase() === "cursor" || RESERVED_RE.test(name) ||
     grokSessionIdFromTarget(name) !== null ||
     agyConversationIdFromTarget(name) !== null || AGY_SHORT_TARGET_RE.test(name) ||
     isCodexThreadId(name) ||

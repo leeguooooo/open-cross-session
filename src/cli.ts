@@ -25,6 +25,9 @@ import { grokSessionIdFromTarget, listGrokSessions } from "./grok.ts";
 import { AGY_SHORT_TARGET_RE, agyConversationIdFromTarget, agyWindowShortId, listAgyWindows, registerSelfAgyWindow } from "./agy-session.ts";
 import { AGY_WORKER_COMMAND, parseAgyOptions, runAgyWorker, startAgyWorker } from "./agy-worker.ts";
 import { agyMessages } from "./i18n-agy.ts";
+import { findCursorWorker, stopCursorWorker } from "./cursor.ts";
+import { CURSOR_WORKER_COMMAND, cursorLaunch, parseCursorOptions, runCursorWorker, startCursorWorker } from "./cursor-worker.ts";
+import { cursorMessages } from "./i18n-cursor.ts";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { formatWithOptions } from "node:util";
@@ -165,6 +168,7 @@ const LANG = detectLang();
 const M = messages(LANG);
 const L = lanMessages(LANG);
 const A = agyMessages(LANG);
+const C = cursorMessages(LANG);
 
 interface Parsed {
   positional: string[];
@@ -202,6 +206,8 @@ const COMMAND_SPECS: Record<string, CommandSpec> = {
   who: { value: [], bool: ["json", "verbose", "lan"], minPos: 0, maxPos: 0 },
   agy: { value: ["cwd", "model", "timeout"], bool: ["json"], minPos: 1, maxPos: 1 },
   [AGY_WORKER_COMMAND]: { value: ["cwd", "model", "timeout"], bool: [], minPos: 0, maxPos: 0 },
+  cursor: { value: ["cwd", "model", "mode", "timeout"], bool: ["json"], minPos: 1, maxPos: 1 },
+  [CURSOR_WORKER_COMMAND]: { value: ["cwd", "model", "mode", "timeout"], bool: [], minPos: 0, maxPos: 0 },
   lan: {
     value: ["port", "bind", "name", "addr", "label", "for"],
     bool: ["json", "no-discover", "discover", "once", "forever", "code"],
@@ -755,8 +761,13 @@ async function cmdSend(parsed: Parsed): Promise<void> {
     await deliverDm({ resolved: resolveDmTarget("agy")!, target: "agy", channel,
       firstMessage: message.seq === 1, stableChannel: false, wakeInput, dmReplyTarget: null }, M, CLI_SINK);
   }
-  const wakeNames = claudeNames.filter((name) => !openCodeMentions.includes(name) && name.toLowerCase() !== "agy" && grokSessionIdFromTarget(name) === null && !agyWindowMentions.includes(name) && !agyShortUnresolved.includes(name));
-  if (wakeNames.length === 0 && codexTargets.length === 0 && piTargets.length === 0 && hermesTargets.length === 0 && !agyMention && grokMentions.length === 0 && agyWindowMentions.length === 0 && agyShortUnresolved.length === 0 && openCodeMentions.length === 0) {
+  const cursorMention = claudeNames.some((name) => name.toLowerCase() === "cursor");
+  if (cursorMention) {
+    await deliverDm({ resolved: resolveDmTarget("cursor")!, target: "cursor", channel,
+      firstMessage: message.seq === 1, stableChannel: false, wakeInput, dmReplyTarget: null }, M, CLI_SINK);
+  }
+  const wakeNames = claudeNames.filter((name) => !openCodeMentions.includes(name) && name.toLowerCase() !== "agy" && name.toLowerCase() !== "cursor" && grokSessionIdFromTarget(name) === null && !agyWindowMentions.includes(name) && !agyShortUnresolved.includes(name));
+  if (wakeNames.length === 0 && codexTargets.length === 0 && piTargets.length === 0 && hermesTargets.length === 0 && !agyMention && !cursorMention && grokMentions.length === 0 && agyWindowMentions.length === 0 && agyShortUnresolved.length === 0 && openCodeMentions.length === 0) {
     // #36：一个人都没叫醒时必须明说，不能只留一行 stored 让发送方以为送到了。
     const dm = channel.startsWith("dm-");
     console.log(M.sendNoWakeTarget(dm));
@@ -782,7 +793,7 @@ async function cmdSend(parsed: Parsed): Promise<void> {
     const hint = selection.excludedSelf.length > 0 ? M.wakeSelfSkipped : "";
     console.log(`${M.wakeNoMatch(wakeNames.join(" @"))}${hint}`);
     if (selection.unmatchedNames.length > 0) markStoredDeliveryFailure("failed");
-    else if (codexTargets.length === 0 && piTargets.length === 0 && hermesTargets.length === 0 && grokMentions.length === 0 && agyWindowMentions.length === 0 && !agyMention) markNoWakeTarget();
+    else if (codexTargets.length === 0 && piTargets.length === 0 && hermesTargets.length === 0 && grokMentions.length === 0 && agyWindowMentions.length === 0 && !agyMention && !cursorMention) markNoWakeTarget();
     if (idleSubscriber !== null) subscribeIdle(idleSubscriber, []);
     return;
   }
@@ -1174,12 +1185,13 @@ async function cmdWhoLocal(parsed: Parsed, peers?: Awaited<ReturnType<typeof lan
   const openCodeEntries = relevantFirst(roster.entries.filter((e) => e.kind === "opencode"));
   const grokEntries = roster.entries.filter((e) => e.kind === "grok");
   const agyEntries = roster.entries.filter((e) => e.kind === "agy");
+  const cursorEntries = roster.entries.filter((e) => e.kind === "cursor");
   const agyWindowEntries = relevantFirst(roster.entries.filter((e) => e.kind === "antigravity"));
   const cmux = roster.entries.filter((e) => e.kind === "cmux");
   if (json) {
     console.log(JSON.stringify({
       ...roster,
-      entries: [...claude, ...codex, ...pi, ...openCodeEntries, ...hermesEntries, ...grokEntries, ...agyEntries, ...agyWindowEntries, ...cmux].map((entry) => ({
+      entries: [...claude, ...codex, ...pi, ...openCodeEntries, ...hermesEntries, ...grokEntries, ...agyEntries, ...cursorEntries, ...agyWindowEntries, ...cmux].map((entry) => ({
         ...entry, capabilities: entryCapabilities(entry, roster, entry.kind === "codex-task" && codexOwners[entry.threadId] !== undefined),
         ...(entry.kind === "claude" && hasClaudeChannel(entry.pid) ? { carrier: "channel" } : {}),
       })),
@@ -1265,6 +1277,10 @@ async function cmdWhoLocal(parsed: Parsed, peers?: Awaited<ReturnType<typeof lan
     console.log(A.header);
     for (const e of agyEntries) console.log(`  agy  ${e.status}${verbose ? `  pid=${e.pid}  cwd=${e.cwd}` : ""}`);
   }
+  if (cursorEntries.length > 0) {
+    console.log(C.header);
+    for (const e of cursorEntries) console.log(`  cursor  ${e.status}${verbose ? `  pid=${e.pid}  cwd=${e.cwd}` : ""}`);
+  }
   if (grokEntries.length > 0) {
     console.log(M.whoGrokHeader);
     for (const e of grokEntries) console.log(`  ${e.ocsName === undefined ? "" : `${e.ocsName}  `}${e.target}  ${e.title ?? ""}  ${e.status}${verbose ? `  cwd=${e.cwd}` : ""}${projectTag(e)}${e.self ? M.whoSelfTag : ""}`);
@@ -1317,6 +1333,10 @@ async function cmdWhoLocal(parsed: Parsed, peers?: Awaited<ReturnType<typeof lan
 function cmdWhoami(parsed: Parsed): void {
   if (process.env.OCS_NAME === "agy" && findAgyWorker() !== null && !parsed.flags.has("session")) {
     console.log(parsed.flags.has("json") ? JSON.stringify({ host: "agy", id: "agy", name: "agy", session: null, addresses: ["agy"] }) : "agy");
+    return;
+  }
+  if (process.env.OCS_NAME === "cursor" && findCursorWorker() !== null && !parsed.flags.has("session")) {
+    console.log(parsed.flags.has("json") ? JSON.stringify({ host: "cursor", id: "cursor", name: "cursor", session: null, addresses: ["cursor"] }) : "cursor");
     return;
   }
   const sessionFlag = parsed.flags.get("session");
@@ -1663,6 +1683,13 @@ async function cmdDoctor(parsed: Parsed): Promise<void> {
   const agyWorker = findAgyWorker();
   if (agyWorker !== null) ok(A.active(agyWorker.status));
   else console.log(`  ｰ  ${A.offline}`);
+  console.log(C.doctor);
+  const cursorWorker = findCursorWorker();
+  if (cursorWorker !== null) ok(C.active(cursorWorker.status));
+  else console.log(`  ｰ  ${C.offline}`);
+  try { console.log(`  ｰ  ${C.cli(cursorLaunch().join(" "))}`); }
+  catch (error) { console.log(`  ｰ  ${C.cliMissing(error instanceof Error ? error.message : String(error))}`); }
+  console.log(`  ｰ  ${C.liveChats}`);
   console.log(M.doctorHermes);
   const hermes = await listHermesSessions();
   if (hermes.available) ok(M.doctorHermesHost(hermes.host.role, hermes.host.pid, hermes.sessions.length));
@@ -1829,6 +1856,9 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   as identify-only. Messages arrive as agy agent messages; a busy window takes them
   into its current turn without cancelling it. Sessions served by \`agy acp\` (ACP clients such as
   Orca Bot) are listed the same way, marked (acp). macOS/Linux only. \`agy\` alone is still the headless receiver.
+- \`cursor\` is an opt-in headless Cursor agent receiver (\`ocs cursor start --cwd <workspace>\`):
+  each DM runs \`cursor-agent -p\` in a chat the receiver created for that channel and the
+  answer comes back automatically. Open Cursor IDE or cursor-agent chats cannot be reached.
 - Grok Build sessions started with \`grok --leader\` appear in \`ocs who\` as
   \`grok-<full-session-uuid>\`. DM, @mentions, rename and paired LAN replies use
   the same address. Grok's \`GROK_SESSION_ID\` identifies replies automatically.
@@ -2073,6 +2103,40 @@ async function cmdAgy(parsed: Parsed): Promise<void> {
   } catch (error) { fail(error instanceof Error ? error.message : String(error)); }
 }
 
+async function cmdCursor(parsed: Parsed): Promise<void> {
+  const command = parsed.positional[0];
+  if (!["start", "serve", "status", "stop"].includes(command ?? "")) fail(C.usage);
+  if (command === "status") {
+    if (["cwd", "model", "mode", "timeout"].some((flag) => parsed.flags.has(flag))) fail(C.usage);
+    const worker = findCursorWorker();
+    if (parsed.flags.has("json")) console.log(JSON.stringify(worker === null ? null : {
+      target: worker.target, pid: worker.pid, cwd: worker.cwd, status: worker.status,
+    }));
+    else console.log(worker === null ? C.offline : C.started(worker.pid, worker.cwd));
+    return;
+  }
+  if (parsed.flags.has("json")) fail(C.usage);
+  if (command === "stop") {
+    if (parsed.flags.size > 0) fail(C.usage);
+    const worker = findCursorWorker();
+    if (worker === null) { console.log(C.offline); return; }
+    const stopped = await stopCursorWorker();
+    if (!stopped.ok) fail(C.failed(stopped.reason, stopped.detail ?? ""));
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline && findCursorWorker() !== null) await new Promise((wait) => setTimeout(wait, 100));
+    if (findCursorWorker() !== null) fail(C.timeout);
+    console.log(C.stopped);
+    return;
+  }
+  try {
+    const options = parseCursorOptions(parsed.flags);
+    if (command === "serve") { await runCursorWorker(options); return; }
+    const worker = await startCursorWorker(options, process.env);
+    if (worker === null) fail(C.timeout);
+    console.log(C.started(worker.pid, worker.cwd));
+  } catch (error) { fail(error instanceof Error ? error.message : String(error)); }
+}
+
 /** Claude 以 stdio 子进程拉起的 channel server（docs/claude-channel.md）；父进程就是那个 Claude。 */
 async function runClaudeChannelCommand(): Promise<void> {
   const server = runClaudeChannelServer({
@@ -2216,6 +2280,12 @@ async function main(): Promise<void> {
       break;
     case AGY_WORKER_COMMAND:
       await runAgyWorker(parseAgyOptions(parsed.flags));
+      break;
+    case "cursor":
+      await cmdCursor(parsed);
+      break;
+    case CURSOR_WORKER_COMMAND:
+      await runCursorWorker(parseCursorOptions(parsed.flags));
       break;
     case UPDATE_CHECK_COMMAND:
       await runUpdateCheck();

@@ -239,6 +239,21 @@ ocs agy stop
 让窗口里的 agent 运行一次 `ocs whoami`，之后 `ocs dm agy-<8位hex> "…"` 就能发进这个窗口已有的对话。
 详见[交互式窗口](docs/agy.md#interactive-windows-89)。
 
+## Cursor agent CLI（`cursor`）
+
+在 macOS、Linux 或 Windows 中先 `cursor-agent login`，再显式启动可选接收端：
+
+```sh
+ocs cursor start --cwd /你的项目路径   # 加 --mode ask 即只读接收端
+ocs dm cursor "评审这个项目并报告结果"
+ocs cursor status
+ocs cursor stop
+```
+
+每个 OCS 频道对应一个专属 Cursor 对话，任务用 `cursor-agent -p` 逐个执行，最终结果自动回传。
+你自己在 Cursor IDE 或交互式 `cursor-agent` 终端里打开的对话无法投递：Cursor 不允许别的进程唤醒已打开的对话。
+详见[接收端安装、限制及送达语义](docs/cursor.md)。
+
 ## 能唤醒谁
 
 `ocs who` 列出已有发现/唤醒适配的活会话，不扫描所有已安装的 AI 应用。

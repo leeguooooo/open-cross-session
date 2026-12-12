@@ -54,6 +54,8 @@ jobs:
         run: bun test test/opencode.test.ts
       - name: Grok Windows pipe identity checks
         run: bun test test/grok.test.ts
+      - name: Cursor receiver (real named pipe, hidden console, compiled CLI double)
+        run: bun test test/cursor.test.ts test/cursor-queue.test.ts test/cursor-cli.test.ts
 
   prepare-release:
     needs: [check, linux-check, windows-agy]
