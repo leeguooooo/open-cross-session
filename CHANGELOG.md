@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.28
+
 - Add an opt-in Cursor CLI receiver. Starting it trusts the selected workspace via `--trust`. Only start it in a workspace you trust. Pending jobs stay bound to the original workspace and options.
 
 - On Windows, check rollout ownership with Restart Manager and Toolhelp before queueing to a live Codex task. Refuse delivery if the process snapshot fails.
