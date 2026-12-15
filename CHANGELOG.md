@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.29
+
 - Isolate the plugin scanner on shared runners and update Node type definitions.
 
 ## 0.9.28
