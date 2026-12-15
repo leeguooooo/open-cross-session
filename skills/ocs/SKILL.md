@@ -11,11 +11,7 @@ addressed as `<address>@<peer>` (`ocs who --lan` lists them).
 
 ## Install
 
-If `ocs` is not on PATH, install the GitHub Release binary (no token needed):
-
-    curl -fsSL https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.sh | sh
-
-Windows (PowerShell): `irm https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.ps1 | iex`
+If `ocs` is missing, use `use install ocs@0.9.29` on Apple Silicon with the use manager installed. Otherwise download the matching archive from [GitHub Releases](https://github.com/leeguooooo/open-cross-session/releases), check its SHA-256 against the published sidecar, and install the verified binary on PATH.
 
 ## Upgrade
 
@@ -25,7 +21,7 @@ When any `ocs` command prints `ocs X is available`, tell the user and offer to r
 
 If the skill came from somewhere `upgrade` can't refresh:
 - Claude Code plugin: `claude plugin update ocs@leeguooooo-plugins`
-- Whole family: `curl -fsSL https://raw.githubusercontent.com/leeguooooo/plugins/main/upgrade-use-family.sh | sh`
+- Whole family: `use update` (with the use manager installed)
 
 ## Commands
 
