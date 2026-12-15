@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Isolate the plugin scanner on shared runners and update Node type definitions.
+
 ## 0.9.28
 
 - Add an opt-in Cursor CLI receiver. Starting it trusts the selected workspace via `--trust`. Only start it in a workspace you trust. Pending jobs stay bound to the original workspace and options.
