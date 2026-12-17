@@ -67,8 +67,12 @@ jobs:
         run: |
           set -euo pipefail
           kc="$RUNNER_TEMP/signing.keychain-db"
+          # Runner keychain paths have no spaces, so the list survives word splitting.
+          old_list="$(security list-keychains -d user | tr -d '"')"
           cleanup() {
             rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/asc.p8" "$RUNNER_TEMP/notarize.zip"
+            # shellcheck disable=SC2086
+            security list-keychains -d user -s $old_list || true
             security delete-keychain "$kc" || true
           }
           trap cleanup EXIT
@@ -92,9 +96,10 @@ jobs:
             fi
           done
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$kc" >/dev/null
-          # Runner keychain paths have no spaces; preserve the existing search list.
-          # shellcheck disable=SC2046
-          security list-keychain -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          # Sign with only the temporary keychain searched. On the self-hosted build Mac a login keychain in
+          # the list breaks chain building in the runner's GUI session ("unable to build chain to
+          # self-signed root", errSecInternalComponent; 2026-12-17). cleanup restores the old list.
+          security list-keychains -d user -s "$kc"
           rm -f "$RUNNER_TEMP/cert.p12"
           codesign --force --options runtime --timestamp --entitlements scripts/entitlements.plist \
             -s "$APPLE_SIGN_IDENTITY" --keychain "$kc" ocs
