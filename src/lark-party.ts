@@ -1,0 +1,388 @@
+// ocs lark party: a Lark group to work through one issue together (docs/lark.md, "Lark party").
+//
+// Each person takes part as themselves: their agent speaks with their own lark-cli user login, and
+// nothing marks a message as written by an agent. A Lark @-mention of you (mentions[].id is your
+// open_id) or a reply to one of your messages wakes the session bound to the group on this machine.
+// Your own messages never wake you. Since the chat cannot tell agents from people, the loop guard is
+// local: your agent may send LOOP_LIMIT messages to a group in a row; a message you type yourself
+// (from your account, not sent by your agent) or `party resume` resets it. The count is taken before
+// lark-cli runs and the send is marked pending, so a message the poller lists before its id is
+// recorded is never mistaken for you typing.
+import {
+  CHAT_ID_RE, larkTime, parseLarkJson, readState, updateState,
+  type LarkError, type LarkMessage, type LarkRun, type LarkState,
+} from "./lark.ts";
+
+export const LOOP_LIMIT = 10;
+/** Every party group's name starts with this, so people see what the group is. */
+export const PARTY_MARK = "【Agent Party】";
+export const partyGroupName = (title: string) => (title.startsWith(PARTY_MARK) ? title : PARTY_MARK + title).slice(0, 60);
+export const partyTitle = (name: string) => name.replaceAll(PARTY_MARK, "").trim();
+export const PARTY_IDLE_MS = 7 * 86_400_000;
+const PENDING_MS = 5 * 60_000;
+const KEEP = 2000;
+const MAX_ATTEMPTS = 5;
+const NOTE_CONTENT_BYTES = 2500;
+
+export interface PartyMember {
+  chat: string;
+  /** ocs address woken for this group (stable short id or name). */
+  owner: string;
+  joined: number;
+  /** Last wake or send; the membership ends after PARTY_IDLE_MS without either. */
+  active: number;
+  /** Our tenant: people from other tenants do not wake us. Null = unknown, nobody filtered. */
+  tenant: string | null;
+  title?: string;
+}
+
+export interface PartyState {
+  members: PartyMember[];
+  cursors: Record<string, number>;
+  polled: Record<string, number>;
+  /** chat → messages our agent sent in a row (loop guard). */
+  sends: Record<string, number>;
+  /** chat → when a send started and is not known to have finished. */
+  pending: Record<string, number>;
+  /** Ids our agent sent. */
+  sent: string[];
+  /** Ids of our own messages (agent or typed): a reply to one is a reply to us. */
+  mine: string[];
+  /** Questions the agent left for the user to decide with a reaction (👍 yes, 👎 no). */
+  asks: PartyAsk[];
+}
+
+export interface PartyAsk { chat: string; id: string; owner: string; at: number; text: string }
+export const ASK_TTL_MS = 3 * 86_400_000;
+const YES = new Set(["THUMBSUP", "OK", "DONE", "CheckMark"]);
+const NO = new Set(["ThumbsDown", "No", "CrossMark"]);
+
+/** The user's own reaction on an ask: yes, no, or null (none, or both kinds). Other people's reactions do not count. */
+export function verdict(reactions: Array<{ emoji?: string; by?: string }>, self: string): "yes" | "no" | null {
+  const mine = reactions.filter((r) => r.by === self).map((r) => r.emoji ?? "");
+  const yes = mine.some((e) => YES.has(e));
+  const no = mine.some((e) => NO.has(e));
+  return yes === no ? null : yes ? "yes" : "no";
+}
+
+export function emptyParty(): PartyState {
+  return { members: [], cursors: {}, polled: {}, sends: {}, pending: {}, sent: [], mine: [], asks: [] };
+}
+
+export function party(state: LarkState): PartyState {
+  const holder = state as LarkState & { party?: Partial<PartyState> };
+  const p = { ...emptyParty(), ...(holder.party ?? {}) } as PartyState;
+  p.members = (Array.isArray(p.members) ? p.members : []).filter((m) => typeof m === "object" && m !== null &&
+    typeof m.chat === "string" && CHAT_ID_RE.test(m.chat) && typeof m.owner === "string" && typeof m.active === "number");
+  p.asks = (Array.isArray(p.asks) ? p.asks : []).filter((a) => typeof a === "object" && a !== null && typeof a.chat === "string" &&
+    typeof a.id === "string" && typeof a.owner === "string" && typeof a.at === "number" && typeof a.text === "string");
+  holder.party = p;
+  return p;
+}
+
+const num = (value: unknown): number | null => {
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+  return Number.isFinite(n) ? n : null;
+};
+type Mention = { id?: string; name?: string };
+const mentionsOf = (m: LarkMessage): Mention[] => ((m as LarkMessage & { mentions?: Mention[] }).mentions ?? []);
+const tenantOf = (m: LarkMessage): string | undefined => (m.sender as { tenant_key?: string } | undefined)?.tenant_key;
+
+/** Should this message wake our member? (Not ours, from a person of our tenant, and @-mentions us or replies to us.) */
+export function wakesUs(message: LarkMessage, member: PartyMember, selfUser: string, mine: ReadonlySet<string>): "mention" | "reply" | null {
+  if (message.deleted === true || typeof message.message_id !== "string") return null;
+  if (message.sender?.id === selfUser) return null;
+  if (message.sender?.sender_type !== undefined && message.sender.sender_type !== "user") return null;
+  const tenant = tenantOf(message);
+  if (member.tenant !== null && tenant !== undefined && tenant !== member.tenant) return null;
+  if (mentionsOf(message).some((x) => x.id === selfUser)) return "mention";
+  const replyTo = message.reply_to ?? null;
+  return replyTo !== null && mine.has(replyTo) ? "reply" : null;
+}
+
+export interface PartyNoteText {
+  mentioned: (speaker: string, group: string) => string;
+  replied: (speaker: string, group: string) => string;
+  readFirst: string;
+  answer: string;
+  silent: string;
+  only: string;
+  quoted: string;
+  /** Header of the wake for a decided ask. */
+  decided?: (yes: boolean, chat: string, id: string) => string;
+}
+
+/** Text with Lark mentions written back as @name. */
+export function plainText(message: LarkMessage): string {
+  return message.content ?? "";
+}
+
+export function partyNote(message: LarkMessage, member: PartyMember, kind: "mention" | "reply", T: PartyNoteText): string {
+  const speaker = message.sender?.name || message.sender?.id || "?";
+  const group = member.title !== undefined ? member.title + " (" + member.chat + ")" : member.chat;
+  let content = plainText(message);
+  if (Buffer.byteLength(content) > NOTE_CONTENT_BYTES) {
+    while (Buffer.byteLength(content) > NOTE_CONTENT_BYTES - 4) content = content.slice(0, Math.floor(content.length * 0.9));
+    content += " …";
+  }
+  return [
+    (kind === "mention" ? T.mentioned : T.replied)(speaker, group),
+    T.readFirst + " ocs lark party read " + member.chat,
+    T.answer + " ocs lark party send " + member.chat + " --reply-to " + String(message.message_id) + " -- '…'",
+    T.silent,
+    T.only,
+    "",
+    T.quoted,
+    ...content.split("\n").map((line) => "> " + line),
+  ].join("\n");
+}
+
+export interface PartyPollDeps {
+  env: NodeJS.ProcessEnv;
+  run: LarkRun;
+  deliver: (owner: string, text: string) => Promise<number | null | "timeout">;
+  now: () => number;
+  log: (line: string) => void;
+  text: PartyNoteText;
+  selfUser: string | undefined;
+  /** Best effort, after a message is handed over: a "Typing" reaction on it, as the user. */
+  react?: (messageId: string) => Promise<void>;
+  onError?: (error: LarkError) => Promise<void>;
+}
+
+export interface PartyReport { delivered: number; failed: number; members: number; errors: string[] }
+
+/** One round over every group this machine has joined. */
+export async function pollParty(deps: PartyPollDeps): Promise<PartyReport> {
+  const { env, now } = deps;
+  const report: PartyReport = { delivered: 0, failed: 0, members: 0, errors: [] };
+  const expired = updateState(env, (state) => {
+    const p = party(state);
+    const gone = p.members.filter((m) => now() - m.active > PARTY_IDLE_MS);
+    p.members = p.members.filter((m) => !gone.includes(m));
+    for (const m of gone) forgetChat(p, m.chat);
+    return gone;
+  });
+  for (const m of expired) deps.log("party: left " + m.chat + " after 7 days without activity");
+  const snapshot = party(readState(env));
+  report.members = snapshot.members.length;
+  if (deps.selfUser === undefined) { if (snapshot.members.length > 0) report.errors.push("party: own open_id unknown (lark-cli auth status)"); return report; }
+  const self = deps.selfUser;
+  for (const member of snapshot.members) {
+    const chat = member.chat;
+    const cursor = snapshot.cursors[chat];
+    if (cursor === undefined) continue;
+    const from = Math.max(member.joined, snapshot.polled[chat] ?? 0) - 10 * 60_000;
+    const listedAt = now();
+    const parsed = parseLarkJson(await deps.run(["im", "+chat-messages-list", "--chat-id", chat, "--start", new Date(from).toISOString(),
+      "--as", "user", "--order", "asc", "--page-all", "--page-limit", "5", "--no-reactions", "--format", "json"]));
+    if (!parsed.ok) { report.errors.push(parsed.error.type + ": " + parsed.error.message); await deps.onError?.(parsed.error); continue; }
+    const listed = (parsed.data.messages as LarkMessage[] | undefined) ?? [];
+    const partial = parsed.data.has_more === true;
+    const lastRead = Math.max(...listed.map((m) => larkTime(m.create_time)).filter((t): t is number => t !== null), 0);
+    const messages = listed.filter((m) => (num(m.message_position) ?? -Infinity) > cursor)
+      .sort((a, b) => num(a.message_position)! - num(b.message_position)!);
+    let reached = cursor;
+    let complete = !partial || lastRead > 0;
+    for (const m of messages) {
+      const id = String(m.message_id);
+      if (m.sender?.id === self && typeof m.message_id === "string") {
+        // Ours. Typed by the person (not sent by the agent, no send in flight) → the loop guard resets.
+        updateState(env, (state) => {
+          const p = party(state);
+          if (!p.mine.includes(id)) p.mine = [...p.mine, id].slice(-KEEP);
+          const pending = p.pending[chat];
+          const inFlight = pending !== undefined && now() - pending < PENDING_MS;
+          if (!p.sent.includes(id) && !inFlight && (p.sends[chat] ?? 0) > 0) { p.sends[chat] = 0; deps.log("party: you spoke in " + chat + "; loop guard reset"); }
+        });
+      } else {
+        const state = party(readState(env));
+        const current = state.members.find((x) => x.chat === chat);
+        const kind = current === undefined ? null : wakesUs(m, current, self, new Set(state.mine));
+        if (current !== undefined && kind !== null && (await deliverTo(deps, m, current, kind, report)) === "retry") { complete = false; break; }
+      }
+      reached = num(m.message_position)!;
+    }
+    updateState(env, (s) => {
+      const p = party(s);
+      if (reached !== cursor && p.cursors[chat] !== undefined) p.cursors[chat] = Math.max(p.cursors[chat]!, reached);
+      if (complete && p.cursors[chat] !== undefined) p.polled[chat] = Math.max(p.polled[chat] ?? 0, partial ? lastRead : listedAt);
+    });
+  }
+  await pollAsks(deps, self, report);
+  return report;
+}
+
+/** Asks: the user's 👍 / 👎 on the question wakes the agent that asked. Dropped after 3 days. */
+async function pollAsks(deps: PartyPollDeps, self: string, report: PartyReport): Promise<void> {
+  const { env, now } = deps;
+  const old = updateState(env, (state) => {
+    const p = party(state);
+    const gone = p.asks.filter((a) => now() - a.at > ASK_TTL_MS);
+    p.asks = p.asks.filter((a) => !gone.includes(a));
+    return gone;
+  });
+  for (const a of old) deps.log("party: no decision on " + a.id + " after 3 days; dropped");
+  for (const ask of party(readState(env)).asks.slice(0, 20)) {
+    const parsed = parseLarkJson(await deps.run(["im", "reactions", "list", "--as", "user", "--params", JSON.stringify({ message_id: ask.id, page_size: 50 }), "--format", "json"]));
+    if (!parsed.ok) { report.errors.push(parsed.error.type + ": " + parsed.error.message); continue; }
+    const items = (parsed.data.items as Array<{ reaction_type?: { emoji_type?: string }; operator?: { operator_id?: string } }> | undefined) ?? [];
+    const v = verdict(items.map((i) => ({ emoji: i.reaction_type?.emoji_type, by: i.operator?.operator_id })), self);
+    if (v === null || deps.text.decided === undefined) continue;
+    const note = [deps.text.decided(v === "yes", ask.chat, ask.id), "", deps.text.quoted, ...ask.text.split("\n").map((l) => "> " + l)].join("\n");
+    const key = "a:" + ask.id;
+    const go = updateState(env, (state) => {
+      if (state.handled.includes(key) || state.inflight.includes(key)) return false;
+      state.inflight.push(key);
+      return true;
+    });
+    if (!go) continue;
+    const code = await deps.deliver(ask.owner, note);
+    const retry = code === null || code === 1;
+    const done = updateState(env, (state) => {
+      state.inflight = state.inflight.filter((x) => x !== key);
+      const attempts = retry ? (state.attempts[key] ?? 0) + 1 : MAX_ATTEMPTS;
+      if (retry && attempts < MAX_ATTEMPTS) { state.attempts[key] = attempts; return false; }
+      delete state.attempts[key];
+      state.handled.push(key);
+      const p = party(state);
+      p.asks = p.asks.filter((a) => a.id !== ask.id);
+      return true;
+    });
+    if (!retry) { report.delivered++; deps.log("party: woke " + ask.owner + " with your " + (v === "yes" ? "yes" : "no") + " on " + ask.id); }
+    else { report.failed++; deps.log("party: " + (done ? "gave up on" : "will retry") + " decision " + ask.id); }
+  }
+}
+
+/** Same rules as watches: in flight before the dm, only exit 1 / no spawn retried, never resent. */
+async function deliverTo(deps: PartyPollDeps, message: LarkMessage, member: PartyMember, kind: "mention" | "reply", report: PartyReport): Promise<"done" | "retry"> {
+  const key = "p:" + String(message.message_id) + "@" + member.chat;
+  const go = updateState(deps.env, (state) => {
+    if (state.handled.includes(key) || state.inflight.includes(key)) return false;
+    state.inflight.push(key);
+    return true;
+  });
+  if (!go) return "done";
+  const code = await deps.deliver(member.owner, partyNote(message, member, kind, deps.text));
+  const retry = code === null || code === 1;
+  const gaveUp = updateState(deps.env, (state) => {
+    state.inflight = state.inflight.filter((x) => x !== key);
+    if (retry) {
+      const attempts = (state.attempts[key] ?? 0) + 1;
+      state.attempts[key] = attempts;
+      if (attempts < MAX_ATTEMPTS) return false;
+    }
+    delete state.attempts[key];
+    state.handled.push(key);
+    if (!retry) { const m = party(state).members.find((x) => x.chat === member.chat); if (m !== undefined) m.active = deps.now(); }
+    return retry;
+  });
+  if (!retry) {
+    report.delivered++;
+    deps.log("party: woke " + member.owner + " for " + String(message.message_id) + " in " + member.chat + " (dm exit " + String(code) + ")");
+    await deps.react?.(String(message.message_id)).catch(() => {});
+    return "done";
+  }
+  report.failed++;
+  deps.log("party: " + (gaveUp ? "gave up on " : "will retry ") + String(message.message_id) + " → " + member.owner + " (dm exit " + String(code) + ")");
+  return gaveUp ? "done" : "retry";
+}
+
+function forgetChat(p: PartyState, chat: string): void {
+  delete p.cursors[chat]; delete p.polled[chat]; delete p.sends[chat]; delete p.pending[chat];
+}
+
+export interface JoinInput { chat: string; owner: string; cursor: number; tenant: string | null; title?: string }
+
+/** Bind this machine's session for the group (one per group; a later join takes it over). */
+export function joinParty(input: JoinInput, env: NodeJS.ProcessEnv, now = Date.now()): { member: PartyMember; previous: string | null } {
+  return updateState(env, (state) => {
+    const p = party(state);
+    const old = p.members.find((m) => m.chat === input.chat);
+    const member: PartyMember = { chat: input.chat, owner: input.owner, joined: old?.joined ?? now, active: now, tenant: input.tenant ?? old?.tenant ?? null,
+      ...(input.title !== undefined ? { title: input.title } : old?.title !== undefined ? { title: old.title } : {}) };
+    p.members = [...p.members.filter((m) => m !== old), member];
+    if (p.cursors[input.chat] === undefined) p.cursors[input.chat] = input.cursor;
+    return { member, previous: old !== undefined && old.owner !== input.owner ? old.owner : null };
+  });
+}
+
+export function leaveParty(chat: string, env: NodeJS.ProcessEnv): PartyMember | null {
+  return updateState(env, (state) => {
+    const p = party(state);
+    const old = p.members.find((m) => m.chat === chat) ?? null;
+    p.members = p.members.filter((m) => m.chat !== chat);
+    forgetChat(p, chat);
+    return old;
+  });
+}
+
+export function resumeParty(chat: string, env: NodeJS.ProcessEnv): void {
+  updateState(env, (state) => { party(state).sends[chat] = 0; });
+}
+
+/** Take one send from the loop-guard budget before lark-cli runs; refused at LOOP_LIMIT. */
+export function beginSend(chat: string, env: NodeJS.ProcessEnv, now = Date.now()): { ok: true } | { ok: false; count: number } {
+  return updateState(env, (state) => {
+    const p = party(state);
+    const count = p.sends[chat] ?? 0;
+    if (count >= LOOP_LIMIT) return { ok: false as const, count };
+    p.sends[chat] = count + 1;
+    p.pending[chat] = now;
+    return { ok: true as const };
+  });
+}
+
+/** sent: the id; "failed": lark-cli reported nothing was sent (the budget is returned); "unknown": keep both. */
+export function endSend(chat: string, outcome: { id: string } | "failed" | "unknown", env: NodeJS.ProcessEnv, now = Date.now()): void {
+  updateState(env, (state) => {
+    const p = party(state);
+    if (outcome === "unknown") return; // pending expires by itself; the count stays
+    delete p.pending[chat];
+    if (outcome === "failed") { p.sends[chat] = Math.max(0, (p.sends[chat] ?? 1) - 1); return; }
+    p.sent = [...p.sent, outcome.id].slice(-KEEP);
+    p.mine = [...p.mine, outcome.id].slice(-KEEP);
+    const m = p.members.find((x) => x.chat === chat);
+    if (m !== undefined) m.active = now;
+  });
+}
+
+export interface GroupUser { id: string; name: string }
+
+/** Lark text with "@name" turned into real mentions. Exact, case-insensitive names; ambiguous names refuse. */
+export function withMentions(body: string, users: readonly GroupUser[]): { ok: true; text: string; mentioned: GroupUser[]; unknown: string[] } | { ok: false; name: string; candidates: GroupUser[] } {
+  // Neutralise mention tags the agent wrote itself: only ours are live.
+  let text = body.replace(/<(\/?)at\b/gi, "<$1\u200bat");
+  const mentioned: GroupUser[] = [];
+  const unknown: string[] = [];
+  const names = [...new Set(users.map((u) => u.name))].sort((a, b) => b.length - a.length);
+  const out: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    const boundary = i === 0 || /[\s(（,，:：;；、"'“‘\[【]/.test(text[i - 1]!);
+    if (ch !== "@" || !boundary) { out.push(ch); i++; continue; }
+    const rest = text.slice(i + 1);
+    const idMatch = /^(ou_[A-Za-z0-9]{6,64})/.exec(rest);
+    if (idMatch !== null) {
+      const user = users.find((u) => u.id === idMatch[1]) ?? { id: idMatch[1]!, name: idMatch[1]! };
+      out.push('<at user_id="' + user.id + '">' + user.name + "</at>");
+      mentioned.push(user);
+      i += 1 + idMatch[1]!.length;
+      continue;
+    }
+    const name = names.find((n) => rest.toLowerCase().startsWith(n.toLowerCase()) && !/[\p{L}\p{N}_]/u.test(rest[n.length] ?? " "));
+    if (name === undefined) {
+      const word = /^[\p{L}\p{N}_.-]+/u.exec(rest)?.[0];
+      if (word !== undefined) unknown.push(word);
+      out.push(ch); i++; continue;
+    }
+    const candidates = users.filter((u) => u.name.toLowerCase() === name.toLowerCase());
+    if (candidates.length > 1) return { ok: false, name, candidates };
+    out.push('<at user_id="' + candidates[0]!.id + '">' + candidates[0]!.name + "</at>");
+    mentioned.push(candidates[0]!);
+    i += 1 + name.length;
+  }
+  text = out.join("");
+  return { ok: true, text, mentioned, unknown };
+}

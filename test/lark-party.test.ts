@@ -1,0 +1,222 @@
+import { expect, test } from "bun:test";
+import { pollOnce, readState, updateState, type LarkMessage, type LarkRun } from "../src/lark.ts";
+import {
+  verdict, ASK_TTL_MS, PARTY_MARK, partyGroupName, partyTitle, LOOP_LIMIT, PARTY_IDLE_MS, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, wakesUs, withMentions,
+  type PartyMember, type PartyPollDeps,
+} from "../src/lark-party.ts";
+import { chmodSync, writeFileSync } from "node:fs";
+import { tempDir, autoCleanupTempDirs } from "./tmp";
+
+autoCleanupTempDirs();
+
+const CHAT = "oc_group0001";
+const LEO = "ou_leo000001";
+const KARL = "ou_karl00001";
+const T1 = "tenant_a";
+const text = {
+  mentioned: (s: string) => "MENTION " + s, replied: (s: string) => "REPLY " + s, readFirst: "Read:", answer: "Answer:",
+  silent: "Silent.", only: "Only.", quoted: "Quoted:",
+};
+const say = (id: string, pos: number, from: string, content: string, over: Partial<LarkMessage> & { mentions?: unknown } = {}): LarkMessage =>
+  ({ message_id: id, chat_id: CHAT, content, message_position: String(pos),
+    sender: { id: from, name: from === LEO ? "leo" : "karl", sender_type: "user", tenant_key: T1 } as LarkMessage["sender"], ...over } as LarkMessage);
+const at = (...ids: string[]) => ({ mentions: ids.map((id, i) => ({ id, key: "@_user_" + (i + 1), name: id === LEO ? "leo" : "karl" })) });
+const member = (over: Partial<PartyMember> = {}): PartyMember => ({ chat: CHAT, owner: "claude-aaaa0001", joined: 1, active: 1, tenant: T1, ...over });
+
+function machine(self: string, chat: LarkMessage[], codes: Array<number | null | "timeout"> = []) {
+  const env = { OCS_HOME: tempDir("ocs-party-") };
+  const woken: Array<{ owner: string; text: string }> = [];
+  const reacted: string[] = [];
+  let clock = 1_000_000;
+  const run: LarkRun = async (args) => {
+    if (args[1] === "+chat-messages-list") return { code: 0, stdout: JSON.stringify({ ok: true, data: { messages: chat } }), stderr: "" };
+    throw new Error("unexpected " + args.join(" "));
+  };
+  const deps: PartyPollDeps = {
+    env, run, now: () => clock, log: () => {}, text, selfUser: self,
+    deliver: async (owner, note) => { woken.push({ owner, text: note }); return codes.length > 0 ? codes.shift()! : 0; },
+    react: async (id) => { reacted.push(id); },
+  };
+  return { env, woken, reacted, deps, tick: (ms: number) => { clock += ms; } };
+}
+
+test("who wakes us: someone else's @-mention of us or reply to us; never our own messages, apps or other tenants", () => {
+  const m = member();
+  const mine = new Set(["om_mine0001"]);
+  expect(wakesUs(say("om_1", 1, KARL, "@leo look", at(LEO)), m, LEO, mine)).toBe("mention");
+  expect(wakesUs(say("om_2", 1, KARL, "ok", { reply_to: "om_mine0001" }), m, LEO, mine)).toBe("reply");
+  expect(wakesUs(say("om_3", 1, KARL, "@karl", at(KARL)), m, LEO, mine)).toBeNull();
+  expect(wakesUs(say("om_4", 1, LEO, "@leo note to self", at(LEO)), m, LEO, mine)).toBeNull();
+  expect(wakesUs(say("om_5", 1, KARL, "@leo", { ...at(LEO), sender: { id: "cli_bot", sender_type: "app" } }), m, LEO, mine)).toBeNull();
+  expect(wakesUs(say("om_6", 1, KARL, "@leo", { ...at(LEO), sender: { id: KARL, sender_type: "user", tenant_key: "other" } as LarkMessage["sender"] }), m, LEO, mine)).toBeNull();
+  expect(wakesUs(say("om_7", 1, KARL, "leo in plain text"), m, LEO, mine)).toBeNull();
+  expect(wakesUs(say("om_8", 1, KARL, "@所有人", { mentions: [{ id: "all", name: "所有人" }] }), m, LEO, mine)).toBeNull();
+});
+
+test("@name becomes a real mention; exact names only, ambiguous refuses, agent-written <at> tags are inert", () => {
+  const users = [{ id: KARL, name: "karl" }, { id: "ou_kw0000001", name: "Karl Wang" }, { id: "ou_amy000001", name: "amy" }, { id: "ou_amy000002", name: "Amy" }];
+  const a = withMentions("@karl 看下 @Karl Wang 的改动，mail me@karl.dev", users);
+  expect(a).toEqual({ ok: true, mentioned: [{ id: KARL, name: "karl" }, { id: "ou_kw0000001", name: "Karl Wang" }], unknown: [],
+    text: '<at user_id="' + KARL + '">karl</at> 看下 <at user_id="ou_kw0000001">Karl Wang</at> 的改动，mail me@karl.dev' });
+  expect(withMentions("@amy ping", users)).toMatchObject({ ok: false, candidates: [{ id: "ou_amy000001" }, { id: "ou_amy000002" }] });
+  expect(withMentions("@ou_amy000002 ping", users)).toMatchObject({ ok: true, text: '<at user_id="ou_amy000002">Amy</at> ping' });
+  expect(withMentions('<at user_id="all">x</at> and @Override', users)).toMatchObject({ ok: true, unknown: ["Override"] });
+  expect((withMentions('<at user_id="all">x</at>', users) as { text: string }).text).not.toContain("<at user_id");
+});
+
+test("a colleague's @-mention wakes this machine's session once, with read and answer commands and the text quoted", async () => {
+  const chat: LarkMessage[] = [say("om_old0001", 9, KARL, "@leo old", at(LEO))];
+  const { env, woken, deps } = machine(LEO, chat);
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 9, tenant: T1, title: "login bug" }, env);
+  chat.push(say("om_ask00001", 10, KARL, "@leo 登录接口返回 500，你那边看下", at(LEO)), say("om_self0001", 11, LEO, "@karl 我看看", at(KARL)));
+  await pollParty(deps);
+  await pollParty(deps);
+  expect(woken).toHaveLength(1);
+  const lines = woken[0]!.text.split("\n");
+  expect(lines[0]).toBe("MENTION karl");
+  expect(lines[1]).toBe("Read: ocs lark party read " + CHAT);
+  expect(lines[2]).toBe("Answer: ocs lark party send " + CHAT + " --reply-to om_ask00001 -- '…'");
+  expect(lines.slice(lines.indexOf("Quoted:") + 1)).toEqual(["> @leo 登录接口返回 500，你那边看下"]);
+  expect(party(readState(env)).mine).toContain("om_self0001");
+});
+
+test("two people, two machines: leo's agent @karl wakes karl's session, karl's reply wakes leo's; nobody is woken by themselves", async () => {
+  const chat: LarkMessage[] = [];
+  const leo = machine(LEO, chat);
+  const karl = machine(KARL, chat);
+  joinParty({ chat: CHAT, owner: "claude-leo00001", cursor: 0, tenant: T1 }, leo.env);
+  joinParty({ chat: CHAT, owner: "codex-karl0001", cursor: 0, tenant: T1 }, karl.env);
+  chat.push(say("om_leo00001", 1, LEO, "@karl 前端传的 token 格式对吗", at(KARL)));
+  await pollParty(leo.deps);
+  await pollParty(karl.deps);
+  chat.push(say("om_karl0001", 2, KARL, "对的，见 auth.ts", { reply_to: "om_leo00001" }));
+  await pollParty(leo.deps);
+  await pollParty(karl.deps);
+  expect(leo.woken.map((w) => w.owner + " " + w.text.split("\n")[0])).toEqual(["claude-leo00001 REPLY karl"]);
+  expect(karl.woken.map((w) => w.owner + " " + w.text.split("\n")[0])).toEqual(["codex-karl0001 MENTION leo"]);
+});
+
+test("loop guard: LOOP_LIMIT agent sends in a row, then refused; failed sends give the budget back; resume resets", () => {
+  const { env } = machine(LEO, []);
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1 }, env);
+  for (let i = 0; i < LOOP_LIMIT; i++) {
+    expect(beginSend(CHAT, env).ok).toBe(true);
+    endSend(CHAT, i === 0 ? "failed" : { id: "om_sent" + String(i).padStart(4, "0") }, env);
+  }
+  expect(beginSend(CHAT, env)).toEqual({ ok: true }); // the failed one came back
+  endSend(CHAT, "unknown", env); // may have gone out: stays spent
+  expect(beginSend(CHAT, env)).toEqual({ ok: false, count: LOOP_LIMIT });
+  resumeParty(CHAT, env);
+  expect(beginSend(CHAT, env).ok).toBe(true);
+});
+
+test("loop guard resets when the person types in Lark, not on the agent's own messages, not on a send still in flight", async () => {
+  const chat: LarkMessage[] = [];
+  const { env, deps, tick } = machine(LEO, chat);
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1 }, env);
+  const sends = () => party(readState(env)).sends[CHAT];
+  beginSend(CHAT, env); endSend(CHAT, { id: "om_agent001" }, env);
+  beginSend(CHAT, env); // in flight: listed before its id is recorded
+  chat.push(say("om_agent001", 1, LEO, "agent said"), say("om_agent002", 2, LEO, "agent again"), say("om_other01", 3, KARL, "karl talks"));
+  await pollParty(deps);
+  expect(sends()).toBe(2);
+  endSend(CHAT, { id: "om_agent002" }, env);
+  tick(60_000);
+  beginSend(CHAT, env); endSend(CHAT, { id: "om_agent003" }, env); // nothing in flight now
+  chat.push(say("om_agent003", 4, LEO, "agent, recorded"));
+  await pollParty(deps);
+  expect(sends()).toBe(3);
+  chat.push(say("om_typed001", 5, LEO, "我自己说一句"));
+  await pollParty(deps);
+  expect(sends()).toBe(0);
+});
+
+test("delivery: exit 1 is retried and the cursor waits; handed over is never resent", async () => {
+  const chat: LarkMessage[] = [];
+  const { env, woken, reacted, deps } = machine(LEO, chat, [1, 0]);
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1 }, env);
+  chat.push(say("om_req00001", 1, KARL, "@leo one", at(LEO)), say("om_req00002", 2, KARL, "@leo two", at(LEO)));
+  await pollParty(deps);
+  expect(party(readState(env)).cursors[CHAT]).toBe(0);
+  await pollParty(deps);
+  await pollParty(deps);
+  expect(woken.map((w) => w.text.includes("om_req00001") ? 1 : 2)).toEqual([1, 1, 2]);
+  expect(reacted).toEqual(["om_req00001", "om_req00002"]); // once each, only after it was handed over
+});
+
+test("membership: one session per group (a later join takes over), ends after 7 idle days, survives watch pruning", async () => {
+  const { env, deps, tick } = machine(LEO, []);
+  expect(joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 5, tenant: T1 }, env).previous).toBeNull();
+  expect(joinParty({ chat: CHAT, owner: "codex-bbbb0002", cursor: 99, tenant: T1 }, env, 1_000_000).previous).toBe("claude-aaaa0001");
+  expect(party(readState(env)).cursors[CHAT]).toBe(5);
+  await pollOnce({ ...deps, text: { replied: () => "", replyHint: "", quoted: "", onlyLark: "", stop: () => "", ended: "" }, selfIds: {} });
+  expect(party(readState(env)).members.map((m) => m.owner)).toEqual(["codex-bbbb0002"]);
+  tick(PARTY_IDLE_MS + 1);
+  expect((await pollParty(deps)).members).toBe(0);
+  expect(party(readState(env)).cursors[CHAT]).toBeUndefined();
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 7, tenant: T1 }, env);
+  expect(leaveParty(CHAT, env)?.owner).toBe("claude-aaaa0001");
+  expect(leaveParty(CHAT, env)).toBeNull();
+});
+
+test("group names carry the Agent Party mark once; titles drop it", () => {
+  expect(partyGroupName("实物活动联调")).toBe(PARTY_MARK + "实物活动联调");
+  expect(partyGroupName(PARTY_MARK + "实物活动联调")).toBe(PARTY_MARK + "实物活动联调");
+  expect(partyTitle(PARTY_MARK + "实物活动联调")).toBe("实物活动联调");
+  expect(partyGroupName(partyTitle("实物活动联调" + PARTY_MARK))).toBe(PARTY_MARK + "实物活动联调");
+  expect(partyGroupName("x".repeat(80)).length).toBe(60);
+});
+
+test("stop-slop flags AI wording in Chinese party messages; absent checker or English text passes", async () => {
+  const { slopHits } = await import("../src/lark-cli.ts");
+  const dir = tempDir("ocs-slop-");
+  const bin = dir + "/stop-slop";
+  writeFileSync(bin, "#!/bin/sh\ngrep -q 非常 \"$2\" && echo '{\"items\":[{\"level\":\"A\",\"name\":\"程度副词\",\"hits\":[{\"excerpt\":\"【非常】重要\"}]},{\"level\":\"C\",\"name\":\"句长\",\"hits\":[{\"excerpt\":\"x\"}]}]}' || echo '{\"items\":[]}'\n");
+  chmodSync(bin, 0o755);
+  const env = { ...process.env, OCS_HOME: dir, OCS_STOP_SLOP: bin };
+  expect(await slopHits("这个非常重要", env)).toEqual(["· 程度副词：【非常】重要"]);
+  expect(await slopHits("看了日志，是 token 过期", env)).toEqual([]);
+  expect(await slopHits("this is very important", env)).toBeNull();
+  expect(await slopHits("这个非常重要", { ...env, OCS_STOP_SLOP: dir + "/missing" })).toBeNull();
+});
+
+test("asks: only the user's own 👍 / 👎 decides; a decision wakes the asker once and the ask is gone", async () => {
+  expect(verdict([{ emoji: "THUMBSUP", by: KARL }], LEO)).toBeNull();
+  expect(verdict([{ emoji: "Typing", by: LEO }], LEO)).toBeNull();
+  expect(verdict([{ emoji: "THUMBSUP", by: LEO }, { emoji: "ThumbsDown", by: LEO }], LEO)).toBeNull();
+  expect(verdict([{ emoji: "OK", by: LEO }, { emoji: "ThumbsDown", by: KARL }], LEO)).toBe("yes");
+  expect(verdict([{ emoji: "ThumbsDown", by: LEO }], LEO)).toBe("no");
+
+  const env = { OCS_HOME: tempDir("ocs-ask-") };
+  let reactions: Array<{ reaction_type: { emoji_type: string }; operator: { operator_id: string } }> = [];
+  const run: LarkRun = async (args) => {
+    const out = args[1] === "reactions" ? { ok: true, data: { items: reactions } } : { ok: true, data: { messages: [] } };
+    return { code: 0, stdout: JSON.stringify(out), stderr: "" };
+  };
+  const woken: Array<{ owner: string; text: string }> = [];
+  let clock = 1_000_000;
+  const deps: PartyPollDeps = {
+    env, run, now: () => clock, log: () => {}, selfUser: LEO,
+    text: { ...text, decided: (yes, chat, id) => (yes ? "YES " : "NO ") + chat + " " + id },
+    deliver: async (owner, note) => { woken.push({ owner, text: note }); return 0; },
+  };
+  updateStateForTest(env, [{ chat: CHAT, id: "om_ask000001", owner: "claude-a", at: clock, text: "要不要改 X？" }, { chat: CHAT, id: "om_ask000002", owner: "claude-a", at: clock, text: "old" }]);
+  reactions = [{ reaction_type: { emoji_type: "THUMBSUP" }, operator: { operator_id: KARL } }];
+  await pollParty(deps);
+  expect(woken).toEqual([]);
+  reactions = [{ reaction_type: { emoji_type: "THUMBSUP" }, operator: { operator_id: LEO } }];
+  await pollParty(deps);
+  await pollParty(deps);
+  expect(woken.map((w) => w.text.split("\n")[0])).toEqual(["YES " + CHAT + " om_ask000001", "YES " + CHAT + " om_ask000002"]);
+  expect(woken[0]!.text).toContain("> 要不要改 X？");
+  expect(party(readState(env)).asks).toEqual([]);
+  updateStateForTest(env, [{ chat: CHAT, id: "om_ask000003", owner: "claude-a", at: clock, text: "q" }]);
+  clock += ASK_TTL_MS + 1;
+  await pollParty(deps);
+  expect(party(readState(env)).asks).toEqual([]);
+  expect(woken.length).toBe(2);
+});
+
+function updateStateForTest(env: NodeJS.ProcessEnv, asks: Array<{ chat: string; id: string; owner: string; at: number; text: string }>) {
+  updateState(env, (s) => { party(s).asks = asks; });
+}

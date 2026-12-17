@@ -7,15 +7,16 @@ import type { Lang } from "./i18n.ts";
 import { larkMessages } from "./i18n-lark.ts";
 import {
   CHAT_ID_RE, LARK_DEFAULT_INTERVAL_S, LARK_DEFAULT_TTL_MS, LARK_SENDER, MESSAGE_ID_RE, THREAD_ID_RE, larkCliPath, larkCliRunner,
-  larkDir, larkHookContext, parseLarkJson, pollOnce, pollerLogPath, pollerPath, readState, registerWatch, removeWatch, settleInflight,
+  isAuthError, larkDir, larkHookContext, parseLarkJson, pollOnce, updateState, pollerLogPath, pollerPath, readState, registerWatch, removeWatch, settleInflight,
   type LarkIdentity, type LarkMessage, type LarkRun,
 } from "./lark.ts";
 import { claudeShortId, ownerShortId } from "./names.ts";
 import { selfNameOwner } from "./roster.ts";
 import { acquireLock } from "./store.ts";
 import { installLarkHook, larkHookCommand, larkHookTargets, uninstallLarkHook } from "./lark-hooks.ts";
+import { LOOP_LIMIT, partyGroupName, partyTitle, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, withMentions, type GroupUser } from "./lark-party.ts";
 
-export const LARK_SPEC = { value: ["to", "for", "as", "interval"], bool: ["json", "wide", "once"], minPos: 1, maxPos: null } as const;
+export const LARK_SPEC = { value: ["to", "for", "as", "interval", "with", "reply-to", "limit"], bool: ["json", "wide", "once", "as-is", "ask"], minPos: 1, maxPos: null } as const;
 const OWNER_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,200}$/;
 const DURATION_RE = /^(\d{1,4})(m|h|d)$/;
 const UNIT = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
@@ -45,11 +46,13 @@ export async function cmdLark(parsed: Parsed, lang: Lang, env: NodeJS.ProcessEnv
   const allowed: Record<string, string[]> = {
     send: ["to", "for", "wide", "once"], reply: ["to", "for", "once"], watch: ["to", "for", "as", "wide", "once"], unwatch: [], list: ["json"],
     start: ["interval"], serve: ["interval", "once"], status: ["json"], stop: [], hook: [],
+    party: ["to", "with", "reply-to", "limit", "json", "as-is", "ask"],
   };
   if (sub === undefined || allowed[sub] === undefined) throw new Error(L.usage);
   for (const key of parsed.flags.keys()) if (!allowed[sub]!.includes(key)) throw new Error(L.usage);
   if (sub === "hook") return hook(rest, L, env);
   if (process.platform === "win32" && !["list", "status", "unwatch"].includes(sub)) throw new Error(L.windows);
+  if (sub === "party") return partyCommand(rest, parsed, L, env);
 
   switch (sub) {
     case "list": return listWatches(parsed.flags.has("json"), L, env);
@@ -147,6 +150,284 @@ function hook(rest: string[], L: ReturnType<typeof larkMessages>, env: NodeJS.Pr
     if (action === "install" && target.host === "codex") console.log(L.codexTrust);
   }
   if (failed) process.exitCode = 1;
+}
+
+/** `ocs lark party …`: a Lark group to work through one issue, each person (and their agent) as themselves. */
+async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): Promise<void> {
+  const action = rest[0];
+  const flag = (name: string) => { const v = parsed.flags.get(name); return typeof v === "string" ? v : undefined; };
+  const allowed: Record<string, string[]> = {
+    new: ["to", "with"], join: ["to"], announce: [], invite: ["with"], leave: [], send: ["reply-to", "as-is", "ask"], read: ["limit"], resume: [], list: ["json"],
+  };
+  if (action === undefined || allowed[action] === undefined) throw new Error(L.usage);
+  for (const key of parsed.flags.keys()) if (!allowed[action]!.includes(key)) throw new Error(L.usage);
+  if (action === "list") {
+    const p = party(readState(env));
+    if (parsed.flags.has("json")) { console.log(JSON.stringify({ members: p.members, sends: p.sends, limit: LOOP_LIMIT })); return; }
+    if (p.members.length === 0) { console.log(L.partyNone); return; }
+    for (const m of p.members) {
+      console.log([m.chat, m.title ?? "", "→ " + m.owner, L.partyLoop(p.sends[m.chat] ?? 0, LOOP_LIMIT), L.partyActive(new Date(m.active).toLocaleString())].filter((s) => s !== "").join("  "));
+    }
+    return;
+  }
+  if (action !== "new") {
+    const chat = rest[1];
+    if (rest.length < 2 || chat === undefined || !CHAT_ID_RE.test(chat)) throw new Error(L.usage);
+    if (action === "leave") {
+      if (rest.length !== 2) throw new Error(L.usage);
+      const gone = leaveParty(chat, env);
+      console.log(gone === null ? L.partyNotMember(chat) : L.partyLeft(chat));
+      return;
+    }
+    if (action === "resume") {
+      if (rest.length !== 2) throw new Error(L.usage);
+      resumeParty(chat, env);
+      console.log(L.partyResumed(chat));
+      return;
+    }
+  }
+
+  const bin = larkCliPath(env);
+  if (bin === null) throw new Error(L.noCli);
+  const run = larkCliRunner(bin, env);
+  const me = (await selfIds(run)).user;
+  if (me === undefined) throw new Error(L.partyNoSelf);
+
+  if (action === "new") {
+    const title = partyTitle(rest.slice(1).join(" "));
+    if (title === "" || partyGroupName(title).length > 60 || title.length + 13 > 60) throw new Error(L.usage);
+    const owner = resolveOwner(flag("to"), L, env);
+    const invite: GroupUser[] = [];
+    for (const who of (flag("with") ?? "").split(/[,，]/).map((s) => s.trim()).filter((s) => s !== "")) {
+      const found = await findUser(run, who, L);
+      if (found.id === me) continue;
+      invite.push(found);
+    }
+    const created = parseLarkJson(await run(["im", "+chat-create", "--as", "user", "--name", partyGroupName(title), "--type", "private",
+      ...(invite.length > 0 ? ["--users", invite.map((u) => u.id).join(",")] : []), "--format", "json"]));
+    if (!created.ok) throw new Error(L.partyCreateFailed(created.error.message || created.error.type));
+    const chat = String(created.data.chat_id ?? "");
+    if (!CHAT_ID_RE.test(chat)) throw new Error(L.partyCreateFailed("no chat_id"));
+    const users = await groupUsers(run, chat, L);
+    joinParty({ chat, owner, cursor: -1, tenant: users.find((u) => u.id === me)?.tenant ?? null, title }, env);
+    await writeGuide(run, chat, title, L, env);
+    console.log(L.partyCreated(title, chat, invite.map((u) => u.name).join(", ") || "-", owner));
+    if (typeof created.data.share_link === "string") console.log("  " + created.data.share_link);
+    await reportPoller(L, env);
+    return;
+  }
+
+  const chat = rest[1]!;
+  if (action === "join") {
+    if (rest.length !== 2) throw new Error(L.usage);
+    const owner = resolveOwner(flag("to"), L, env);
+    const users = await groupUsers(run, chat, L);
+    const listed = parseLarkJson(await run(["im", "+chat-messages-list", "--chat-id", chat, "--as", "user", "--order", "desc", "--page-size", "1", "--no-reactions", "--format", "json"]));
+    if (!listed.ok) throw new Error(L.lookupFailed(chat, listed.error.message || listed.error.type));
+    const top = Number(((listed.data.messages as LarkMessage[] | undefined) ?? [])[0]?.message_position);
+    const { member, previous } = joinParty({ chat, owner, cursor: Number.isFinite(top) ? top : -1, tenant: users.find((u) => u.id === me)?.tenant ?? null }, env);
+    if (previous !== null) console.error(L.partyTakenOver(previous));
+    console.error(L.partyJoined(chat, member.owner));
+    await reportPoller(L, env);
+    return;
+  }
+
+  if (action === "announce") {
+    if (rest.length !== 2) throw new Error(L.usage);
+    const info = parseLarkJson(await run(["im", "chats", "get", "--as", "user", "--params", JSON.stringify({ chat_id: chat }), "--format", "json"]));
+    if (!info.ok) throw new Error(L.lookupFailed(chat, info.error.message || info.error.type));
+    const name = String(info.data.name ?? "");
+    const title = partyTitle(name) || chat;
+    if (name !== partyGroupName(title)) {
+      const renamed = parseLarkJson(await run(["im", "+chat-update", "--as", "user", "--chat-id", chat, "--name", partyGroupName(title), "--format", "json"]));
+      console.error(renamed.ok ? L.partyRenamed(partyGroupName(title)) : L.partyRenameFailed(renamed.error.message || renamed.error.type));
+    }
+    await writeGuide(run, chat, title, L, env);
+    return;
+  }
+
+  if (action === "invite") {
+    if (rest.length !== 2) throw new Error(L.usage);
+    const invite: GroupUser[] = [];
+    for (const who of (flag("with") ?? "").split(/[,，]/).map((s) => s.trim()).filter((s) => s !== "")) {
+      const found = await findUser(run, who, L);
+      if (found.id !== me) invite.push(found);
+    }
+    if (invite.length === 0) throw new Error(L.usage);
+    const added = parseLarkJson(await run(["im", "chat.members", "create", "--as", "user", "--params", JSON.stringify({ chat_id: chat, member_id_type: "open_id" }),
+      "--data", JSON.stringify({ id_list: invite.map((u) => u.id) }), "--format", "json"]));
+    if (!added.ok) throw new Error(L.partyInviteFailed(added.error.message || added.error.type));
+    const invalid = [...((added.data.invalid_id_list as string[] | undefined) ?? []), ...((added.data.not_existed_id_list as string[] | undefined) ?? [])];
+    console.log(L.partyInvited(invite.filter((u) => !invalid.includes(u.id)).map((u) => u.name).join(", ") || "-", chat));
+    if (invalid.length > 0) console.error(L.partyInviteFailed(invalid.join(", ")));
+    return;
+  }
+
+  if (action === "read") {
+    if (rest.length !== 2) throw new Error(L.usage);
+    const limit = Number(flag("limit") ?? "20");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new Error(L.usage);
+    const listed = parseLarkJson(await run(["im", "+chat-messages-list", "--chat-id", chat, "--as", "user", "--order", "desc", "--page-size", String(limit), "--no-reactions", "--format", "json"]));
+    if (!listed.ok) throw new Error(L.lookupFailed(chat, listed.error.message || listed.error.type));
+    console.log(L.partyReadHeader);
+    for (const m of ((listed.data.messages as LarkMessage[] | undefined) ?? []).slice().reverse()) {
+      if (m.deleted === true || m.msg_type === "system" || m.sender?.id === undefined) continue;
+      const who = (m.sender?.name || m.sender?.id || "?") + (m.sender?.id === me ? L.partyYou : "");
+      const lines = (m.content ?? "").split("\n");
+      console.log("[" + String(m.create_time ?? "") + "] " + who + " (" + String(m.message_id) + (m.reply_to ? " ↩ " + m.reply_to : "") + "):");
+      for (const line of lines) console.log("> " + line);
+    }
+    return;
+  }
+
+  // send
+  if (rest.length < 3) throw new Error(L.usage);
+  if (!party(readState(env)).members.some((m) => m.chat === chat)) throw new Error(L.partyNotMember(chat));
+  const replyTo = flag("reply-to");
+  if (replyTo !== undefined && !MESSAGE_ID_RE.test(replyTo)) throw new Error(L.badMessageId(replyTo));
+  const words = rest.slice(2);
+  const body = words.length === 1 && words[0] === "-" ? readFileSync(0, "utf8").replace(/\n+$/, "") : words.join(" ");
+  if (body.trim() === "") throw new Error(L.usage);
+  const converted = withMentions(body, await groupUsers(run, chat, L));
+  if (!converted.ok) throw new Error(L.partyAmbiguous(converted.name, converted.candidates.map((u) => u.name + " " + u.id).join(", ")));
+  if (converted.unknown.length > 0) console.error(L.partyUnknownNames(converted.unknown.join(", ")));
+  if (!parsed.flags.has("as-is")) {
+    const slop = await slopHits(body, env);
+    if (slop !== null && slop.length > 0) { console.error(L.partySlop(slop.join("\n"))); process.exitCode = 4; return; }
+  }
+  const budget = beginSend(chat, env);
+  if (!budget.ok) { console.error(L.partyPaused(budget.count, LOOP_LIMIT, chat)); process.exitCode = 1; return; }
+  const content = JSON.stringify({ text: converted.text });
+  const args = replyTo !== undefined
+    ? ["im", "+messages-reply", "--as", "user", "--message-id", replyTo, "--msg-type", "text", "--content", content, "--format", "json"]
+    : ["im", "+messages-send", "--as", "user", "--chat-id", chat, "--msg-type", "text", "--content", content, "--format", "json"];
+  const raw = await run(args);
+  const result = parseLarkJson(raw);
+  const id = result.ok ? String(result.data.message_id ?? "") : "";
+  if (result.ok && MESSAGE_ID_RE.test(id)) {
+    endSend(chat, { id }, env);
+    console.log(L.partySent(id, converted.mentioned.map((u) => u.name).join(", ")));
+    if (parsed.flags.has("ask")) {
+      const owner = party(readState(env)).members.find((m) => m.chat === chat)?.owner;
+      if (owner !== undefined) {
+        updateState(env, (state) => { const p = party(state); p.asks = [...p.asks.filter((a) => a.id !== id), { chat, id, owner, at: Date.now(), text: body }].slice(-50); });
+        console.log(L.partyAsked(id));
+      }
+    }
+    await reportPoller(L, env);
+    return;
+  }
+  // Timed out or no id: it may have gone out. Keep the budget spent and never resend.
+  endSend(chat, raw.code === null || result.ok ? "unknown" : "failed", env);
+  console.error(L.sendFailed + " " + (result.ok ? "no message_id" : result.error.message || result.error.type));
+  process.exitCode = raw.code === null ? 3 : 1;
+}
+
+/** How to take part: the group announcement (one text block per line; the page block id is the chat id).
+ * Without the announcement scopes, a pinned message instead. A CJK title gets the Chinese steps. */
+async function writeGuide(run: LarkRun, chat: string, title: string, L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): Promise<void> {
+  const guideText = larkMessages("zh").partyGuide(title, chat);
+  const existing = parseLarkJson(await run(["api", "GET", "/open-apis/docx/v1/chats/" + chat + "/announcement/blocks", "--as", "user"]));
+  const firstLine = guideText.split("\n")[0]!.replace(/^## /, "");
+  type Run = { elements?: Array<{ text_run?: { content?: string } }> };
+  if (existing.ok && ((existing.data.items as Array<{ text?: Run; heading2?: Run }> | undefined) ?? [])
+    .some((b) => (b.heading2 ?? b.text)?.elements?.[0]?.text_run?.content === firstLine)) { console.error(L.partyAnnounced); return; }
+  // "## " lines become headings, "· " bullets, "1. " numbered steps; plain text blocks if the rich ones are refused.
+  const block = (line: string, rich: boolean) => {
+    const el = (content: string) => ({ elements: [{ text_run: { content: content === "" ? " " : content } }] });
+    if (rich && line.startsWith("## ")) return { block_type: 4, heading2: el(line.slice(3)) };
+    if (rich && line.startsWith("· ")) return { block_type: 12, bullet: el(line.slice(2)) };
+    if (rich && /^\d+\. /.test(line)) return { block_type: 13, ordered: el(line.replace(/^\d+\. /, "")) };
+    return { block_type: 2, text: el(line) };
+  };
+  const post = async (rich: boolean) => parseLarkJson(await run(["api", "POST", "/open-apis/docx/v1/chats/" + chat + "/announcement/blocks/" + chat + "/children",
+    "--as", "user", "--data", JSON.stringify({ children: guideText.split("\n").map((l) => block(l, rich)), index: 0 })]));
+  let announced = await post(true);
+  if (!announced.ok) announced = await post(false);
+  if (announced.ok) {
+    console.error(L.partyAnnounced);
+    // Tell the group, and keep it at the top: the announcement itself when allowed, else this message pinned.
+    const top = parseLarkJson(await run(["api", "POST", "/open-apis/im/v1/chats/" + chat + "/top_notice/put_top_notice", "--as", "user",
+      "--data", JSON.stringify({ chat_top_notice: [{ action_type: "2" }] })]));
+    const notice = parseLarkJson(await run(["im", "+messages-send", "--as", "user", "--chat-id", chat, "--msg-type", "text",
+      "--content", JSON.stringify({ text: larkMessages("zh").partyNotice }), "--format", "json"]));
+    if (notice.ok && MESSAGE_ID_RE.test(String(notice.data.message_id ?? ""))) {
+      const id = String(notice.data.message_id);
+      endSendRecordMine(id, chat, env);
+      if (!top.ok) {
+        const pin = parseLarkJson(await run(["im", "pins", "create", "--as", "user", "--data", JSON.stringify({ message_id: id }), "--format", "json"]));
+        if (!pin.ok) console.error(L.partyPinFailed(pin.error.message || pin.error.type));
+      }
+    }
+  } else {
+    console.error(L.partyAnnounceFailed(announced.error.message || announced.error.type));
+    const guide = parseLarkJson(await run(["im", "+messages-send", "--as", "user", "--chat-id", chat, "--msg-type", "text", "--content", JSON.stringify({ text: guideText }), "--format", "json"]));
+    if (guide.ok && MESSAGE_ID_RE.test(String(guide.data.message_id ?? ""))) {
+      const id = String(guide.data.message_id);
+      endSendRecordMine(id, chat, env);
+      const pin = parseLarkJson(await run(["im", "pins", "create", "--as", "user", "--data", JSON.stringify({ message_id: id }), "--format", "json"]));
+      if (!pin.ok) console.error(L.partyPinFailed(pin.error.message || pin.error.type));
+    } else console.error(L.partyGuideFailed);
+  }
+}
+
+/** The stop-slop-zh checker (github.com/leeguooooo/stop-slop-zh), when installed, on a Chinese message before it goes
+ * to colleagues: AI-sounding wording comes back to the agent to rewrite. null when the checker is absent or fails. */
+export async function slopHits(text: string, env: NodeJS.ProcessEnv): Promise<string[] | null> {
+  if (!/[\u3400-\u9fff]/.test(text)) return null;
+  const bin = env.OCS_STOP_SLOP ?? "stop-slop";
+  if (bin === "off") return null;
+  const path = larkDir(env) + "/slop-" + String(process.pid) + ".txt";
+  try {
+    mkdirSync(larkDir(env), { recursive: true });
+    writeFileSync(path, text);
+    const out = await new Promise<string | null>((resolve) => {
+      let buf = "";
+      const child = spawn(bin, ["detect", path, "--json"], { stdio: ["ignore", "pipe", "ignore"] });
+      const timer = setTimeout(() => { child.kill(); resolve(null); }, 10_000);
+      child.stdout.on("data", (d: Buffer) => { buf += d.toString(); });
+      child.on("error", () => { clearTimeout(timer); resolve(null); });
+      child.on("close", (code) => { clearTimeout(timer); resolve(code === 0 ? buf : null); });
+    });
+    if (out === null) return null;
+    const items = (JSON.parse(out) as { items?: Array<{ level?: string; rule?: string; name?: string; hits?: Array<{ excerpt?: string }> }> }).items ?? [];
+    return items.filter((i) => (i.level === "A" || i.level === "B") && (i.hits?.length ?? 0) > 0)
+      .flatMap((i) => i.hits!.map((h) => "· " + String(i.name) + "：" + String(h.excerpt ?? "").replace(/\s+/g, " ")));
+  } catch { return null; } finally { try { unlinkSync(path); } catch { /* gone */ } }
+}
+
+function endSendRecordMine(id: string, chat: string, env: NodeJS.ProcessEnv): void {
+  updateState(env, (state) => { const p = party(state); p.mine = [...p.mine, id].slice(-2000); });
+  void chat;
+}
+
+async function groupUsers(run: LarkRun, chat: string, L: ReturnType<typeof larkMessages>): Promise<Array<GroupUser & { tenant: string | null }>> {
+  const users: Array<GroupUser & { tenant: string | null }> = [];
+  let token = "";
+  for (let page = 0; page < 10; page++) {
+    const params: Record<string, unknown> = { chat_id: chat, member_id_type: "open_id", page_size: 100, ...(token !== "" ? { page_token: token } : {}) };
+    const r = parseLarkJson(await run(["im", "chat.members", "get", "--as", "user", "--params", JSON.stringify(params), "--format", "json"]));
+    if (!r.ok) throw new Error(L.lookupFailed(chat, r.error.message || r.error.type));
+    for (const item of (r.data.items as Array<{ member_id?: string; name?: string; tenant_key?: string }> | undefined) ?? []) {
+      if (typeof item.member_id === "string" && typeof item.name === "string") users.push({ id: item.member_id, name: item.name, tenant: item.tenant_key ?? null });
+    }
+    token = typeof r.data.page_token === "string" ? r.data.page_token : "";
+    if (r.data.has_more !== true || token === "") break;
+  }
+  return users;
+}
+
+/** A colleague by exact name (or an ou_ id): exactly one match, else refuse with the candidates. */
+async function findUser(run: LarkRun, who: string, L: ReturnType<typeof larkMessages>): Promise<GroupUser> {
+  if (/^ou_[A-Za-z0-9]{6,64}$/.test(who)) return { id: who, name: who };
+  const r = parseLarkJson(await run(["contact", "+search-user", "--as", "user", "--query", who, "--format", "json"]));
+  if (!r.ok) throw new Error(L.lookupFailed(who, r.error.message || r.error.type));
+  const users = ((r.data.users as Array<{ open_id?: string; localized_name?: string; name?: string; email?: string; enterprise_email?: string }> | undefined) ?? [])
+    .map((u) => ({ id: String(u.open_id ?? ""), name: String(u.localized_name ?? u.name ?? ""), mail: String(u.enterprise_email || u.email || "") }))
+    .filter((u) => u.id !== "");
+  const exact = users.filter((u) => u.name.toLowerCase() === who.toLowerCase() || u.mail.toLowerCase() === who.toLowerCase() || u.mail.toLowerCase().split("@")[0] === who.toLowerCase());
+  if (exact.length === 1) return { id: exact[0]!.id, name: exact[0]!.name };
+  throw new Error(L.partyWho(who, (exact.length > 1 ? exact : users).slice(0, 8).map((u) => u.name + (u.mail ? " <" + u.mail + ">" : "") + " " + u.id).join("; ") || "-"));
 }
 
 function resolveOwner(explicit: string | undefined, L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): string {
@@ -315,6 +596,12 @@ async function serve(interval: number, once: boolean, lang: Lang, env: NodeJS.Pr
   stamp("poller started (pid " + process.pid + ", every " + interval + "s)");
   settleInflight(env, stamp);
   let ids = await selfIds(run);
+  // "Typing" on a message once its agent has it: the sender sees it is being looked at.
+  const react = async (messageId: string, as: LarkIdentity) => {
+    const r = parseLarkJson(await run(["im", "reactions", "create", "--as", as, "--params", JSON.stringify({ message_id: messageId }),
+      "--data", JSON.stringify({ reaction_type: { emoji_type: "Typing" } }), "--format", "json"]));
+    if (!r.ok) stamp("reaction on " + messageId + " failed: " + (r.error.message || r.error.type));
+  };
   let lastActive = Date.now();
   let round = 0;
   try {
@@ -325,22 +612,40 @@ async function serve(interval: number, once: boolean, lang: Lang, env: NodeJS.Pr
           env, run, now: Date.now, log: stamp, selfIds: ids,
           text: { replied: L.replied, replyHint: L.replyHint, quoted: L.quoted, onlyLark: L.onlyLark, stop: L.stop, ended: L.ended },
           deliver: (owner, text) => runDm(owner, text, clean),
+          react,
           authFailed: async (owners, error) => {
             stamp("auth failure: " + error.type + " " + error.subtype + " " + error.message);
             for (const owner of owners) await runDm(owner, L.authFailed(error.type + (error.subtype ? "/" + error.subtype : "")), clean);
           },
         });
+        const partyReport = await pollParty({
+          env, run, now: Date.now, log: stamp, selfUser: ids.user, react: (id) => react(id, "user"),
+          text: { mentioned: L.partyMentioned, replied: L.partyReplied, readFirst: L.partyReadFirst, answer: L.partyAnswer, silent: L.partySilent, only: L.partyOnly, quoted: L.quoted, decided: L.partyDecided },
+          deliver: (owner, text) => runDm(owner, text, clean),
+          onError: async (error) => {
+            if (!isAuthError(error)) return;
+            const notify = updateState(env, (state) => {
+              if (state.authNotified !== 0 && Date.now() - state.authNotified < 3_600_000) return false;
+              state.authNotified = Date.now();
+              return true;
+            });
+            if (!notify) return;
+            stamp("auth failure: " + error.type + " " + error.subtype + " " + error.message);
+            for (const owner of new Set(party(readState(env)).members.map((m) => m.owner))) await runDm(owner, L.authFailed(error.type + (error.subtype ? "/" + error.subtype : "")), clean);
+          },
+        });
         record.lastPoll = Date.now();
-        record.lastError = report.errors[0];
-        if (report.errors.length > 0) stamp("errors: " + report.errors.join("; "));
-        if (report.watches > 0) lastActive = Date.now();
+        record.lastError = report.errors[0] ?? partyReport.errors[0];
+        const errors = [...report.errors, ...partyReport.errors];
+        if (errors.length > 0) stamp("errors: " + errors.join("; "));
+        if (report.watches > 0 || partyReport.members > 0) lastActive = Date.now();
       } catch (error) {
         record.lastError = error instanceof Error ? error.message : String(error);
         stamp("round failed: " + record.lastError);
       }
       writePoller(record, env);
       if (once) break;
-      if (Date.now() - lastActive > IDLE_EXIT_MS) { stamp("no watched messages for 30 min; exiting (ocs lark send/watch starts it again)"); break; }
+      if (Date.now() - lastActive > IDLE_EXIT_MS) { stamp("no watched messages or party members for 30 min; exiting (ocs lark send/watch/party join starts it again)"); break; }
       await new Promise<void>((resolve) => { wake = resolve; setTimeout(resolve, interval * 1000); });
       wake = null;
     }

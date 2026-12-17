@@ -229,6 +229,8 @@ export interface PollDeps {
   text: NoteText;
   /** Our own sender id per identity (user open_id, app id): a message from the identity a watch sent with is never routed to it. */
   selfIds: Partial<Record<LarkIdentity, string>>;
+  /** Best effort, after a message is handed over: mark it on Lark as being looked at (a "Typing" reaction). */
+  react?: (messageId: string, as: LarkIdentity) => Promise<void>;
   /** Called once per hour at most when lark-cli reports an auth failure. */
   authFailed?: (owners: string[], error: LarkError) => Promise<void>;
 }
@@ -324,7 +326,12 @@ export async function pollOnce(deps: PollDeps): Promise<PollReport> {
       }
       return retry;
     });
-    if (!retry) { report.delivered++; deps.log("woke " + watch.owner + " for " + id + " (dm exit " + String(code) + ")"); return "done"; }
+    if (!retry) {
+      report.delivered++;
+      deps.log("woke " + watch.owner + " for " + id + " (dm exit " + String(code) + ")");
+      await deps.react?.(id, watch.as).catch(() => {});
+      return "done";
+    }
     report.failed++;
     deps.log((gaveUp ? "gave up on " : "will retry ") + id + " → " + watch.owner + " (dm exit " + String(code) + ")");
     return gaveUp ? "done" : "retry";
@@ -332,7 +339,7 @@ export async function pollOnce(deps: PollDeps): Promise<PollReport> {
 
   // Only the sending identity counts as "us": with --as user, the bot of the same app answering is a real reply.
   const skip = (m: LarkMessage, watchIds: ReadonlySet<string>, as: LarkIdentity) =>
-    m.deleted === true || typeof m.message_id !== "string" || watchIds.has(m.message_id) ||
+    m.deleted === true || m.msg_type === "system" || typeof m.message_id !== "string" || watchIds.has(m.message_id) ||
     (m.sender?.id !== undefined && m.sender.id === deps.selfIds[as]);
   const watchIds = new Set(snapshot.watches.map((w) => w.id));
 
