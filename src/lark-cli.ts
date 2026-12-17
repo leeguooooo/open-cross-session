@@ -157,7 +157,7 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
   const action = rest[0];
   const flag = (name: string) => { const v = parsed.flags.get(name); return typeof v === "string" ? v : undefined; };
   const allowed: Record<string, string[]> = {
-    new: ["to", "with"], join: ["to"], leave: [], send: ["reply-to"], read: ["limit"], resume: [], list: ["json"],
+    new: ["to", "with"], join: ["to"], announce: [], invite: ["with"], leave: [], send: ["reply-to"], read: ["limit"], resume: [], list: ["json"],
   };
   if (action === undefined || allowed[action] === undefined) throw new Error(L.usage);
   for (const key of parsed.flags.keys()) if (!allowed[action]!.includes(key)) throw new Error(L.usage);
@@ -210,24 +210,7 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
     if (!CHAT_ID_RE.test(chat)) throw new Error(L.partyCreateFailed("no chat_id"));
     const users = await groupUsers(run, chat, L);
     joinParty({ chat, owner, cursor: -1, tenant: users.find((u) => u.id === me)?.tenant ?? null, title }, env);
-    // How to take part: the group announcement (one text block per line; the page block id is the chat id).
-    // Without the announcement scopes, a pinned message instead.
-    // The group speaks the language of its title (a Chinese title gets Chinese steps).
-    const guideText = (/[\u3400-\u9fff]/.test(title) ? larkMessages("zh") : L).partyGuide(title, chat);
-    const blocks = guideText.split("\n").map((line) => ({ block_type: 2, text: { elements: [{ text_run: { content: line === "" ? " " : line } }] } }));
-    const announced = parseLarkJson(await run(["api", "POST", "/open-apis/docx/v1/chats/" + chat + "/announcement/blocks/" + chat + "/children",
-      "--as", "user", "--data", JSON.stringify({ children: blocks, index: 0 })]));
-    if (announced.ok) console.error(L.partyAnnounced);
-    else {
-      console.error(L.partyAnnounceFailed(announced.error.message || announced.error.type));
-      const guide = parseLarkJson(await run(["im", "+messages-send", "--as", "user", "--chat-id", chat, "--msg-type", "text", "--content", JSON.stringify({ text: guideText }), "--format", "json"]));
-      if (guide.ok && MESSAGE_ID_RE.test(String(guide.data.message_id ?? ""))) {
-        const id = String(guide.data.message_id);
-        endSendRecordMine(id, chat, env);
-        const pin = parseLarkJson(await run(["im", "pins", "create", "--as", "user", "--data", JSON.stringify({ message_id: id }), "--format", "json"]));
-        if (!pin.ok) console.error(L.partyPinFailed(pin.error.message || pin.error.type));
-      } else console.error(L.partyGuideFailed);
-    }
+    await writeGuide(run, chat, title, L, env);
     console.log(L.partyCreated(title, chat, invite.map((u) => u.name).join(", ") || "-", owner));
     if (typeof created.data.share_link === "string") console.log("  " + created.data.share_link);
     await reportPoller(L, env);
@@ -246,6 +229,31 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
     if (previous !== null) console.error(L.partyTakenOver(previous));
     console.error(L.partyJoined(chat, member.owner));
     await reportPoller(L, env);
+    return;
+  }
+
+  if (action === "announce") {
+    if (rest.length !== 2) throw new Error(L.usage);
+    const info = parseLarkJson(await run(["im", "chats", "get", "--as", "user", "--params", JSON.stringify({ chat_id: chat }), "--format", "json"]));
+    if (!info.ok) throw new Error(L.lookupFailed(chat, info.error.message || info.error.type));
+    await writeGuide(run, chat, String(info.data.name ?? chat), L, env);
+    return;
+  }
+
+  if (action === "invite") {
+    if (rest.length !== 2) throw new Error(L.usage);
+    const invite: GroupUser[] = [];
+    for (const who of (flag("with") ?? "").split(/[,，]/).map((s) => s.trim()).filter((s) => s !== "")) {
+      const found = await findUser(run, who, L);
+      if (found.id !== me) invite.push(found);
+    }
+    if (invite.length === 0) throw new Error(L.usage);
+    const added = parseLarkJson(await run(["im", "chat.members", "create", "--as", "user", "--params", JSON.stringify({ chat_id: chat, member_id_type: "open_id" }),
+      "--data", JSON.stringify({ id_list: invite.map((u) => u.id) }), "--format", "json"]));
+    if (!added.ok) throw new Error(L.partyInviteFailed(added.error.message || added.error.type));
+    const invalid = [...((added.data.invalid_id_list as string[] | undefined) ?? []), ...((added.data.not_existed_id_list as string[] | undefined) ?? [])];
+    console.log(L.partyInvited(invite.filter((u) => !invalid.includes(u.id)).map((u) => u.name).join(", ") || "-", chat));
+    if (invalid.length > 0) console.error(L.partyInviteFailed(invalid.join(", ")));
     return;
   }
 
@@ -296,6 +304,26 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
   endSend(chat, raw.code === null || result.ok ? "unknown" : "failed", env);
   console.error(L.sendFailed + " " + (result.ok ? "no message_id" : result.error.message || result.error.type));
   process.exitCode = raw.code === null ? 3 : 1;
+}
+
+/** How to take part: the group announcement (one text block per line; the page block id is the chat id).
+ * Without the announcement scopes, a pinned message instead. A CJK title gets the Chinese steps. */
+async function writeGuide(run: LarkRun, chat: string, title: string, L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): Promise<void> {
+  const guideText = (/[\u3400-\u9fff]/.test(title) ? larkMessages("zh") : L).partyGuide(title, chat);
+  const blocks = guideText.split("\n").map((line) => ({ block_type: 2, text: { elements: [{ text_run: { content: line === "" ? " " : line } }] } }));
+  const announced = parseLarkJson(await run(["api", "POST", "/open-apis/docx/v1/chats/" + chat + "/announcement/blocks/" + chat + "/children",
+    "--as", "user", "--data", JSON.stringify({ children: blocks, index: 0 })]));
+  if (announced.ok) console.error(L.partyAnnounced);
+  else {
+    console.error(L.partyAnnounceFailed(announced.error.message || announced.error.type));
+    const guide = parseLarkJson(await run(["im", "+messages-send", "--as", "user", "--chat-id", chat, "--msg-type", "text", "--content", JSON.stringify({ text: guideText }), "--format", "json"]));
+    if (guide.ok && MESSAGE_ID_RE.test(String(guide.data.message_id ?? ""))) {
+      const id = String(guide.data.message_id);
+      endSendRecordMine(id, chat, env);
+      const pin = parseLarkJson(await run(["im", "pins", "create", "--as", "user", "--data", JSON.stringify({ message_id: id }), "--format", "json"]));
+      if (!pin.ok) console.error(L.partyPinFailed(pin.error.message || pin.error.type));
+    } else console.error(L.partyGuideFailed);
+  }
 }
 
 function endSendRecordMine(id: string, chat: string, env: NodeJS.ProcessEnv): void {

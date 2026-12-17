@@ -110,8 +110,10 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   Sent one with lark-cli / lark-im directly? Decide yourself: a question or a request to confirm, decide
   or act → `ocs lark watch om_… --as user|bot` (`--once` if one answer settles it); a notification → nothing.
   Once you have what you needed, `ocs lark unwatch om_…`. Don't wait to be told.
-  Debugging an issue with colleagues in a Lark group (`ocs lark party new "<issue>" --with <names>`, or
-  `ocs lark party join oc_…` when asked to join one): you speak there as the user, with no AI marker. Woken
+  Debugging an issue with colleagues in a Lark group: create it with `ocs lark party new "<issue>" --with <names>`
+  (not lark-cli: ocs writes how to join into the announcement and binds this session); for a group made
+  elsewhere, `ocs lark party join oc_…` and `ocs lark party announce oc_…`; more people: `party invite oc_… --with`.
+  You speak there as the user, with no AI marker. Woken
   for an @-mention of the user or a reply to them: `ocs lark party read oc_…` first, answer with
   `ocs lark party send oc_… --reply-to om_… -- '<text>'` (`@name` mentions a person), stay silent when it is
   answered or not yours. After 10 sends in a row, stop and ask the user.

@@ -3,7 +3,7 @@ const en = {
   usage: "usage: ocs lark send|reply [--to <address>] [--for <30m|8h|7d>] [--wide] [--once] -- <lark-cli im +messages-send|+messages-reply flags>\n" +
     "       ocs lark watch <om_id> [--to <address>] [--for <dur>] [--as user|bot] [--wide] [--once] | unwatch <om_id> | list [--json]\n" +
     "       ocs lark start|serve [--interval <seconds>] [--once] | status [--json] | stop | hook [install|uninstall]\n" +
-    "       ocs lark party new <title> [--with <name|mail|ou_id>,…] | join <oc_chat> [--to <address>] | send <oc_chat> [--reply-to <om_id>] -- <text>|- | read <oc_chat> [--limit <n>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
+    "       ocs lark party new <title> [--with <name|mail|ou_id>,…] | join <oc_chat> [--to <address>] | invite <oc_chat> --with <names> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] -- <text>|- | read <oc_chat> [--limit <n>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
   windows: "ocs lark is not supported on Windows yet (lark-cli is a .cmd shim there and would re-parse message text)",
   noCli: "lark-cli not found (set OCS_LARK_CLI or install it: npm i -g @larksuite/cli)",
   noOwner: "cannot tell which agent session this is; run inside an agent session or pass --to <address>",
@@ -54,6 +54,8 @@ const en = {
   partyCreateFailed: (detail: string) => "ocs lark: could not create the group: " + detail,
   partyGuideFailed: "ocs lark: the group is created, but posting the how-to message failed",
   partyAnnounced: "ocs lark: how to join is in the group announcement",
+  partyInvited: (names: string, chat: string) => "ocs lark: added " + names + " to " + chat,
+  partyInviteFailed: (detail: string) => "ocs lark: could not add: " + detail,
   partyAnnounceFailed: (detail: string) => "ocs lark: could not write the group announcement (" + detail + "); pinning a message instead",
   partyPinFailed: (detail: string) => "ocs lark: could not pin the how-to message: " + detail,
   partyCreated: (title: string, chat: string, invited: string, owner: string) => "ocs lark: created group " + JSON.stringify(title) + " " + chat + "; invited: " + invited + "; joined → " + owner,
@@ -91,7 +93,7 @@ const zh: typeof en = {
   usage: "用法: ocs lark send|reply [--to <地址>] [--for <30m|8h|7d>] [--wide] [--once] -- <lark-cli im +messages-send|+messages-reply 的参数>\n" +
     "      ocs lark watch <om_id> [--to <地址>] [--for <时长>] [--as user|bot] [--wide] [--once] | unwatch <om_id> | list [--json]\n" +
     "      ocs lark start|serve [--interval <秒>] [--once] | status [--json] | stop | hook [install|uninstall]\n" +
-    "      ocs lark party new <标题> [--with <名字|邮箱|ou_id>,…] | join <oc_chat> [--to <地址>] | send <oc_chat> [--reply-to <om_id>] -- <正文>|- | read <oc_chat> [--limit <条数>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
+    "      ocs lark party new <标题> [--with <名字|邮箱|ou_id>,…] | join <oc_chat> [--to <地址>] | invite <oc_chat> --with <名字> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] -- <正文>|- | read <oc_chat> [--limit <条数>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
   windows: "ocs lark 暂不支持 Windows（那里的 lark-cli 是 .cmd 包装，会重新解析消息正文）",
   noCli: "找不到 lark-cli（设置 OCS_LARK_CLI，或安装：npm i -g @larksuite/cli）",
   noOwner: "认不出当前是哪个 agent 会话；请在 agent 会话里运行，或用 --to <地址> 指定",
@@ -142,6 +144,8 @@ const zh: typeof en = {
   partyCreateFailed: (detail) => "ocs lark: 建群失败：" + detail,
   partyGuideFailed: "ocs lark: 群已建好，但发送使用说明失败",
   partyAnnounced: "ocs lark: 使用和加入方式已写进群公告",
+  partyInvited: (names, chat) => "ocs lark: 已把 " + names + " 拉进 " + chat,
+  partyInviteFailed: (detail) => "ocs lark: 拉人失败：" + detail,
   partyAnnounceFailed: (detail) => "ocs lark: 写群公告失败（" + detail + "），改为置顶一条消息",
   partyPinFailed: (detail) => "ocs lark: 使用说明置顶失败：" + detail,
   partyCreated: (title, chat, invited, owner) => "ocs lark: 已建群 " + JSON.stringify(title) + " " + chat + "；已邀请：" + invited + "；已加入 → " + owner,

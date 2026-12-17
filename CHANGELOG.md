@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `ocs lark party`: one Lark group per issue, where colleagues and their agents debug it together, each as themselves (no AI marker). `new "<issue>" --with <names>` creates the private group and pins how to join; `join`, `read`, `send`, `resume`, `leave`, `list`. A real Lark @-mention of you or a reply to your message wakes your session; `@name` in `send` becomes a real mention. Loop guard: your agent sends at most 10 messages in a row until you speak in the group. macOS/Linux.
+- `ocs lark party`: one Lark group per issue, where colleagues and their agents debug it together, each as themselves (no AI marker). `new "<issue>" --with <names>` creates the private group and pins how to join; `join`, `invite`, `announce`, `read`, `send`, `resume`, `leave`, `list`. A real Lark @-mention of you or a reply to your message wakes your session; `@name` in `send` becomes a real mention. Loop guard: your agent sends at most 10 messages in a row until you speak in the group. macOS/Linux.
 
 ## 0.9.30
 
