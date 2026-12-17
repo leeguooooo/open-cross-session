@@ -28,6 +28,7 @@ import { agyMessages } from "./i18n-agy.ts";
 import { findCursorWorker, stopCursorWorker } from "./cursor.ts";
 import { CURSOR_WORKER_COMMAND, cursorLaunch, parseCursorOptions, runCursorWorker, startCursorWorker } from "./cursor-worker.ts";
 import { cursorMessages } from "./i18n-cursor.ts";
+import { cmdLark, LARK_SPEC } from "./lark-cli.ts";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { formatWithOptions } from "node:util";
@@ -207,6 +208,7 @@ const COMMAND_SPECS: Record<string, CommandSpec> = {
   agy: { value: ["cwd", "model", "timeout"], bool: ["json"], minPos: 1, maxPos: 1 },
   [AGY_WORKER_COMMAND]: { value: ["cwd", "model", "timeout"], bool: [], minPos: 0, maxPos: 0 },
   cursor: { value: ["cwd", "model", "mode", "timeout"], bool: ["json"], minPos: 1, maxPos: 1 },
+  lark: LARK_SPEC,
   [CURSOR_WORKER_COMMAND]: { value: ["cwd", "model", "mode", "timeout"], bool: [], minPos: 0, maxPos: 0 },
   lan: {
     value: ["port", "bind", "name", "addr", "label", "for"],
@@ -1855,6 +1857,11 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
 - \`cursor\` is an opt-in headless Cursor agent receiver (\`ocs cursor start --cwd <workspace>\`):
   each DM runs \`cursor-agent -p\` in a chat the receiver created for that channel and the
   answer comes back automatically. Open Cursor IDE or cursor-agent chats cannot be reached.
+- Waiting for a human's answer on Lark/Feishu: send with \`ocs lark send -- --chat-id oc_… --text "…"\`
+  (or \`--user-id ou_…\`; any \`lark-cli im +messages-send\` flags, sent as the user by default) and
+  you are woken with the reply when someone answers, also inside a thread. Answer with
+  \`ocs lark reply -- --message-id om_… --text "…"\`; \`ocs lark list\` / \`ocs lark status\` show what
+  is watched. Polled every 20 s via lark-cli, no Lark app or event subscription needed. macOS/Linux.
 - Grok Build sessions started with \`grok --leader\` appear in \`ocs who\` as
   \`grok-<full-session-uuid>\`. DM, @mentions, rename and paired LAN replies use
   the same address. Grok's \`GROK_SESSION_ID\` identifies replies automatically.
@@ -2279,6 +2286,13 @@ async function main(): Promise<void> {
       break;
     case "cursor":
       await cmdCursor(parsed);
+      break;
+    case "lark":
+      try {
+        await cmdLark(parsed, LANG);
+      } catch (error) {
+        fail(error instanceof Error ? error.message : String(error));
+      }
       break;
     case CURSOR_WORKER_COMMAND:
       await runCursorWorker(parseCursorOptions(parsed.flags));

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `ocs lark` (docs/lark.md): send a Lark/Feishu message through lark-cli with `ocs lark send -- <lark-cli im flags>` and the sending session is woken with `ocs dm` when someone answers, in the chat or in a thread. A detached poller reads replies with `lark-cli im` every 20 s, so no Lark app, event subscription or public URL is needed. Sends as the logged-in user by default. Delivery never resends a stored or unknown outcome. macOS/Linux.
+
 ## 0.9.29
 
 - Isolate the plugin scanner on shared runners and update Node type definitions.

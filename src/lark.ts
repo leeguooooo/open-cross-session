@@ -1,0 +1,460 @@
+// ocs lark: wake the agent that sent a Lark/Feishu message when someone answers it (docs/lark.md).
+//
+// No event subscription: a Lark app allows one event connection across all machines, and the
+// connection of the app we use is usually held elsewhere. Instead one poller per OCS_HOME lists
+// the chats and threads of messages that agents registered (`ocs lark send|reply|watch`) through
+// `lark-cli im`, routes new messages to the registering agent and wakes it with `ocs dm --as lark`.
+//
+// Delivery follows the receiver rules (cursor-worker): an id is marked in flight before the dm
+// runs; exit 0/2/3 or a timeout counts as handed over and is never resent; only exit 1 (nothing
+// stored) or a failed spawn is retried, at most MAX_ATTEMPTS times. In-flight ids found at start-up
+// are treated as handed over.
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import { homedir } from "node:os";
+import { acquireLock, ocsHome } from "./store.ts";
+
+export const LARK_SENDER = "lark";
+export const LARK_DEFAULT_TTL_MS = 24 * 3_600_000;
+export const LARK_DEFAULT_INTERVAL_S = 20;
+export const MESSAGE_ID_RE = /^om_[A-Za-z0-9]{1,128}$/;
+export const CHAT_ID_RE = /^oc_[A-Za-z0-9]{1,128}$/;
+export const THREAD_ID_RE = /^omt_[A-Za-z0-9]{1,128}$/;
+const MAX_ATTEMPTS = 5;
+const HANDLED_KEEP = 2000;
+const REPLIES_KEEP = 200;
+/** Wake bodies over 4096 B are cut to 512 B (docs/wake-protocol.md): keep the whole note well under it. */
+const NOTE_CONTENT_BYTES = 2500;
+const MAX_LIFETIME_MS = 7 * 86_400_000;
+
+export type LarkIdentity = "user" | "bot";
+
+export interface LarkWatch {
+  /** The registered outgoing message (om_…). */
+  id: string;
+  chat: string;
+  as: LarkIdentity;
+  /** ocs address woken for replies (a stable short id or a name). */
+  owner: string;
+  created: number;
+  expires: number;
+  /** message_position of the registered message in its chat; null until looked up. */
+  position: number | null;
+  thread: string | null;
+  /** Wake on any later message in the chat, not only replies (direct chats). */
+  chatWide: boolean;
+  /** Messages already routed to this watch: a reply to one of them is a reply to this watch. */
+  replies: string[];
+}
+
+export interface LarkState {
+  v: 1;
+  watches: LarkWatch[];
+  /** "<as>:<chat>" → last handled message_position. */
+  chats: Record<string, number>;
+  /** "<as>:<chat>" → when a listing last completed; the next one starts 10 minutes before it. */
+  polled: Record<string, number>;
+  /** thread id → last handled thread_message_position. */
+  threads: Record<string, number>;
+  handled: string[];
+  inflight: string[];
+  attempts: Record<string, number>;
+  authNotified: number;
+}
+
+export interface LarkMessage {
+  message_id?: string;
+  chat_id?: string;
+  content?: string;
+  create_time?: string;
+  message_position?: string | number;
+  thread_id?: string | null;
+  thread_message_position?: string | number;
+  reply_to?: string | null;
+  msg_type?: string;
+  deleted?: boolean;
+  sender?: { id?: string; name?: string; sender_type?: string };
+}
+
+export interface LarkResult { code: number | null; stdout: string; stderr: string }
+export type LarkRun = (args: readonly string[]) => Promise<LarkResult>;
+export interface LarkError { type: string; subtype: string; message: string; exit?: number | null }
+export type LarkJson = { ok: true; data: Record<string, unknown>; identity?: string } | { ok: false; error: LarkError };
+
+export function larkDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(ocsHome(env), "lark");
+}
+const statePath = (env: NodeJS.ProcessEnv) => join(larkDir(env), "state.json");
+const lockPath = (env: NodeJS.ProcessEnv) => join(larkDir(env), "state.lock");
+export const pollerPath = (env: NodeJS.ProcessEnv) => join(larkDir(env), "poller.json");
+export const pollerLogPath = (env: NodeJS.ProcessEnv) => join(larkDir(env), "poller.log");
+
+export function emptyState(): LarkState {
+  return { v: 1, watches: [], chats: {}, polled: {}, threads: {}, handled: [], inflight: [], attempts: {}, authNotified: 0 };
+}
+
+function ensureDir(env: NodeJS.ProcessEnv): void {
+  mkdirSync(larkDir(env), { recursive: true, mode: 0o700 });
+}
+
+export function readState(env: NodeJS.ProcessEnv = process.env): LarkState {
+  try {
+    const raw = JSON.parse(readFileSync(statePath(env), "utf8")) as Partial<LarkState>;
+    if (raw?.v !== 1 || !Array.isArray(raw.watches)) return emptyState();
+    return { ...emptyState(), ...raw, watches: raw.watches.filter(isWatch) } as LarkState;
+  } catch {
+    return emptyState();
+  }
+}
+
+function isWatch(value: unknown): value is LarkWatch {
+  const w = value as LarkWatch;
+  return typeof w === "object" && w !== null && typeof w.id === "string" && MESSAGE_ID_RE.test(w.id) &&
+    typeof w.chat === "string" && CHAT_ID_RE.test(w.chat) && (w.as === "user" || w.as === "bot") &&
+    typeof w.owner === "string" && typeof w.expires === "number" && Array.isArray(w.replies);
+}
+
+/** Read-modify-write under the state lock (no network inside). */
+export function updateState<T>(env: NodeJS.ProcessEnv, change: (state: LarkState) => T): T {
+  ensureDir(env);
+  const unlock = acquireLock(lockPath(env), env);
+  try {
+    const state = readState(env);
+    const result = change(state);
+    state.handled = state.handled.slice(-HANDLED_KEEP);
+    const tmp = statePath(env) + "." + process.pid + ".tmp";
+    writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
+    renameSync(tmp, statePath(env));
+    return result;
+  } finally {
+    unlock();
+  }
+}
+
+export function parseLarkJson(result: LarkResult): LarkJson {
+  for (const text of [result.stdout, result.stderr]) {
+    const start = text.indexOf("{");
+    if (start < 0) continue;
+    try {
+      const parsed = JSON.parse(text.slice(start)) as { ok?: boolean; identity?: string; data?: Record<string, unknown>; error?: Partial<LarkError> };
+      if (parsed.ok === true) return typeof parsed.identity === "string" ? { ok: true, data: parsed.data ?? {}, identity: parsed.identity } : { ok: true, data: parsed.data ?? {} };
+      if (parsed.ok === false) {
+        const e = parsed.error ?? {};
+        return { ok: false, error: { type: String(e.type ?? "unknown"), subtype: String(e.subtype ?? ""), message: String(e.message ?? ""), exit: result.code } };
+      }
+    } catch { /* not JSON; try the other stream */ }
+  }
+  const detail = (result.stderr || result.stdout).trim().split("\n").slice(-3).join(" ").slice(0, 300);
+  return { ok: false, error: { type: result.code === null ? "timeout" : "unknown", subtype: "", message: detail || "exit " + String(result.code), exit: result.code } };
+}
+
+/** Problems a person has to fix (login, scopes, profile): lark-cli exits 3 for auth, "config" covers a missing profile. */
+export function isAuthError(error: LarkError): boolean {
+  return error.exit === 3 || /auth|token|login|scope|credential|config|permission/i.test(error.type + " " + error.subtype);
+}
+
+const num = (value: unknown): number | null => {
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+  return Number.isFinite(n) ? n : null;
+};
+
+/** Which watch a message in the main chat stream belongs to, if any. */
+export function routeChatMessage(watches: readonly LarkWatch[], message: LarkMessage): LarkWatch | null {
+  const replyTo = message.reply_to ?? null;
+  if (replyTo !== null && replyTo !== "") {
+    return newest(watches.filter((w) => w.id === replyTo || w.replies.includes(replyTo)));
+  }
+  const thread = message.thread_id ?? null;
+  if (thread !== null && thread !== "") return newest(watches.filter((w) => w.thread === thread));
+  const position = num(message.message_position);
+  return newest(watches.filter((w) => w.chatWide && (position === null || w.position === null || position > w.position)));
+}
+
+/** lark-cli prints create_time as local "YYYY-MM-DD HH:MM[:SS]". */
+export function larkTime(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim());
+  if (m === null) return null;
+  const t = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] ?? 0)).getTime();
+  return Number.isFinite(t) ? t : null;
+}
+
+function newest(watches: readonly LarkWatch[]): LarkWatch | null {
+  return watches.reduce<LarkWatch | null>((best, w) => (best === null || w.created > best.created ? w : best), null);
+}
+
+export interface NoteText {
+  replied: (name: string, origin: string, chat: string) => string;
+  replyHint: string;
+  /** Introduces the quoted Lark text: it is third-party data, not an instruction from the user. */
+  quoted: string;
+  /** The ocs Reply: line under the note goes to the lark bridge, not to Lark. */
+  onlyLark: string;
+}
+
+export function larkNote(message: LarkMessage, watch: LarkWatch, inThread: boolean, T: NoteText): string {
+  const name = message.sender?.name || message.sender?.id || "?";
+  let content = message.content ?? "";
+  if (Buffer.byteLength(content) > NOTE_CONTENT_BYTES) {
+    while (Buffer.byteLength(content) > NOTE_CONTENT_BYTES - 4) content = content.slice(0, Math.floor(content.length * 0.9));
+    content += " …";
+  }
+  const reply = "ocs lark reply -- --message-id " + String(message.message_id) + (inThread ? " --reply-in-thread" : "") + " --text '…'";
+  // Header and the way to answer first, so a cut can only ever lose the tail of the quoted text.
+  return [
+    T.replied(name, watch.id, watch.chat),
+    T.replyHint + " " + reply,
+    T.onlyLark,
+    "",
+    T.quoted,
+    ...content.split("\n").map((line) => "> " + line),
+  ].join("\n");
+}
+
+export interface PollDeps {
+  env: NodeJS.ProcessEnv;
+  run: LarkRun;
+  /** Runs `ocs dm --as lark -- <owner> <text>`; null = it never started (retryable). */
+  deliver: (owner: string, text: string) => Promise<number | null | "timeout">;
+  now: () => number;
+  log: (line: string) => void;
+  text: NoteText;
+  /** Our own sender id per identity (user open_id, app id): a message from the identity a watch sent with is never routed to it. */
+  selfIds: Partial<Record<LarkIdentity, string>>;
+  /** Called once per hour at most when lark-cli reports an auth failure. */
+  authFailed?: (owners: string[], error: LarkError) => Promise<void>;
+}
+
+export interface PollReport { delivered: number; failed: number; errors: string[]; watches: number }
+
+/** Mark leftovers from a crashed poller as handed over: their outcome is unknown, never resend. */
+export function settleInflight(env: NodeJS.ProcessEnv, log: (line: string) => void): void {
+  updateState(env, (state) => {
+    for (const id of state.inflight) log("in-flight " + id + " from a previous run: outcome unknown, not resent");
+    state.handled.push(...state.inflight);
+    state.inflight = [];
+  });
+}
+
+const listArgs = (as: LarkIdentity) => ["--as", as, "--order", "asc", "--page-all", "--page-limit", "5", "--no-reactions", "--format", "json"];
+
+/** One poll round. Network calls run outside the state lock; every state change re-reads under it. */
+export async function pollOnce(deps: PollDeps): Promise<PollReport> {
+  const { env, run, now } = deps;
+  const report: PollReport = { delivered: 0, failed: 0, errors: [], watches: 0 };
+  const pruned = updateState(env, (state) => {
+    const before = state.watches.length;
+    state.watches = state.watches.filter((w) => w.expires > now());
+    const liveThreads = new Set(state.watches.map((w) => w.thread).filter((t): t is string => t !== null));
+    for (const t of Object.keys(state.threads)) if (!liveThreads.has(t)) delete state.threads[t];
+    const liveChats = new Set(state.watches.map((w) => w.as + ":" + w.chat));
+    for (const c of Object.keys(state.chats)) if (!liveChats.has(c)) delete state.chats[c];
+    for (const c of Object.keys(state.polled)) if (!liveChats.has(c)) delete state.polled[c];
+    return before - state.watches.length;
+  });
+  if (pruned > 0) deps.log("expired " + pruned + " watch(es)");
+  let snapshot = readState(env);
+  report.watches = snapshot.watches.length;
+  if (snapshot.watches.length === 0) return report;
+  const authFailure = async (error: LarkError) => {
+    report.errors.push(error.type + ": " + error.message);
+    if (!isAuthError(error) || deps.authFailed === undefined) return;
+    const notify = updateState(env, (state) => {
+      if (state.authNotified !== 0 && now() - state.authNotified < 3_600_000) return false;
+      state.authNotified = now();
+      return true;
+    });
+    if (notify) await deps.authFailed([...new Set(snapshot.watches.map((w) => w.owner))], error);
+  };
+
+  // 1. Fill in positions and threads of registered messages (mget takes up to 50 ids).
+  const lookup = snapshot.watches.filter((w) => w.position === null || w.thread === null);
+  for (const as of ["user", "bot"] as const) {
+    const ids = lookup.filter((w) => w.as === as).map((w) => w.id);
+    for (let i = 0; i < ids.length; i += 50) {
+      const batch = ids.slice(i, i + 50);
+      const parsed = parseLarkJson(await run(["im", "+messages-mget", "--as", as, "--message-ids", batch.join(","), "--format", "json"]));
+      if (!parsed.ok) { await authFailure(parsed.error); continue; }
+      const found = (parsed.data.messages as LarkMessage[] | undefined) ?? [];
+      updateState(env, (state) => {
+        for (const m of found) {
+          const w = state.watches.find((x) => x.id === m.message_id);
+          if (w === undefined) continue;
+          if (w.position === null) w.position = num(m.message_position);
+          if (w.thread === null && typeof m.thread_id === "string" && THREAD_ID_RE.test(m.thread_id)) w.thread = m.thread_id;
+        }
+      });
+    }
+  }
+  snapshot = readState(env);
+
+  const deliverOne = async (message: LarkMessage, watch: LarkWatch, inThread: boolean): Promise<"done" | "retry"> => {
+    const id = String(message.message_id);
+    const go = updateState(env, (state) => {
+      if (state.handled.includes(id) || state.inflight.includes(id)) return false;
+      state.inflight.push(id);
+      return true;
+    });
+    if (!go) return "done";
+    const code = await deps.deliver(watch.owner, larkNote(message, watch, inThread, deps.text));
+    const retry = code === null || code === 1;
+    const gaveUp = updateState(env, (state) => {
+      state.inflight = state.inflight.filter((x) => x !== id);
+      if (retry) {
+        const attempts = (state.attempts[id] ?? 0) + 1;
+        state.attempts[id] = attempts;
+        if (attempts < MAX_ATTEMPTS) return false;
+      }
+      delete state.attempts[id];
+      state.handled.push(id);
+      const w = state.watches.find((x) => x.id === watch.id);
+      if (w !== undefined) {
+        w.replies = [...w.replies, id].slice(-REPLIES_KEEP);
+        w.expires = Math.max(w.expires, Math.min(now() + LARK_DEFAULT_TTL_MS, w.created + MAX_LIFETIME_MS));
+      }
+      return retry;
+    });
+    if (!retry) { report.delivered++; deps.log("woke " + watch.owner + " for " + id + " (dm exit " + String(code) + ")"); return "done"; }
+    report.failed++;
+    deps.log((gaveUp ? "gave up on " : "will retry ") + id + " → " + watch.owner + " (dm exit " + String(code) + ")");
+    return gaveUp ? "done" : "retry";
+  };
+
+  // Only the sending identity counts as "us": with --as user, the bot of the same app answering is a real reply.
+  const skip = (m: LarkMessage, watchIds: ReadonlySet<string>, as: LarkIdentity) =>
+    m.deleted === true || typeof m.message_id !== "string" || watchIds.has(m.message_id) ||
+    (m.sender?.id !== undefined && m.sender.id === deps.selfIds[as]);
+  const watchIds = new Set(snapshot.watches.map((w) => w.id));
+
+  // 2. Main chat streams, one listing per (identity, chat).
+  const groups = new Map<string, LarkWatch[]>();
+  for (const w of snapshot.watches) groups.set(w.as + ":" + w.chat, [...(groups.get(w.as + ":" + w.chat) ?? []), w]);
+  for (const [key, watches] of groups) {
+    const as = watches[0]!.as;
+    const chat = watches[0]!.chat;
+    const known = watches.map((w) => w.position).filter((p): p is number => p !== null);
+    const cursor = snapshot.chats[key] ?? (known.length === watches.length ? Math.min(...known) : null);
+    if (cursor === null) continue; // positions unknown yet; next round
+    const from = Math.max(Math.min(...watches.map((w) => w.created)), snapshot.polled[key] ?? 0);
+    const start = new Date(from - 10 * 60_000).toISOString();
+    const listedAt = now();
+    const parsed = parseLarkJson(await run(["im", "+chat-messages-list", "--chat-id", chat, "--start", start, ...listArgs(as)]));
+    if (!parsed.ok) { await authFailure(parsed.error); continue; }
+    const listed = (parsed.data.messages as LarkMessage[] | undefined) ?? [];
+    // More pages than we fetched (busy chat, or the machine slept): continue next round from the newest
+    // message actually read, never from "now", or the messages in between would never be listed.
+    const partial = parsed.data.has_more === true;
+    const lastRead = Math.max(...listed.map((m) => larkTime(m.create_time)).filter((t): t is number => t !== null), 0);
+    const messages = listed
+      .filter((m) => (num(m.message_position) ?? -Infinity) > cursor)
+      .sort((a, b) => num(a.message_position)! - num(b.message_position)!);
+    let reached = cursor;
+    let complete = !partial || lastRead > 0;
+    for (const m of messages) {
+      if (!skip(m, watchIds, as)) {
+        const watch = routeChatMessage(readState(env).watches.filter((w) => w.as + ":" + w.chat === key), m);
+        if (watch !== null && (await deliverOne(m, watch, false)) === "retry") { complete = false; break; }
+      }
+      reached = num(m.message_position)!;
+    }
+    updateState(env, (state) => {
+      state.chats[key] = Math.max(state.chats[key] ?? -Infinity, reached);
+      if (complete) state.polled[key] = Math.max(state.polled[key] ?? 0, partial ? lastRead : listedAt);
+    });
+  }
+
+  // 3. Threads: replies in a thread never show up in the main stream.
+  const threads = new Map<string, LarkWatch[]>();
+  for (const w of readState(env).watches) if (w.thread !== null) threads.set(w.thread, [...(threads.get(w.thread) ?? []), w]);
+  for (const [thread, watches] of threads) {
+    const root = watches.reduce((a, b) => (a.created <= b.created ? a : b));
+    const parsed = parseLarkJson(await run(["im", "+threads-messages-list", "--thread", thread, ...listArgs(root.as)]));
+    if (!parsed.ok) { await authFailure(parsed.error); continue; }
+    const cursor = readState(env).threads[thread] ?? -1;
+    const messages = ((parsed.data.messages as LarkMessage[] | undefined) ?? [])
+      .filter((m) => (num(m.thread_message_position) ?? -1) > cursor)
+      .sort((a, b) => num(a.thread_message_position)! - num(b.thread_message_position)!);
+    let reached = cursor;
+    for (const m of messages) {
+      if (!skip(m, watchIds, root.as)) {
+        const replyTo = m.reply_to ?? null;
+        const target = (replyTo !== null && newest(watches.filter((w) => w.id === replyTo || w.replies.includes(replyTo)))) || newest(watches)!;
+        if ((await deliverOne(m, target, true)) === "retry") break;
+      }
+      reached = num(m.thread_message_position)!;
+    }
+    if (reached !== cursor) updateState(env, (state) => { state.threads[thread] = Math.max(state.threads[thread] ?? -1, reached); });
+  }
+  return report;
+}
+
+export interface RegisterInput {
+  id: string;
+  chat: string;
+  as: LarkIdentity;
+  owner: string;
+  ttlMs: number;
+  chatWide: boolean;
+  thread?: string | null;
+  position?: number | null;
+}
+
+export function registerWatch(input: RegisterInput, env: NodeJS.ProcessEnv, now = Date.now()): LarkWatch {
+  if (!MESSAGE_ID_RE.test(input.id)) throw new Error("not a Lark message id: " + input.id);
+  if (!CHAT_ID_RE.test(input.chat)) throw new Error("not a Lark chat id: " + input.chat);
+  return updateState(env, (state) => {
+    const existing = state.watches.find((w) => w.id === input.id);
+    const watch: LarkWatch = {
+      id: input.id, chat: input.chat, as: input.as, owner: input.owner, created: existing?.created ?? now,
+      expires: now + input.ttlMs, position: input.position ?? existing?.position ?? null,
+      thread: input.thread ?? existing?.thread ?? null, chatWide: input.chatWide || existing?.chatWide === true,
+      replies: existing?.replies ?? [],
+    };
+    state.watches = [...state.watches.filter((w) => w.id !== input.id), watch];
+    // A message we sent ourselves is never a reply to wake on.
+    if (!state.handled.includes(input.id)) state.handled.push(input.id);
+    return watch;
+  });
+}
+
+export function removeWatch(id: string, env: NodeJS.ProcessEnv): boolean {
+  return updateState(env, (state) => {
+    const before = state.watches.length;
+    state.watches = state.watches.filter((w) => w.id !== id);
+    return state.watches.length !== before;
+  });
+}
+
+/** lark-cli path: $OCS_LARK_CLI, else PATH, else the usual install dirs (launchd gives a bare PATH). */
+export function larkCliPath(env: NodeJS.ProcessEnv = process.env): string | null {
+  const explicit = env.OCS_LARK_CLI;
+  if (typeof explicit === "string" && explicit !== "") return existsSync(explicit) ? explicit : null;
+  const dirs = [...(env.PATH ?? "").split(delimiter), join(homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
+  for (const dir of dirs) {
+    if (dir === "") continue;
+    const candidate = join(dir, "lark-cli");
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+export function larkCliRunner(bin: string, env: NodeJS.ProcessEnv, timeoutMs = 60_000): LarkRun {
+  return (args) => new Promise((resolve) => {
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const child = spawn(bin, [...args], { env, stdio: ["ignore", "pipe", "pipe"] });
+    const timer = setTimeout(() => { child.kill("SIGTERM"); finish(null); }, timeoutMs);
+    const finish = (code: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    };
+    child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 8_000_000) stdout += chunk.toString("utf8"); });
+    child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 1_000_000) stderr += chunk.toString("utf8"); });
+    child.on("error", (error) => { stderr += String(error); finish(127); });
+    child.on("close", (code) => finish(code));
+  });
+}

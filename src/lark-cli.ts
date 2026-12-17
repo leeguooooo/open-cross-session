@@ -1,0 +1,322 @@
+// `ocs lark …`: command layer over src/lark.ts (docs/lark.md).
+import { spawn } from "node:child_process";
+import { openSync, readFileSync, writeFileSync, renameSync, unlinkSync, mkdirSync } from "node:fs";
+import { spawnDetached } from "./detach.ts";
+import { selfCommand } from "./idle.ts";
+import type { Lang } from "./i18n.ts";
+import { larkMessages } from "./i18n-lark.ts";
+import {
+  CHAT_ID_RE, LARK_DEFAULT_INTERVAL_S, LARK_DEFAULT_TTL_MS, LARK_SENDER, MESSAGE_ID_RE, THREAD_ID_RE, larkCliPath, larkCliRunner,
+  larkDir, parseLarkJson, pollOnce, pollerLogPath, pollerPath, readState, registerWatch, removeWatch, settleInflight,
+  type LarkIdentity, type LarkMessage, type LarkRun,
+} from "./lark.ts";
+import { claudeShortId, ownerShortId } from "./names.ts";
+import { selfNameOwner } from "./roster.ts";
+import { acquireLock } from "./store.ts";
+
+export const LARK_SPEC = { value: ["to", "for", "as", "interval"], bool: ["json", "wide", "once"], minPos: 1, maxPos: null } as const;
+const OWNER_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,200}$/;
+const DURATION_RE = /^(\d{1,4})(m|h|d)$/;
+const UNIT = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
+const IDLE_EXIT_MS = 30 * 60_000;
+
+/** Same list as the cursor receiver: the poller must not speak as the session that started it. */
+const SESSION_KEYS = ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET",
+  "CLAUDECODE", "OCS_PI_SESSION_ID", "PI_SESSION_ID", "OCS_OPENCODE_SESSION_ID", "OPENCODE_SESSION_ID", "GROK_SESSION_ID",
+  "HERMES_SESSION_ID", "HERMES_SESSION_SOURCE", "HERMES_UI_SESSION_ID",
+  "ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_TRAJECTORY_ID", "ANTIGRAVITY_SOURCE_METADATA",
+  "ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "CURSOR_AGENT", "CURSOR_CONVERSATION_ID", "CURSOR_REQUEST_ID"];
+
+export function larkEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const clean = { ...env };
+  for (const key of SESSION_KEYS) delete clean[key];
+  clean.OCS_NAME = LARK_SENDER;
+  return clean;
+}
+
+export interface Parsed { positional: string[]; flags: Map<string, string | true> }
+
+export async function cmdLark(parsed: Parsed, lang: Lang, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  const L = larkMessages(lang);
+  const sub = parsed.positional[0];
+  const rest = parsed.positional.slice(1);
+  const flag = (name: string) => { const v = parsed.flags.get(name); return typeof v === "string" ? v : undefined; };
+  const allowed: Record<string, string[]> = {
+    send: ["to", "for", "wide"], reply: ["to", "for"], watch: ["to", "for", "as", "wide"], unwatch: [], list: ["json"],
+    start: ["interval"], serve: ["interval", "once"], status: ["json"], stop: [],
+  };
+  if (sub === undefined || allowed[sub] === undefined) throw new Error(L.usage);
+  for (const key of parsed.flags.keys()) if (!allowed[sub]!.includes(key)) throw new Error(L.usage);
+  if (process.platform === "win32" && !["list", "status", "unwatch"].includes(sub)) throw new Error(L.windows);
+
+  switch (sub) {
+    case "list": return listWatches(parsed.flags.has("json"), L, env);
+    case "status": return status(parsed.flags.has("json"), L, env);
+    case "stop": return stop(L, env);
+    case "unwatch": {
+      const id = rest[0];
+      if (rest.length !== 1 || id === undefined || !MESSAGE_ID_RE.test(id)) throw new Error(L.usage);
+      console.log(removeWatch(id, env) ? L.removed(id) : L.notWatched(id));
+      return;
+    }
+    case "start": case "serve": {
+      if (rest.length !== 0) throw new Error(L.usage);
+      const interval = parseInterval(flag("interval"), L);
+      if (sub === "serve") return serve(interval, parsed.flags.has("once"), lang, env);
+      const pid = await ensurePoller(interval, env);
+      if (pid === null) throw new Error(L.pollerFailed(pollerLogPath(env)));
+      console.log(L.pollerUp(pid));
+      return;
+    }
+  }
+
+  const bin = larkCliPath(env);
+  if (bin === null) throw new Error(L.noCli);
+  const run = larkCliRunner(bin, env);
+  const owner = resolveOwner(flag("to"), L, env);
+  const ttl = parseTtl(flag("for"), L);
+
+  if (sub === "watch") {
+    const id = rest[0];
+    if (rest.length !== 1 || id === undefined) throw new Error(L.usage);
+    if (!MESSAGE_ID_RE.test(id)) throw new Error(L.badMessageId(id));
+    const as = parseAs(flag("as"), L);
+    const result = parseLarkJson(await run(["im", "+messages-mget", "--as", as, "--message-ids", id, "--format", "json"]));
+    if (!result.ok) throw new Error(L.lookupFailed(id, result.error.message || result.error.type));
+    const message = ((result.data.messages as LarkMessage[] | undefined) ?? []).find((m) => m.message_id === id);
+    if (message === undefined || typeof message.chat_id !== "string" || !CHAT_ID_RE.test(message.chat_id)) throw new Error(L.lookupFailed(id, "not found"));
+    const watch = registerWatch({ id, chat: message.chat_id, as, owner, ttlMs: ttl, chatWide: parsed.flags.has("wide"),
+      thread: typeof message.thread_id === "string" && THREAD_ID_RE.test(message.thread_id) ? message.thread_id : null,
+      position: Number.isFinite(Number(message.message_position)) ? Number(message.message_position) : null }, env);
+    console.error(L.watching(watch.id, owner, new Date(watch.expires).toLocaleString()));
+    await reportPoller(L, env);
+    return;
+  }
+
+  // send / reply: pass the flags through to lark-cli, then register what it sent.
+  if (rest.some((a) => a === "--format" || a === "--json" || a === "-q" || a === "--jq" || a.startsWith("--format=") || a.startsWith("--jq="))) throw new Error(L.ownFormat);
+  const args = rest.includes("--as") ? [...rest] : ["--as", "user", ...rest];
+  const asIndex = args.indexOf("--as");
+  const as = parseAs(args[asIndex + 1], L);
+  const command = sub === "send" ? "+messages-send" : "+messages-reply";
+  const result = await run(["im", command, ...args, "--format", "json"]);
+  process.stdout.write(result.stdout);
+  if (result.stderr !== "") process.stderr.write(result.stderr);
+  const parsedResult = parseLarkJson(result);
+  if (!parsedResult.ok || result.code !== 0) {
+    process.exitCode = result.code === 0 || result.code === null ? 1 : result.code;
+    console.error(L.sendFailed);
+    return;
+  }
+  if (args.includes("--dry-run")) return;
+  const id = String(parsedResult.data.message_id ?? "");
+  const chat = String(parsedResult.data.chat_id ?? "");
+  if (!MESSAGE_ID_RE.test(id) || !CHAT_ID_RE.test(chat)) { console.error(L.lookupFailed(id, "lark-cli returned no message_id/chat_id")); process.exitCode = 1; return; }
+  // Chat-wide is opt-in: as the user, a direct chat is that person's whole conversation with them.
+  const sentAs = parsedResult.identity === "bot" || parsedResult.identity === "user" ? parsedResult.identity : as;
+  const watch = registerWatch({ id, chat, as: sentAs, owner, ttlMs: ttl, chatWide: parsed.flags.has("wide") }, env);
+  console.error(L.watching(watch.id, owner, new Date(watch.expires).toLocaleString()));
+  await reportPoller(L, env);
+}
+
+function resolveOwner(explicit: string | undefined, L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): string {
+  if (explicit !== undefined) {
+    if (!OWNER_RE.test(explicit) || explicit.toLowerCase() === LARK_SENDER) throw new Error(L.badOwner(explicit));
+    return explicit;
+  }
+  // The stable short id, not a renameable name: a later rename must not strand the watch.
+  const owner = selfNameOwner(env);
+  if (owner === null) throw new Error(L.noOwner);
+  const id = owner.kind === "claude" ? claudeShortId(owner.session.sessionId) : ownerShortId(owner);
+  if (id === null || !OWNER_RE.test(id)) throw new Error(L.noOwner);
+  return id;
+}
+
+function parseTtl(value: string | undefined, L: ReturnType<typeof larkMessages>): number {
+  if (value === undefined) return LARK_DEFAULT_TTL_MS;
+  const match = DURATION_RE.exec(value);
+  const ms = match === null ? 0 : Number(match[1]) * UNIT[match[2] as keyof typeof UNIT];
+  if (ms < 60_000 || ms > 30 * 86_400_000) throw new Error(L.badDuration(value));
+  return ms;
+}
+
+function parseInterval(value: string | undefined, L: ReturnType<typeof larkMessages>): number {
+  if (value === undefined) return LARK_DEFAULT_INTERVAL_S;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 5 || n > 3600) throw new Error(L.badInterval(value));
+  return n;
+}
+
+function parseAs(value: string | undefined, L: ReturnType<typeof larkMessages>): LarkIdentity {
+  if (value === undefined) return "user";
+  if (value !== "user" && value !== "bot") throw new Error(L.badAs(value));
+  return value;
+}
+
+function listWatches(json: boolean, L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): void {
+  const watches = readState(env).watches.filter((w) => w.expires > Date.now());
+  if (json) { console.log(JSON.stringify(watches)); return; }
+  if (watches.length === 0) { console.log(L.none); return; }
+  for (const w of watches) {
+    console.log([w.id, w.as, w.chat, w.thread ?? "-", "→ " + w.owner, "until " + new Date(w.expires).toLocaleString(),
+      w.chatWide ? "wide" : "", w.replies.length > 0 ? w.replies.length + " repl." : ""].filter((s) => s !== "").join("  "));
+  }
+}
+
+interface PollerRecord { pid: number; interval: number; started: number; lastPoll?: number; lastError?: string }
+
+function readPoller(env: NodeJS.ProcessEnv): PollerRecord | null {
+  try {
+    const record = JSON.parse(readFileSync(pollerPath(env), "utf8")) as PollerRecord;
+    if (!Number.isInteger(record.pid) || record.pid <= 0) return null;
+    process.kill(record.pid, 0);
+    return record;
+  } catch {
+    return null;
+  }
+}
+
+function writePoller(record: PollerRecord, env: NodeJS.ProcessEnv): void {
+  const tmp = pollerPath(env) + "." + process.pid + ".tmp";
+  writeFileSync(tmp, JSON.stringify(record), { mode: 0o600 });
+  renameSync(tmp, pollerPath(env));
+}
+
+function status(json: boolean, L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): void {
+  const poller = readPoller(env);
+  const watches = readState(env).watches.filter((w) => w.expires > Date.now()).length;
+  if (json) { console.log(JSON.stringify({ poller, watches })); return; }
+  console.log(poller === null ? L.pollerOff : L.pollerUp(poller.pid) + (poller.lastError ? " — " + poller.lastError : ""));
+  console.log(watches === 0 ? L.none : "ocs lark: " + watches + " watched message(s)");
+}
+
+async function stop(L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): Promise<void> {
+  const poller = readPoller(env);
+  if (poller === null) { console.log(L.pollerOff); return; }
+  process.kill(poller.pid, "SIGTERM");
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline && readPoller(env) !== null) await new Promise((r) => setTimeout(r, 100));
+  if (readPoller(env) !== null) throw new Error(L.stopTimeout);
+  console.log(L.pollerStopped);
+}
+
+async function reportPoller(L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): Promise<void> {
+  const pid = await ensurePoller(LARK_DEFAULT_INTERVAL_S, env);
+  console.error(pid === null ? L.pollerFailed(pollerLogPath(env)) : L.pollerUp(pid));
+}
+
+/** Start the detached poller unless one is running; returns its pid (null = not confirmed). */
+export async function ensurePoller(interval: number, env: NodeJS.ProcessEnv): Promise<number | null> {
+  const running = readPoller(env);
+  if (running !== null) return running.pid;
+  mkdirSync(larkDir(env), { recursive: true, mode: 0o700 });
+  const log = openSync(pollerLogPath(env), "a", 0o600);
+  const [command, ...args] = selfCommand();
+  const child = spawnDetached(command!, [...args, "lark", "serve", "--interval", String(interval)], {
+    env: larkEnvironment(env), stdio: ["ignore", log, log],
+  });
+  child.unref();
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const record = readPoller(env);
+    if (record !== null) return record.pid;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return null;
+}
+
+function stamp(line: string): void {
+  process.stdout.write(new Date().toISOString() + " " + line + "\n");
+}
+
+/** Our own sender ids from lark-cli auth status: the user's open_id and the app id. */
+async function selfIds(run: LarkRun): Promise<Partial<Record<LarkIdentity, string>>> {
+  const result = await run(["auth", "status"]);
+  const ids: Partial<Record<LarkIdentity, string>> = {};
+  try {
+    const status = JSON.parse(result.stdout.slice(result.stdout.indexOf("{"))) as { appId?: string; identities?: { user?: { openId?: string } } };
+    if (typeof status.appId === "string") ids.bot = status.appId;
+    if (typeof status.identities?.user?.openId === "string") ids.user = status.identities.user.openId;
+  } catch { /* unknown: nothing is excluded by id, watch ids still are */ }
+  return ids;
+}
+
+function runDm(owner: string, text: string, env: NodeJS.ProcessEnv): Promise<number | null | "timeout"> {
+  const [command, ...args] = selfCommand();
+  return new Promise((resolve) => {
+    let done = false;
+    const child = spawn(command!, [...args, "dm", "--as", LARK_SENDER, "--", owner, text], { env, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    child.stdout.on("data", (c: Buffer) => { out += c.toString("utf8"); });
+    child.stderr.on("data", (c: Buffer) => { out += c.toString("utf8"); });
+    const timer = setTimeout(() => { if (!done) { done = true; resolve("timeout"); } }, 90_000);
+    child.on("error", () => { if (!done) { done = true; clearTimeout(timer); resolve(null); } });
+    child.on("close", (code) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (out.trim() !== "") stamp("dm " + owner + ": " + out.trim().split("\n").join(" | ").slice(0, 400));
+      resolve(code);
+    });
+  });
+}
+
+async function serve(interval: number, once: boolean, lang: Lang, env: NodeJS.ProcessEnv): Promise<void> {
+  const L = larkMessages(lang);
+  const bin = larkCliPath(env);
+  if (bin === null) throw new Error(L.noCli);
+  mkdirSync(larkDir(env), { recursive: true, mode: 0o700 });
+  // One poller per OCS_HOME: a lock file held for the process lifetime (stale ones are broken by pid).
+  let unlock: () => void;
+  try {
+    unlock = acquireLock(pollerPath(env) + ".lock", { ...env, OCS_LOCK_TIMEOUT_MS: "300" });
+  } catch {
+    throw new Error(L.pollerBusy(readPoller(env)?.pid ?? 0));
+  }
+  const clean = larkEnvironment(env);
+  const run = larkCliRunner(bin, clean);
+  const record: PollerRecord = { pid: process.pid, interval, started: Date.now() };
+  writePoller(record, env);
+  let stopping = false;
+  let wake: (() => void) | null = null;
+  const onSignal = () => { stopping = true; wake?.(); };
+  process.on("SIGTERM", onSignal);
+  process.on("SIGINT", onSignal);
+  stamp("poller started (pid " + process.pid + ", every " + interval + "s)");
+  settleInflight(env, stamp);
+  let ids = await selfIds(run);
+  let lastActive = Date.now();
+  let round = 0;
+  try {
+    while (!stopping) {
+      if (++round % 60 === 0) ids = await selfIds(run);
+      try {
+        const report = await pollOnce({
+          env, run, now: Date.now, log: stamp, selfIds: ids,
+          text: { replied: L.replied, replyHint: L.replyHint, quoted: L.quoted, onlyLark: L.onlyLark },
+          deliver: (owner, text) => runDm(owner, text, clean),
+          authFailed: async (owners, error) => {
+            stamp("auth failure: " + error.type + " " + error.subtype + " " + error.message);
+            for (const owner of owners) await runDm(owner, L.authFailed(error.type + (error.subtype ? "/" + error.subtype : "")), clean);
+          },
+        });
+        record.lastPoll = Date.now();
+        record.lastError = report.errors[0];
+        if (report.errors.length > 0) stamp("errors: " + report.errors.join("; "));
+        if (report.watches > 0) lastActive = Date.now();
+      } catch (error) {
+        record.lastError = error instanceof Error ? error.message : String(error);
+        stamp("round failed: " + record.lastError);
+      }
+      writePoller(record, env);
+      if (once) break;
+      if (Date.now() - lastActive > IDLE_EXIT_MS) { stamp("no watched messages for 30 min; exiting (ocs lark send/watch starts it again)"); break; }
+      await new Promise<void>((resolve) => { wake = resolve; setTimeout(resolve, interval * 1000); });
+      wake = null;
+    }
+  } finally {
+    try { if (readPoller(env)?.pid === process.pid || JSON.parse(readFileSync(pollerPath(env), "utf8")).pid === process.pid) unlinkSync(pollerPath(env)); } catch { /* gone */ }
+    unlock();
+    stamp("poller stopped");
+  }
+}
