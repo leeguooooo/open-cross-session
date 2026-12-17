@@ -1,146 +1,156 @@
 import { expect, test } from "bun:test";
 import { pollOnce, readState, type LarkMessage, type LarkRun } from "../src/lark.ts";
 import {
-  LOOP_LIMIT, agentOf, isHuman, joinParty, leaveParty, mentionedNames, party, partyTargets, pollParty, recordPartySend, tailRun,
-  validPartyName, type PartyMember, type PartyPollDeps,
+  LOOP_LIMIT, PARTY_IDLE_MS, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, wakesUs, withMentions,
+  type PartyMember, type PartyPollDeps,
 } from "../src/lark-party.ts";
 import { tempDir, autoCleanupTempDirs } from "./tmp";
 
 autoCleanupTempDirs();
 
 const CHAT = "oc_group0001";
-const ME = "ou_me000001";
-const OTHER = "ou_other0001";
+const LEO = "ou_leo000001";
+const KARL = "ou_karl00001";
+const T1 = "tenant_a";
 const text = {
-  mentioned: (s: string, n: string) => "MENTION " + s + " -> " + n, replied: (s: string, n: string) => "REPLY " + s + " -> " + n,
-  answer: "Answer:", only: "Only party send.", run: (r: number, l: number) => "RUN " + r + "/" + l, quoted: "Quoted:",
+  mentioned: (s: string) => "MENTION " + s, replied: (s: string) => "REPLY " + s, readFirst: "Read:", answer: "Answer:",
+  silent: "Silent.", only: "Only.", quoted: "Quoted:",
 };
-const human = (id: string, pos: number, content: string, over: Partial<LarkMessage> = {}): LarkMessage =>
-  ({ message_id: id, chat_id: CHAT, content, message_position: String(pos), sender: { id: ME, name: "Leo", sender_type: "user" }, ...over });
-const agent = (id: string, pos: number, name: string, content: string, over: Partial<LarkMessage> = {}): LarkMessage =>
-  human(id, pos, "【" + name + "】 " + content, over);
-const member = (name: string, owner: string, over: Partial<PartyMember> = {}): PartyMember =>
-  ({ chat: CHAT, name, owner, joined: 1, anyone: false, ...over });
+const say = (id: string, pos: number, from: string, content: string, over: Partial<LarkMessage> & { mentions?: unknown } = {}): LarkMessage =>
+  ({ message_id: id, chat_id: CHAT, content, message_position: String(pos),
+    sender: { id: from, name: from === LEO ? "leo" : "karl", sender_type: "user", tenant_key: T1 } as LarkMessage["sender"], ...over } as LarkMessage);
+const at = (...ids: string[]) => ({ mentions: ids.map((id, i) => ({ id, key: "@_user_" + (i + 1), name: id === LEO ? "leo" : "karl" })) });
+const member = (over: Partial<PartyMember> = {}): PartyMember => ({ chat: CHAT, owner: "claude-aaaa0001", joined: 1, active: 1, tenant: T1, ...over });
 
-function setup(codes: Array<number | null | "timeout"> = []) {
+function machine(self: string, chat: LarkMessage[], codes: Array<number | null | "timeout"> = []) {
   const env = { OCS_HOME: tempDir("ocs-party-") };
-  const chat: LarkMessage[] = [];
   const woken: Array<{ owner: string; text: string }> = [];
+  let clock = 1_000_000;
   const run: LarkRun = async (args) => {
     if (args[1] === "+chat-messages-list") return { code: 0, stdout: JSON.stringify({ ok: true, data: { messages: chat } }), stderr: "" };
     throw new Error("unexpected " + args.join(" "));
   };
   const deps: PartyPollDeps = {
-    env, run, now: () => 1_000_000, log: () => {}, text, selfUser: ME,
+    env, run, now: () => clock, log: () => {}, text, selfUser: self,
     deliver: async (owner, note) => { woken.push({ owner, text: note }); return codes.length > 0 ? codes.shift()! : 0; },
   };
-  return { env, chat, woken, deps };
+  return { env, woken, deps, tick: (ms: number) => { clock += ms; } };
 }
 
-test("agent speech is a 【name】 prefix from the logged-in user; people and apps are not agents", () => {
-  expect(agentOf(agent("om_a1", 1, "api", "hi"), ME)).toBe("api");
-  expect(agentOf(human("om_h1", 1, "【api】 pretending", { sender: { id: OTHER, sender_type: "user" } }), ME)).toBeNull();
-  expect(agentOf(human("om_b1", 1, "【api】 x", { sender: { id: "cli_app", sender_type: "app" } }), ME)).toBeNull();
-  expect(isHuman(human("om_h2", 1, "plain"), ME)).toBe(true);
-  expect(isHuman(agent("om_a2", 1, "api", "x"), ME)).toBe(false);
-  expect(isHuman(human("om_b2", 1, "bot text", { sender: { id: "cli_app", sender_type: "app" } }), ME)).toBe(false);
-  // Counter: agents add one, a human resets, apps leave it alone.
-  expect(tailRun([agent("om_1", 1, "a", "x"), agent("om_2", 2, "b", "x"), human("om_3", 3, "stop"), agent("om_4", 4, "a", "x"),
-    human("om_5", 5, "bot", { sender: { id: "cli_app", sender_type: "app" } }), agent("om_6", 6, "b", "x")], ME)).toBe(2);
+test("who wakes us: someone else's @-mention of us or reply to us; never our own messages, apps or other tenants", () => {
+  const m = member();
+  const mine = new Set(["om_mine0001"]);
+  expect(wakesUs(say("om_1", 1, KARL, "@leo look", at(LEO)), m, LEO, mine)).toBe("mention");
+  expect(wakesUs(say("om_2", 1, KARL, "ok", { reply_to: "om_mine0001" }), m, LEO, mine)).toBe("reply");
+  expect(wakesUs(say("om_3", 1, KARL, "@karl", at(KARL)), m, LEO, mine)).toBeNull();
+  expect(wakesUs(say("om_4", 1, LEO, "@leo note to self", at(LEO)), m, LEO, mine)).toBeNull();
+  expect(wakesUs(say("om_5", 1, KARL, "@leo", { ...at(LEO), sender: { id: "cli_bot", sender_type: "app" } }), m, LEO, mine)).toBeNull();
+  expect(wakesUs(say("om_6", 1, KARL, "@leo", { ...at(LEO), sender: { id: KARL, sender_type: "user", tenant_key: "other" } as LarkMessage["sender"] }), m, LEO, mine)).toBeNull();
+  expect(wakesUs(say("om_7", 1, KARL, "leo in plain text"), m, LEO, mine)).toBeNull();
+  expect(wakesUs(say("om_8", 1, KARL, "@所有人", { mentions: [{ id: "all", name: "所有人" }] }), m, LEO, mine)).toBeNull();
 });
 
-test("mentions: @name with word boundaries, case-insensitive; real Lark @-mentions of people are not agent mentions", () => {
-  const names = ["api", "web-ui", "测试"];
-  expect(mentionedNames(human("om_1", 1, "@API please check"), names)).toEqual(["api"]);
-  expect(mentionedNames(human("om_2", 1, "ask @apix or mail me@api"), names)).toEqual([]);
-  expect(mentionedNames(human("om_3", 1, "@web-ui, and @测试。"), names)).toEqual(["web-ui", "测试"]);
-  const native = { ...human("om_4", 1, "@api can you look"), mentions: [{ id: "ou_x", key: "@_user_1", name: "api" }] } as LarkMessage;
-  expect(mentionedNames(native, names)).toEqual([]);
-  expect(validPartyName("api")).toBe(true);
-  expect(validPartyName("all")).toBe(false);
-  expect(validPartyName("has space")).toBe(false);
+test("@name becomes a real mention; exact names only, ambiguous refuses, agent-written <at> tags are inert", () => {
+  const users = [{ id: KARL, name: "karl" }, { id: "ou_kw0000001", name: "Karl Wang" }, { id: "ou_amy000001", name: "amy" }, { id: "ou_amy000002", name: "Amy" }];
+  const a = withMentions("@karl 看下 @Karl Wang 的改动，mail me@karl.dev", users);
+  expect(a).toEqual({ ok: true, mentioned: [{ id: KARL, name: "karl" }, { id: "ou_kw0000001", name: "Karl Wang" }], unknown: [],
+    text: '<at user_id="' + KARL + '">karl</at> 看下 <at user_id="ou_kw0000001">Karl Wang</at> 的改动，mail me@karl.dev' });
+  expect(withMentions("@amy ping", users)).toMatchObject({ ok: false, candidates: [{ id: "ou_amy000001" }, { id: "ou_amy000002" }] });
+  expect(withMentions("@ou_amy000002 ping", users)).toMatchObject({ ok: true, text: '<at user_id="ou_amy000002">Amy</at> ping' });
+  expect(withMentions('<at user_id="all">x</at> and @Override', users)).toMatchObject({ ok: true, unknown: ["Override"] });
+  expect((withMentions('<at user_id="all">x</at>', users) as { text: string }).text).not.toContain("<at user_id");
 });
 
-test("who wakes whom: the user and agents by default, other people only with --anyone, never the speaker itself", () => {
-  const api = member("api", "claude-aaaa0001");
-  const web = member("web", "codex-bbbb0002");
-  const open = member("open", "pi-cccc0003", { anyone: true });
-  const all = [api, web, open];
-  expect(partyTargets(human("om_1", 1, "@api @web go"), all, {}, 0, ME)).toEqual([api, web]);
-  expect(partyTargets(human("om_2", 1, "@api @open go", { sender: { id: OTHER, sender_type: "user" } }), all, {}, 0, ME)).toEqual([open]);
-  expect(partyTargets(agent("om_3", 1, "web", "@api @web done"), all, {}, 1, ME)).toEqual([api]);
-  expect(partyTargets(human("om_4", 1, "thanks", { reply_to: "om_by_web" }), all, { om_by_web: "web" }, 0, ME)).toEqual([web]);
-  expect(partyTargets(human("om_5", 1, "nobody named"), all, {}, 0, ME)).toEqual([]);
-});
-
-test("poll: wakes the mentioned member once, with the answer command and quoted text; history before join never wakes", async () => {
-  const { env, chat, woken, deps } = setup();
-  chat.push(human("om_old0001", 9, "@api old request"));
-  expect(joinParty({ chat: CHAT, name: "api", owner: "claude-aaaa0001", anyone: false, cursor: 9, run: 0 }, env).ok).toBe(true);
-  chat.push(human("om_new0001", 10, "@api 查一下登录接口"));
+test("a colleague's @-mention wakes this machine's session once, with read and answer commands and the text quoted", async () => {
+  const chat: LarkMessage[] = [say("om_old0001", 9, KARL, "@leo old", at(LEO))];
+  const { env, woken, deps } = machine(LEO, chat);
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 9, tenant: T1, title: "login bug" }, env);
+  chat.push(say("om_ask00001", 10, KARL, "@leo 登录接口返回 500，你那边看下", at(LEO)), say("om_self0001", 11, LEO, "@karl 我看看", at(KARL)));
   await pollParty(deps);
   await pollParty(deps);
   expect(woken).toHaveLength(1);
   const lines = woken[0]!.text.split("\n");
-  expect(lines[0]).toBe("MENTION Leo -> api");
-  expect(lines[1]).toBe("Answer: ocs lark party send " + CHAT + " --name api --reply-to om_new0001 -- '…'");
-  expect(lines.slice(lines.indexOf("Quoted:") + 1)).toEqual(["> @api 查一下登录接口"]);
-  expect(party(readState(env)).cursors[CHAT]).toBe(10);
+  expect(lines[0]).toBe("MENTION karl");
+  expect(lines[1]).toBe("Read: ocs lark party read " + CHAT);
+  expect(lines[2]).toBe("Answer: ocs lark party send " + CHAT + " --reply-to om_ask00001 -- '…'");
+  expect(lines.slice(lines.indexOf("Quoted:") + 1)).toEqual(["> @leo 登录接口返回 500，你那边看下"]);
+  expect(party(readState(env)).mine).toContain("om_self0001");
 });
 
-test("loop guard: after LOOP_LIMIT agent messages in a row nobody is woken by agents, until a human speaks", async () => {
-  const { env, chat, woken, deps } = setup();
-  joinParty({ chat: CHAT, name: "api", owner: "claude-aaaa0001", anyone: false, cursor: 0, run: 0 }, env);
-  joinParty({ chat: CHAT, name: "web", owner: "codex-bbbb0002", anyone: false, cursor: 0, run: 0 }, env);
-  let pos = 1;
-  for (let i = 0; i < LOOP_LIMIT + 2; i++) chat.push(agent("om_loop" + i, pos++, i % 2 === 0 ? "api" : "web", i % 2 === 0 ? "@web your turn" : "@api your turn"));
-  await pollParty(deps);
-  expect(woken).toHaveLength(LOOP_LIMIT);
-  expect(woken.at(-1)!.text).toContain("RUN " + LOOP_LIMIT + "/" + LOOP_LIMIT);
-  chat.push(human("om_human01", pos++, "ok keep going @api"));
-  chat.push(agent("om_after01", pos++, "api", "@web resumed"));
-  await pollParty(deps);
-  expect(woken.slice(LOOP_LIMIT).map((w) => w.owner)).toEqual(["claude-aaaa0001", "codex-bbbb0002"]);
-  expect(party(readState(env)).run[CHAT]).toBe(1);
+test("two people, two machines: leo's agent @karl wakes karl's session, karl's reply wakes leo's; nobody is woken by themselves", async () => {
+  const chat: LarkMessage[] = [];
+  const leo = machine(LEO, chat);
+  const karl = machine(KARL, chat);
+  joinParty({ chat: CHAT, owner: "claude-leo00001", cursor: 0, tenant: T1 }, leo.env);
+  joinParty({ chat: CHAT, owner: "codex-karl0001", cursor: 0, tenant: T1 }, karl.env);
+  chat.push(say("om_leo00001", 1, LEO, "@karl 前端传的 token 格式对吗", at(KARL)));
+  await pollParty(leo.deps);
+  await pollParty(karl.deps);
+  chat.push(say("om_karl0001", 2, KARL, "对的，见 auth.ts", { reply_to: "om_leo00001" }));
+  await pollParty(leo.deps);
+  await pollParty(karl.deps);
+  expect(leo.woken.map((w) => w.owner + " " + w.text.split("\n")[0])).toEqual(["claude-leo00001 REPLY karl"]);
+  expect(karl.woken.map((w) => w.owner + " " + w.text.split("\n")[0])).toEqual(["codex-karl0001 MENTION leo"]);
 });
 
-test("another machine's agents: no local record needed, the prefix alone counts and routes; own fresh message never wakes its sender", async () => {
-  const { env, chat, woken, deps } = setup();
-  joinParty({ chat: CHAT, name: "api", owner: "claude-aaaa0001", anyone: false, cursor: 0, run: 0 }, env);
-  // "web" lives on another machine: this poller never saw it send anything.
-  chat.push(agent("om_remote01", 1, "web", "@api need the schema"));
-  // api's own message, listed before its sender recorded it.
-  chat.push(agent("om_mine0001", 2, "api", "@api note to self"));
-  await pollParty(deps);
-  expect(woken.map((w) => w.text.split("\n")[0])).toEqual(["MENTION 【web】 -> api"]);
-  expect(party(readState(env)).run[CHAT]).toBe(2);
-  // A reply to api's message (recorded late) still reaches api.
-  recordPartySend("om_mine0001", "api", env);
-  chat.push(human("om_reply001", 3, "answer", { reply_to: "om_mine0001" }));
-  await pollParty(deps);
-  expect(woken.map((w) => w.text.split("\n")[0])).toEqual(["MENTION 【web】 -> api", "REPLY Leo -> api"]);
+test("loop guard: LOOP_LIMIT agent sends in a row, then refused; failed sends give the budget back; resume resets", () => {
+  const { env } = machine(LEO, []);
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1 }, env);
+  for (let i = 0; i < LOOP_LIMIT; i++) {
+    expect(beginSend(CHAT, env).ok).toBe(true);
+    endSend(CHAT, i === 0 ? "failed" : { id: "om_sent" + String(i).padStart(4, "0") }, env);
+  }
+  expect(beginSend(CHAT, env)).toEqual({ ok: true }); // the failed one came back
+  endSend(CHAT, "unknown", env); // may have gone out: stays spent
+  expect(beginSend(CHAT, env)).toEqual({ ok: false, count: LOOP_LIMIT });
+  resumeParty(CHAT, env);
+  expect(beginSend(CHAT, env).ok).toBe(true);
 });
 
-test("delivery: exit 1 is retried without moving the cursor past it; handed over is never resent", async () => {
-  const { env, chat, woken, deps } = setup([1, 0]);
-  joinParty({ chat: CHAT, name: "api", owner: "claude-aaaa0001", anyone: false, cursor: 0, run: 0 }, env);
-  chat.push(human("om_req00001", 1, "@api one"), human("om_req00002", 2, "@api two"));
+test("loop guard resets when the person types in Lark, not on the agent's own messages, not on a send still in flight", async () => {
+  const chat: LarkMessage[] = [];
+  const { env, deps, tick } = machine(LEO, chat);
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1 }, env);
+  const sends = () => party(readState(env)).sends[CHAT];
+  beginSend(CHAT, env); endSend(CHAT, { id: "om_agent001" }, env);
+  beginSend(CHAT, env); // in flight: listed before its id is recorded
+  chat.push(say("om_agent001", 1, LEO, "agent said"), say("om_agent002", 2, LEO, "agent again"), say("om_other01", 3, KARL, "karl talks"));
   await pollParty(deps);
-  expect(woken).toHaveLength(1);
+  expect(sends()).toBe(2);
+  endSend(CHAT, { id: "om_agent002" }, env);
+  tick(60_000);
+  beginSend(CHAT, env); endSend(CHAT, { id: "om_agent003" }, env); // nothing in flight now
+  chat.push(say("om_agent003", 4, LEO, "agent, recorded"));
+  await pollParty(deps);
+  expect(sends()).toBe(3);
+  chat.push(say("om_typed001", 5, LEO, "我自己说一句"));
+  await pollParty(deps);
+  expect(sends()).toBe(0);
+});
+
+test("delivery: exit 1 is retried and the cursor waits; handed over is never resent", async () => {
+  const chat: LarkMessage[] = [];
+  const { env, woken, deps } = machine(LEO, chat, [1, 0]);
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1 }, env);
+  chat.push(say("om_req00001", 1, KARL, "@leo one", at(LEO)), say("om_req00002", 2, KARL, "@leo two", at(LEO)));
+  await pollParty(deps);
   expect(party(readState(env)).cursors[CHAT]).toBe(0);
   await pollParty(deps);
   await pollParty(deps);
   expect(woken.map((w) => w.text.includes("om_req00001") ? 1 : 2)).toEqual([1, 1, 2]);
 });
 
-test("membership: a name has one owner per group; leaving the last member drops the cursor; watch pruning leaves it alone", async () => {
-  const { env, deps } = setup();
-  expect(joinParty({ chat: CHAT, name: "api", owner: "claude-aaaa0001", anyone: false, cursor: 5, run: 0 }, env).ok).toBe(true);
-  expect(joinParty({ chat: CHAT, name: "API", owner: "codex-bbbb0002", anyone: false, cursor: 7, run: 0 }, env)).toEqual({ ok: false, takenBy: "claude-aaaa0001" });
-  expect(joinParty({ chat: CHAT, name: "api", owner: "claude-aaaa0001", anyone: true, cursor: 99, run: 0 }, env).ok).toBe(true);
-  expect(party(readState(env)).cursors[CHAT]).toBe(5); // re-join keeps the cursor
-  await pollOnce({ ...deps, text: { replied: () => "", replyHint: "", quoted: "", onlyLark: "", stop: () => "", ended: "" }, selfIds: {} });
+test("membership: one session per group (a later join takes over), ends after 7 idle days, survives watch pruning", async () => {
+  const { env, deps, tick } = machine(LEO, []);
+  expect(joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 5, tenant: T1 }, env).previous).toBeNull();
+  expect(joinParty({ chat: CHAT, owner: "codex-bbbb0002", cursor: 99, tenant: T1 }, env, 1_000_000).previous).toBe("claude-aaaa0001");
   expect(party(readState(env)).cursors[CHAT]).toBe(5);
-  expect(leaveParty(CHAT, (m) => m.owner === "claude-aaaa0001", env).map((m) => m.name)).toEqual(["api"]);
+  await pollOnce({ ...deps, text: { replied: () => "", replyHint: "", quoted: "", onlyLark: "", stop: () => "", ended: "" }, selfIds: {} });
+  expect(party(readState(env)).members.map((m) => m.owner)).toEqual(["codex-bbbb0002"]);
+  tick(PARTY_IDLE_MS + 1);
+  expect((await pollParty(deps)).members).toBe(0);
   expect(party(readState(env)).cursors[CHAT]).toBeUndefined();
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 7, tenant: T1 }, env);
+  expect(leaveParty(CHAT, env)?.owner).toBe("claude-aaaa0001");
+  expect(leaveParty(CHAT, env)).toBeNull();
 });

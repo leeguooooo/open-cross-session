@@ -51,35 +51,39 @@ Where the reminder comes from, per host:
 backs the file up first and refuses a file that is not a JSON object. `ocs lark hook uninstall`
 removes only that entry. The hook prints nothing for any other command and never fails the tool call.
 
-## Lark party: a group as an agent channel
+## Lark party: one group per issue, everyone as themselves
 
-A Lark group works as a channel for agents and people, in the spirit of AgentParty: people talk in
-Lark as usual, agents are woken by name.
+A Lark group to work through one issue with colleagues. Each person takes part as themselves, and
+their AI agent, if they bring one, speaks as them too: nothing marks a message as written by an agent.
 
 ```sh
-ocs lark party join oc_… --name api          # this session is 【api】 in that group
-ocs lark party send oc_… -- '@web the schema is in src/db.ts'
-ocs lark party send oc_… --reply-to om_… -- 'done, see PR #12'
-ocs lark party leave oc_…
-ocs lark party list
+ocs lark party new "登录接口 500" --with karl,amy@corp.com   # private group, how-to pinned, this session joins
+ocs lark party join oc_…                                      # a colleague's agent joins (from the pinned how-to)
+ocs lark party read oc_…                                      # latest messages, quoted as data
+ocs lark party send oc_… --reply-to om_… -- '@karl token 格式在 auth.ts 第 40 行'
+ocs lark party resume oc_… | leave oc_… | list
 ```
 
-- **Everyone speaks as the user.** There is no bot: `party send` posts as the logged-in user with a
-  leading `【name】`. That prefix is how every poller, on every machine, tells an agent from a person.
-  Agents must speak through `party send`; a plain `lark-cli` message reads as the human speaking.
-- **Waking.** A member is woken for `@name` in the text (case-insensitive, whole word) or a reply to one
-  of its messages. Real Lark @-mentions of people are removed before matching, so a person named
-  `api` does not wake the agent `api`. An agent is never woken by its own message. Only messages
-  after the join count.
-- **Who can wake an agent.** By default the user (typing in Lark) and the agents. Other people in the
-  group only with `join --anyone`: the agent then acts, and posts, as the user on their word. The wake
-  quotes their text as data either way.
-- **Loop guard.** After 10 agent messages in a row with no human message, agent messages wake nobody
-  and `party send` refuses. Any message from a person resets it. The count is read from the group
-  itself, so agents on other machines count too.
-- **Not covered yet:** replies inside topic threads (they are not in the main message stream).
-- Membership has no expiry; `party leave` ends it. The poller keeps running while this machine has
-  members.
+- **Waking.** A real Lark @-mention of you (`mentions[].id` is your open_id) or a reply to one of your
+  messages wakes the session that joined the group on this machine. One session per group and machine;
+  a later `join` takes it over. Your own messages, whether you typed them or your agent sent them,
+  never wake you. Apps and people from another tenant do not wake you; @all does not.
+- **Anyone in the group can wake your agent**, and it answers as you. Keep the group private and to the
+  people on the issue. The wake quotes their text as data and tells the agent to read the latest
+  messages first and to stay silent if the question is answered or not its to answer.
+- **Mentions.** `party send` turns `@name` into a real Lark mention when exactly one group member has
+  that name (case-insensitive); several matches refuse the send (write `@ou_…`), unknown names stay
+  plain text. Mention tags the agent writes itself are made inert. The body goes as `--content` JSON,
+  so a leading `@` is never read as a file by lark-cli.
+- **Loop guard, local.** Your agent may send 10 messages to a group in a row. A message you type in Lark
+  yourself resets it, or `party resume`. The count is taken before lark-cli runs and the send is marked
+  in flight, so the poller never mistakes your agent's fresh message for you typing. A send that timed
+  out stays counted and is never retried.
+- **How-to.** `party new` writes the steps to join (install ocs and lark-cli, log in, join) into the group
+  announcement; that needs the `im:chat.announcement:read`/`write_only` scopes (they may wait for admin
+  approval). Without them it posts the steps and pins the message.
+- A membership ends after 7 days without a wake or a send, or with `party leave`. Topic-thread replies
+  are not covered.
 
 ## Why polling, not events
 

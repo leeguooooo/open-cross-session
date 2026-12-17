@@ -14,9 +14,9 @@ import { claudeShortId, ownerShortId } from "./names.ts";
 import { selfNameOwner } from "./roster.ts";
 import { acquireLock } from "./store.ts";
 import { installLarkHook, larkHookCommand, larkHookTargets, uninstallLarkHook } from "./lark-hooks.ts";
-import { LOOP_LIMIT, joinParty, leaveParty, party, pollParty, recordPartySend, tailRun, validPartyName } from "./lark-party.ts";
+import { LOOP_LIMIT, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, withMentions, type GroupUser } from "./lark-party.ts";
 
-export const LARK_SPEC = { value: ["to", "for", "as", "interval", "name", "reply-to"], bool: ["json", "wide", "once", "anyone"], minPos: 1, maxPos: null } as const;
+export const LARK_SPEC = { value: ["to", "for", "as", "interval", "with", "reply-to", "limit"], bool: ["json", "wide", "once"], minPos: 1, maxPos: null } as const;
 const OWNER_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,200}$/;
 const DURATION_RE = /^(\d{1,4})(m|h|d)$/;
 const UNIT = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
@@ -46,7 +46,7 @@ export async function cmdLark(parsed: Parsed, lang: Lang, env: NodeJS.ProcessEnv
   const allowed: Record<string, string[]> = {
     send: ["to", "for", "wide", "once"], reply: ["to", "for", "once"], watch: ["to", "for", "as", "wide", "once"], unwatch: [], list: ["json"],
     start: ["interval"], serve: ["interval", "once"], status: ["json"], stop: [], hook: [],
-    party: ["to", "name", "reply-to", "anyone", "json"],
+    party: ["to", "with", "reply-to", "limit", "json"],
   };
   if (sub === undefined || allowed[sub] === undefined) throw new Error(L.usage);
   for (const key of parsed.flags.keys()) if (!allowed[sub]!.includes(key)) throw new Error(L.usage);
@@ -152,81 +152,184 @@ function hook(rest: string[], L: ReturnType<typeof larkMessages>, env: NodeJS.Pr
   if (failed) process.exitCode = 1;
 }
 
-/** `ocs lark party join|leave|send|list`: a Lark group as an agent channel, everyone speaking as the user. */
+/** `ocs lark party …`: a Lark group to work through one issue, each person (and their agent) as themselves. */
 async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): Promise<void> {
   const action = rest[0];
   const flag = (name: string) => { const v = parsed.flags.get(name); return typeof v === "string" ? v : undefined; };
-  const allowed: Record<string, string[]> = { join: ["to", "name", "anyone"], leave: ["name"], send: ["name", "reply-to"], list: ["json"] };
+  const allowed: Record<string, string[]> = {
+    new: ["to", "with"], join: ["to"], leave: [], send: ["reply-to"], read: ["limit"], resume: [], list: ["json"],
+  };
   if (action === undefined || allowed[action] === undefined) throw new Error(L.usage);
   for (const key of parsed.flags.keys()) if (!allowed[action]!.includes(key)) throw new Error(L.usage);
   if (action === "list") {
     const p = party(readState(env));
-    if (parsed.flags.has("json")) { console.log(JSON.stringify({ members: p.members, run: p.run, limit: LOOP_LIMIT })); return; }
+    if (parsed.flags.has("json")) { console.log(JSON.stringify({ members: p.members, sends: p.sends, limit: LOOP_LIMIT })); return; }
     if (p.members.length === 0) { console.log(L.partyNone); return; }
-    for (const m of p.members) console.log([m.chat, m.name, "→ " + m.owner, m.anyone ? "anyone" : "", L.partyRunShort(p.run[m.chat] ?? 0, LOOP_LIMIT)].filter((s) => s !== "").join("  "));
+    for (const m of p.members) {
+      console.log([m.chat, m.title ?? "", "→ " + m.owner, L.partyLoop(p.sends[m.chat] ?? 0, LOOP_LIMIT), L.partyActive(new Date(m.active).toLocaleString())].filter((s) => s !== "").join("  "));
+    }
     return;
   }
-  const chat = rest[1];
-  if (chat === undefined || !CHAT_ID_RE.test(chat)) throw new Error(L.usage);
-  const name = flag("name");
-  if (name !== undefined && !validPartyName(name)) throw new Error(L.partyBadName(name));
-
-  if (action === "leave") {
-    if (rest.length !== 2) throw new Error(L.usage);
-    let owner: string | null = null;
-    try { owner = resolveOwner(undefined, L, env); } catch { if (name === undefined) throw new Error(L.noOwner); }
-    const gone = leaveParty(chat, (m) => name !== undefined ? m.name.toLowerCase() === name.toLowerCase() : m.owner === owner, env);
-    console.log(gone.length === 0 ? L.partyNotMember(chat) : L.partyLeft(gone.map((m) => m.name).join(", "), chat));
-    return;
+  if (action !== "new") {
+    const chat = rest[1];
+    if (rest.length < 2 || chat === undefined || !CHAT_ID_RE.test(chat)) throw new Error(L.usage);
+    if (action === "leave") {
+      if (rest.length !== 2) throw new Error(L.usage);
+      const gone = leaveParty(chat, env);
+      console.log(gone === null ? L.partyNotMember(chat) : L.partyLeft(chat));
+      return;
+    }
+    if (action === "resume") {
+      if (rest.length !== 2) throw new Error(L.usage);
+      resumeParty(chat, env);
+      console.log(L.partyResumed(chat));
+      return;
+    }
   }
 
   const bin = larkCliPath(env);
   if (bin === null) throw new Error(L.noCli);
   const run = larkCliRunner(bin, env);
   const me = (await selfIds(run)).user;
-  const recent = async () => {
-    const r = parseLarkJson(await run(["im", "+chat-messages-list", "--chat-id", chat, "--as", "user", "--order", "desc", "--page-size", "30", "--no-reactions", "--format", "json"]));
-    if (!r.ok) throw new Error(L.lookupFailed(chat, r.error.message || r.error.type));
-    return ((r.data.messages as LarkMessage[] | undefined) ?? []).slice().reverse();
-  };
+  if (me === undefined) throw new Error(L.partyNoSelf);
 
+  if (action === "new") {
+    const title = rest.slice(1).join(" ").trim();
+    if (title === "" || title.length > 60) throw new Error(L.usage);
+    const owner = resolveOwner(flag("to"), L, env);
+    const invite: GroupUser[] = [];
+    for (const who of (flag("with") ?? "").split(/[,，]/).map((s) => s.trim()).filter((s) => s !== "")) {
+      const found = await findUser(run, who, L);
+      if (found.id === me) continue;
+      invite.push(found);
+    }
+    const created = parseLarkJson(await run(["im", "+chat-create", "--as", "user", "--name", title, "--type", "private",
+      ...(invite.length > 0 ? ["--users", invite.map((u) => u.id).join(",")] : []), "--format", "json"]));
+    if (!created.ok) throw new Error(L.partyCreateFailed(created.error.message || created.error.type));
+    const chat = String(created.data.chat_id ?? "");
+    if (!CHAT_ID_RE.test(chat)) throw new Error(L.partyCreateFailed("no chat_id"));
+    const users = await groupUsers(run, chat, L);
+    joinParty({ chat, owner, cursor: -1, tenant: users.find((u) => u.id === me)?.tenant ?? null, title }, env);
+    // How to take part: the group announcement (one text block per line; the page block id is the chat id).
+    // Without the announcement scopes, a pinned message instead.
+    // The group speaks the language of its title (a Chinese title gets Chinese steps).
+    const guideText = (/[\u3400-\u9fff]/.test(title) ? larkMessages("zh") : L).partyGuide(title, chat);
+    const blocks = guideText.split("\n").map((line) => ({ block_type: 2, text: { elements: [{ text_run: { content: line === "" ? " " : line } }] } }));
+    const announced = parseLarkJson(await run(["api", "POST", "/open-apis/docx/v1/chats/" + chat + "/announcement/blocks/" + chat + "/children",
+      "--as", "user", "--data", JSON.stringify({ children: blocks, index: 0 })]));
+    if (announced.ok) console.error(L.partyAnnounced);
+    else {
+      console.error(L.partyAnnounceFailed(announced.error.message || announced.error.type));
+      const guide = parseLarkJson(await run(["im", "+messages-send", "--as", "user", "--chat-id", chat, "--msg-type", "text", "--content", JSON.stringify({ text: guideText }), "--format", "json"]));
+      if (guide.ok && MESSAGE_ID_RE.test(String(guide.data.message_id ?? ""))) {
+        const id = String(guide.data.message_id);
+        endSendRecordMine(id, chat, env);
+        const pin = parseLarkJson(await run(["im", "pins", "create", "--as", "user", "--data", JSON.stringify({ message_id: id }), "--format", "json"]));
+        if (!pin.ok) console.error(L.partyPinFailed(pin.error.message || pin.error.type));
+      } else console.error(L.partyGuideFailed);
+    }
+    console.log(L.partyCreated(title, chat, invite.map((u) => u.name).join(", ") || "-", owner));
+    if (typeof created.data.share_link === "string") console.log("  " + created.data.share_link);
+    await reportPoller(L, env);
+    return;
+  }
+
+  const chat = rest[1]!;
   if (action === "join") {
     if (rest.length !== 2) throw new Error(L.usage);
-    if (name === undefined) throw new Error(L.usage);
     const owner = resolveOwner(flag("to"), L, env);
-    const messages = await recent();
-    const positions = messages.map((m) => Number(m.message_position)).filter((n) => Number.isFinite(n));
-    const result = joinParty({ chat, name, owner, anyone: parsed.flags.has("anyone"), cursor: positions.length > 0 ? Math.max(...positions) : -1, run: tailRun(messages, me) }, env);
-    if (!result.ok) throw new Error(L.partyTaken(name, result.takenBy));
-    console.error(L.partyJoined(name, chat, owner, result.member.anyone));
+    const users = await groupUsers(run, chat, L);
+    const listed = parseLarkJson(await run(["im", "+chat-messages-list", "--chat-id", chat, "--as", "user", "--order", "desc", "--page-size", "1", "--no-reactions", "--format", "json"]));
+    if (!listed.ok) throw new Error(L.lookupFailed(chat, listed.error.message || listed.error.type));
+    const top = Number(((listed.data.messages as LarkMessage[] | undefined) ?? [])[0]?.message_position);
+    const { member, previous } = joinParty({ chat, owner, cursor: Number.isFinite(top) ? top : -1, tenant: users.find((u) => u.id === me)?.tenant ?? null }, env);
+    if (previous !== null) console.error(L.partyTakenOver(previous));
+    console.error(L.partyJoined(chat, member.owner));
     await reportPoller(L, env);
+    return;
+  }
+
+  if (action === "read") {
+    if (rest.length !== 2) throw new Error(L.usage);
+    const limit = Number(flag("limit") ?? "20");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new Error(L.usage);
+    const listed = parseLarkJson(await run(["im", "+chat-messages-list", "--chat-id", chat, "--as", "user", "--order", "desc", "--page-size", String(limit), "--no-reactions", "--format", "json"]));
+    if (!listed.ok) throw new Error(L.lookupFailed(chat, listed.error.message || listed.error.type));
+    console.log(L.partyReadHeader);
+    for (const m of ((listed.data.messages as LarkMessage[] | undefined) ?? []).slice().reverse()) {
+      if (m.deleted === true || m.msg_type === "system" || m.sender?.id === undefined) continue;
+      const who = (m.sender?.name || m.sender?.id || "?") + (m.sender?.id === me ? L.partyYou : "");
+      const lines = (m.content ?? "").split("\n");
+      console.log("[" + String(m.create_time ?? "") + "] " + who + " (" + String(m.message_id) + (m.reply_to ? " ↩ " + m.reply_to : "") + "):");
+      for (const line of lines) console.log("> " + line);
+    }
     return;
   }
 
   // send
   if (rest.length < 3) throw new Error(L.usage);
-  const owner = resolveOwner(undefined, L, env);
-  const mine = party(readState(env)).members.filter((m) => m.chat === chat && m.owner === owner);
-  const member = name !== undefined ? mine.find((m) => m.name.toLowerCase() === name.toLowerCase()) : mine.length === 1 ? mine[0] : undefined;
-  if (member === undefined) throw new Error(mine.length > 1 ? L.partyPickName(mine.map((m) => m.name).join(", ")) : L.partyNotMember(chat));
+  if (!party(readState(env)).members.some((m) => m.chat === chat)) throw new Error(L.partyNotMember(chat));
   const replyTo = flag("reply-to");
   if (replyTo !== undefined && !MESSAGE_ID_RE.test(replyTo)) throw new Error(L.badMessageId(replyTo));
   const words = rest.slice(2);
   const body = words.length === 1 && words[0] === "-" ? readFileSync(0, "utf8").replace(/\n+$/, "") : words.join(" ");
   if (body.trim() === "") throw new Error(L.usage);
-  // The guard is read from the chat itself, so agents on other machines count too.
-  const run_ = tailRun(await recent(), me);
-  if (run_ >= LOOP_LIMIT) { console.error(L.partyPaused(run_, LOOP_LIMIT)); process.exitCode = 1; return; }
-  const text = "【" + member.name + "】 " + body;
+  const converted = withMentions(body, await groupUsers(run, chat, L));
+  if (!converted.ok) throw new Error(L.partyAmbiguous(converted.name, converted.candidates.map((u) => u.name + " " + u.id).join(", ")));
+  if (converted.unknown.length > 0) console.error(L.partyUnknownNames(converted.unknown.join(", ")));
+  const budget = beginSend(chat, env);
+  if (!budget.ok) { console.error(L.partyPaused(budget.count, LOOP_LIMIT, chat)); process.exitCode = 1; return; }
+  const content = JSON.stringify({ text: converted.text });
   const args = replyTo !== undefined
-    ? ["im", "+messages-reply", "--as", "user", "--message-id", replyTo, "--text", text, "--format", "json"]
-    : ["im", "+messages-send", "--as", "user", "--chat-id", chat, "--text", text, "--format", "json"];
-  const result = parseLarkJson(await run(args));
-  if (!result.ok) { console.error(L.sendFailed + " " + (result.error.message || result.error.type)); process.exitCode = 1; return; }
-  const id = String(result.data.message_id ?? "");
-  if (MESSAGE_ID_RE.test(id)) recordPartySend(id, member.name, env);
-  console.log(L.partySent(id, member.name));
-  await reportPoller(L, env);
+    ? ["im", "+messages-reply", "--as", "user", "--message-id", replyTo, "--msg-type", "text", "--content", content, "--format", "json"]
+    : ["im", "+messages-send", "--as", "user", "--chat-id", chat, "--msg-type", "text", "--content", content, "--format", "json"];
+  const raw = await run(args);
+  const result = parseLarkJson(raw);
+  const id = result.ok ? String(result.data.message_id ?? "") : "";
+  if (result.ok && MESSAGE_ID_RE.test(id)) {
+    endSend(chat, { id }, env);
+    console.log(L.partySent(id, converted.mentioned.map((u) => u.name).join(", ")));
+    await reportPoller(L, env);
+    return;
+  }
+  // Timed out or no id: it may have gone out. Keep the budget spent and never resend.
+  endSend(chat, raw.code === null || result.ok ? "unknown" : "failed", env);
+  console.error(L.sendFailed + " " + (result.ok ? "no message_id" : result.error.message || result.error.type));
+  process.exitCode = raw.code === null ? 3 : 1;
+}
+
+function endSendRecordMine(id: string, chat: string, env: NodeJS.ProcessEnv): void {
+  updateState(env, (state) => { const p = party(state); p.mine = [...p.mine, id].slice(-2000); });
+  void chat;
+}
+
+async function groupUsers(run: LarkRun, chat: string, L: ReturnType<typeof larkMessages>): Promise<Array<GroupUser & { tenant: string | null }>> {
+  const users: Array<GroupUser & { tenant: string | null }> = [];
+  let token = "";
+  for (let page = 0; page < 10; page++) {
+    const params: Record<string, unknown> = { chat_id: chat, member_id_type: "open_id", page_size: 100, ...(token !== "" ? { page_token: token } : {}) };
+    const r = parseLarkJson(await run(["im", "chat.members", "get", "--as", "user", "--params", JSON.stringify(params), "--format", "json"]));
+    if (!r.ok) throw new Error(L.lookupFailed(chat, r.error.message || r.error.type));
+    for (const item of (r.data.items as Array<{ member_id?: string; name?: string; tenant_key?: string }> | undefined) ?? []) {
+      if (typeof item.member_id === "string" && typeof item.name === "string") users.push({ id: item.member_id, name: item.name, tenant: item.tenant_key ?? null });
+    }
+    token = typeof r.data.page_token === "string" ? r.data.page_token : "";
+    if (r.data.has_more !== true || token === "") break;
+  }
+  return users;
+}
+
+/** A colleague by exact name (or an ou_ id): exactly one match, else refuse with the candidates. */
+async function findUser(run: LarkRun, who: string, L: ReturnType<typeof larkMessages>): Promise<GroupUser> {
+  if (/^ou_[A-Za-z0-9]{6,64}$/.test(who)) return { id: who, name: who };
+  const r = parseLarkJson(await run(["contact", "+search-user", "--as", "user", "--query", who, "--format", "json"]));
+  if (!r.ok) throw new Error(L.lookupFailed(who, r.error.message || r.error.type));
+  const users = ((r.data.users as Array<{ open_id?: string; localized_name?: string; name?: string; email?: string; enterprise_email?: string }> | undefined) ?? [])
+    .map((u) => ({ id: String(u.open_id ?? ""), name: String(u.localized_name ?? u.name ?? ""), mail: String(u.enterprise_email || u.email || "") }))
+    .filter((u) => u.id !== "");
+  const exact = users.filter((u) => u.name.toLowerCase() === who.toLowerCase() || u.mail.toLowerCase() === who.toLowerCase() || u.mail.toLowerCase().split("@")[0] === who.toLowerCase());
+  if (exact.length === 1) return { id: exact[0]!.id, name: exact[0]!.name };
+  throw new Error(L.partyWho(who, (exact.length > 1 ? exact : users).slice(0, 8).map((u) => u.name + (u.mail ? " <" + u.mail + ">" : "") + " " + u.id).join("; ") || "-"));
 }
 
 function resolveOwner(explicit: string | undefined, L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): string {
@@ -412,7 +515,7 @@ async function serve(interval: number, once: boolean, lang: Lang, env: NodeJS.Pr
         });
         const partyReport = await pollParty({
           env, run, now: Date.now, log: stamp, selfUser: ids.user,
-          text: { mentioned: L.partyMentioned, replied: L.partyReplied, answer: L.partyAnswer, only: L.partyOnly, run: L.partyRun, quoted: L.quoted },
+          text: { mentioned: L.partyMentioned, replied: L.partyReplied, readFirst: L.partyReadFirst, answer: L.partyAnswer, silent: L.partySilent, only: L.partyOnly, quoted: L.quoted },
           deliver: (owner, text) => runDm(owner, text, clean),
           onError: async (error) => {
             if (!isAuthError(error)) return;

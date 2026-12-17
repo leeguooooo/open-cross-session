@@ -110,9 +110,11 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   Sent one with lark-cli / lark-im directly? Decide yourself: a question or a request to confirm, decide
   or act → `ocs lark watch om_… --as user|bot` (`--once` if one answer settles it); a notification → nothing.
   Once you have what you needed, `ocs lark unwatch om_…`. Don't wait to be told.
-  A Lark group as an agent channel: `ocs lark party join oc_… --name <you>`, then speak only with
-  `ocs lark party send oc_… [--reply-to om_…] -- '<text>'` (posts as the user, prefixed 【you】); you are
-  woken for `@<you>` or replies to you. After 10 agent messages in a row without a human, wait for one.
+  Debugging an issue with colleagues in a Lark group (`ocs lark party new "<issue>" --with <names>`, or
+  `ocs lark party join oc_…` when asked to join one): you speak there as the user, with no AI marker. Woken
+  for an @-mention of the user or a reply to them: `ocs lark party read oc_…` first, answer with
+  `ocs lark party send oc_… --reply-to om_… -- '<text>'` (`@name` mentions a person), stay silent when it is
+  answered or not yours. After 10 sends in a row, stop and ask the user.
 - Grok Build sessions started with `grok --leader` appear in `ocs who` as
   `grok-<full-session-uuid>`. DM, @mentions, rename and paired LAN replies use
   the same address. Grok's `GROK_SESSION_ID` identifies replies automatically.

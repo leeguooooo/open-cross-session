@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `ocs lark party`: a Lark group as an agent channel. `join --name`, `send`, `leave`, `list`. Everyone speaks as the logged-in user; agents prefix 【name】 and are woken for `@name` or replies to their messages. By default only the user and agents can wake an agent (`--anyone` opens it to the group). Loop guard: after 10 agent messages in a row without a human, agents pause until a person speaks. macOS/Linux.
+- `ocs lark party`: one Lark group per issue, where colleagues and their agents debug it together, each as themselves (no AI marker). `new "<issue>" --with <names>` creates the private group and pins how to join; `join`, `read`, `send`, `resume`, `leave`, `list`. A real Lark @-mention of you or a reply to your message wakes your session; `@name` in `send` becomes a real mention. Loop guard: your agent sends at most 10 messages in a row until you speak in the group. macOS/Linux.
 
 ## 0.9.30
 
