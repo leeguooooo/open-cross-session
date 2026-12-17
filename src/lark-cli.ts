@@ -316,6 +316,10 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
  * Without the announcement scopes, a pinned message instead. A CJK title gets the Chinese steps. */
 async function writeGuide(run: LarkRun, chat: string, title: string, L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): Promise<void> {
   const guideText = (/[\u3400-\u9fff]/.test(title) ? larkMessages("zh") : L).partyGuide(title, chat);
+  const existing = parseLarkJson(await run(["api", "GET", "/open-apis/docx/v1/chats/" + chat + "/announcement/blocks", "--as", "user"]));
+  const firstLine = guideText.split("\n")[0]!;
+  if (existing.ok && ((existing.data.items as Array<{ text?: { elements?: Array<{ text_run?: { content?: string } }> } }> | undefined) ?? [])
+    .some((b) => b.text?.elements?.[0]?.text_run?.content === firstLine)) { console.error(L.partyAnnounced); return; }
   const blocks = guideText.split("\n").map((line) => ({ block_type: 2, text: { elements: [{ text_run: { content: line === "" ? " " : line } }] } }));
   const announced = parseLarkJson(await run(["api", "POST", "/open-apis/docx/v1/chats/" + chat + "/announcement/blocks/" + chat + "/children",
     "--as", "user", "--data", JSON.stringify({ children: blocks, index: 0 })]));
