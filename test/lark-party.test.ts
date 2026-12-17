@@ -25,6 +25,7 @@ const member = (over: Partial<PartyMember> = {}): PartyMember => ({ chat: CHAT, 
 function machine(self: string, chat: LarkMessage[], codes: Array<number | null | "timeout"> = []) {
   const env = { OCS_HOME: tempDir("ocs-party-") };
   const woken: Array<{ owner: string; text: string }> = [];
+  const reacted: string[] = [];
   let clock = 1_000_000;
   const run: LarkRun = async (args) => {
     if (args[1] === "+chat-messages-list") return { code: 0, stdout: JSON.stringify({ ok: true, data: { messages: chat } }), stderr: "" };
@@ -33,8 +34,9 @@ function machine(self: string, chat: LarkMessage[], codes: Array<number | null |
   const deps: PartyPollDeps = {
     env, run, now: () => clock, log: () => {}, text, selfUser: self,
     deliver: async (owner, note) => { woken.push({ owner, text: note }); return codes.length > 0 ? codes.shift()! : 0; },
+    react: async (id) => { reacted.push(id); },
   };
-  return { env, woken, deps, tick: (ms: number) => { clock += ms; } };
+  return { env, woken, reacted, deps, tick: (ms: number) => { clock += ms; } };
 }
 
 test("who wakes us: someone else's @-mention of us or reply to us; never our own messages, apps or other tenants", () => {
@@ -130,7 +132,7 @@ test("loop guard resets when the person types in Lark, not on the agent's own me
 
 test("delivery: exit 1 is retried and the cursor waits; handed over is never resent", async () => {
   const chat: LarkMessage[] = [];
-  const { env, woken, deps } = machine(LEO, chat, [1, 0]);
+  const { env, woken, reacted, deps } = machine(LEO, chat, [1, 0]);
   joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1 }, env);
   chat.push(say("om_req00001", 1, KARL, "@leo one", at(LEO)), say("om_req00002", 2, KARL, "@leo two", at(LEO)));
   await pollParty(deps);
@@ -138,6 +140,7 @@ test("delivery: exit 1 is retried and the cursor waits; handed over is never res
   await pollParty(deps);
   await pollParty(deps);
   expect(woken.map((w) => w.text.includes("om_req00001") ? 1 : 2)).toEqual([1, 1, 2]);
+  expect(reacted).toEqual(["om_req00001", "om_req00002"]); // once each, only after it was handed over
 });
 
 test("membership: one session per group (a later join takes over), ends after 7 idle days, survives watch pruning", async () => {

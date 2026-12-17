@@ -122,6 +122,8 @@ export interface PartyPollDeps {
   log: (line: string) => void;
   text: PartyNoteText;
   selfUser: string | undefined;
+  /** Best effort, after a message is handed over: a "Typing" reaction on it, as the user. */
+  react?: (messageId: string) => Promise<void>;
   onError?: (error: LarkError) => Promise<void>;
 }
 
@@ -210,7 +212,12 @@ async function deliverTo(deps: PartyPollDeps, message: LarkMessage, member: Part
     if (!retry) { const m = party(state).members.find((x) => x.chat === member.chat); if (m !== undefined) m.active = deps.now(); }
     return retry;
   });
-  if (!retry) { report.delivered++; deps.log("party: woke " + member.owner + " for " + String(message.message_id) + " in " + member.chat + " (dm exit " + String(code) + ")"); return "done"; }
+  if (!retry) {
+    report.delivered++;
+    deps.log("party: woke " + member.owner + " for " + String(message.message_id) + " in " + member.chat + " (dm exit " + String(code) + ")");
+    await deps.react?.(String(message.message_id)).catch(() => {});
+    return "done";
+  }
   report.failed++;
   deps.log("party: " + (gaveUp ? "gave up on " : "will retry ") + String(message.message_id) + " → " + member.owner + " (dm exit " + String(code) + ")");
   return gaveUp ? "done" : "retry";

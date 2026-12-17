@@ -311,3 +311,16 @@ test("Pi extension: tool_result appends the reminder after a lark-cli send throu
   expect(await handlers.tool_result!({ toolName: "bash", isError: false, input: { command: "ls" }, content })).toBeUndefined();
   expect(await handlers.tool_result!({ toolName: "read", isError: false, input: { command: "lark-cli im +messages-send" }, content })).toBeUndefined();
 });
+
+test("a reply that was handed over gets one reaction; a retried one not yet", async () => {
+  const { env, fake, deps } = setup([1, 0]);
+  const reacted: string[] = [];
+  deps.react = async (id, as) => { reacted.push(id + ":" + as); };
+  registerWatch({ id: ORIGIN, chat: CHAT, as: "user", owner: OWNER, ttlMs: 3_600_000, chatWide: false, position: 10 }, env, 1_000_000);
+  fake.chat = [msg("om_reply0001", 11, { reply_to: ORIGIN })];
+  await pollOnce(deps);
+  expect(reacted).toEqual([]);
+  await pollOnce(deps);
+  await pollOnce(deps);
+  expect(reacted).toEqual(["om_reply0001:user"]);
+});

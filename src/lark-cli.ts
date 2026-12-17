@@ -526,6 +526,12 @@ async function serve(interval: number, once: boolean, lang: Lang, env: NodeJS.Pr
   stamp("poller started (pid " + process.pid + ", every " + interval + "s)");
   settleInflight(env, stamp);
   let ids = await selfIds(run);
+  // "Typing" on a message once its agent has it: the sender sees it is being looked at.
+  const react = async (messageId: string, as: LarkIdentity) => {
+    const r = parseLarkJson(await run(["im", "reactions", "create", "--as", as, "--params", JSON.stringify({ message_id: messageId }),
+      "--data", JSON.stringify({ reaction_type: { emoji_type: "Typing" } }), "--format", "json"]));
+    if (!r.ok) stamp("reaction on " + messageId + " failed: " + (r.error.message || r.error.type));
+  };
   let lastActive = Date.now();
   let round = 0;
   try {
@@ -536,13 +542,14 @@ async function serve(interval: number, once: boolean, lang: Lang, env: NodeJS.Pr
           env, run, now: Date.now, log: stamp, selfIds: ids,
           text: { replied: L.replied, replyHint: L.replyHint, quoted: L.quoted, onlyLark: L.onlyLark, stop: L.stop, ended: L.ended },
           deliver: (owner, text) => runDm(owner, text, clean),
+          react,
           authFailed: async (owners, error) => {
             stamp("auth failure: " + error.type + " " + error.subtype + " " + error.message);
             for (const owner of owners) await runDm(owner, L.authFailed(error.type + (error.subtype ? "/" + error.subtype : "")), clean);
           },
         });
         const partyReport = await pollParty({
-          env, run, now: Date.now, log: stamp, selfUser: ids.user,
+          env, run, now: Date.now, log: stamp, selfUser: ids.user, react: (id) => react(id, "user"),
           text: { mentioned: L.partyMentioned, replied: L.partyReplied, readFirst: L.partyReadFirst, answer: L.partyAnswer, silent: L.partySilent, only: L.partyOnly, quoted: L.quoted },
           deliver: (owner, text) => runDm(owner, text, clean),
           onError: async (error) => {

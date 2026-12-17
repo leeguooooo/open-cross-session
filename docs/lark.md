@@ -84,6 +84,7 @@ ocs lark party resume oc_… | leave oc_… | list
 - **How-to.** `party new` writes the steps to join (install ocs and lark-cli, log in, join) into the group
   announcement; that needs the `im:chat.announcement:read`/`write_only` scopes (they may wait for admin
   approval). Without them it posts the steps and pins the message.
+- Once a message is handed to the agent it gets a "Typing" reaction (as the user), here and for watched replies.
 - A membership ends after 7 days without a wake or a send, or with `party leave`. Topic-thread replies
   are not covered.
 
