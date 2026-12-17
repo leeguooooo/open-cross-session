@@ -46,6 +46,8 @@ export interface LarkWatch {
   chatWide: boolean;
   /** Messages already routed to this watch: a reply to one of them is a reply to this watch. */
   replies: string[];
+  /** Stop watching after the first reply has been handed over (one answer settles it). */
+  once?: boolean;
 }
 
 export interface LarkState {
@@ -191,6 +193,10 @@ export interface NoteText {
   quoted: string;
   /** The ocs Reply: line under the note goes to the lark bridge, not to Lark. */
   onlyLark: string;
+  /** How to stop watching once the agent has what it needed. */
+  stop: (origin: string) => string;
+  /** Shown instead of stop for a --once watch: it has already ended. */
+  ended: string;
 }
 
 export function larkNote(message: LarkMessage, watch: LarkWatch, inThread: boolean, T: NoteText): string {
@@ -205,6 +211,7 @@ export function larkNote(message: LarkMessage, watch: LarkWatch, inThread: boole
   return [
     T.replied(name, watch.id, watch.chat),
     T.replyHint + " " + reply,
+    watch.once === true ? T.ended : T.stop(watch.id),
     T.onlyLark,
     "",
     T.quoted,
@@ -309,7 +316,9 @@ export async function pollOnce(deps: PollDeps): Promise<PollReport> {
       delete state.attempts[id];
       state.handled.push(id);
       const w = state.watches.find((x) => x.id === watch.id);
-      if (w !== undefined) {
+      if (w !== undefined && w.once === true && !retry) {
+        state.watches = state.watches.filter((x) => x.id !== w.id);
+      } else if (w !== undefined) {
         w.replies = [...w.replies, id].slice(-REPLIES_KEEP);
         w.expires = Math.max(w.expires, Math.min(now() + LARK_DEFAULT_TTL_MS, w.created + MAX_LIFETIME_MS));
       }
@@ -398,6 +407,7 @@ export interface RegisterInput {
   chatWide: boolean;
   thread?: string | null;
   position?: number | null;
+  once?: boolean;
 }
 
 export function registerWatch(input: RegisterInput, env: NodeJS.ProcessEnv, now = Date.now()): LarkWatch {
@@ -410,6 +420,7 @@ export function registerWatch(input: RegisterInput, env: NodeJS.ProcessEnv, now 
       expires: now + input.ttlMs, position: input.position ?? existing?.position ?? null,
       thread: input.thread ?? existing?.thread ?? null, chatWide: input.chatWide || existing?.chatWide === true,
       replies: existing?.replies ?? [],
+      ...(input.once === true ? { once: true } : {}),
     };
     state.watches = [...state.watches.filter((w) => w.id !== input.id), watch];
     // A message we sent ourselves is never a reply to wake on.
@@ -457,4 +468,34 @@ export function larkCliRunner(bin: string, env: NodeJS.ProcessEnv, timeoutMs = 6
     child.on("error", (error) => { stderr += String(error); finish(127); });
     child.on("close", (code) => finish(code));
   });
+}
+
+export interface HookText {
+  reminder: (ids: string[], as: string) => string;
+}
+
+/**
+ * PostToolUse hook for Claude Code: after a successful `lark-cli im +messages-send|+messages-reply` run
+ * through the Bash tool, remind the agent that it can be woken by the reply. It never registers
+ * anything itself: whether to wait for an answer (and when to stop) is the agent's call.
+ * Returns the additional context, or null when the call is not a Lark send.
+ */
+export function larkHookContext(input: unknown, watched: ReadonlySet<string>, T: HookText): string | null {
+  const event = input as { tool_name?: unknown; tool_input?: { command?: unknown }; tool_response?: unknown };
+  if (typeof event !== "object" || event === null || event.tool_name !== "Bash") return null;
+  const command = event.tool_input?.command;
+  if (typeof command !== "string" || !command.includes("lark-cli")) return null;
+  if (!/\+messages-(?:send|reply)\b/.test(command) || /--dry-run\b/.test(command)) return null;
+  const response = event.tool_response;
+  // Claude sends { stdout, stderr }, Codex a tool-specific value: read the known text fields, else the whole value.
+  let output = typeof response === "string" ? response
+    : typeof response === "object" && response !== null
+      ? [(response as { stdout?: unknown }).stdout, (response as { output?: unknown }).output].filter((v) => typeof v === "string").join("\n")
+      : "";
+  if (output === "" && response !== undefined) output = JSON.stringify(response).replace(/\\"/g, '"');
+  if (!/"ok"\s*:\s*true/.test(output)) return null;
+  const ids = [...new Set([...output.matchAll(/"message_id"\s*:\s*"(om_[A-Za-z0-9]{1,128})"/g)].map((m) => m[1]!))].filter((id) => !watched.has(id));
+  if (ids.length === 0) return null;
+  const as = /"identity"\s*:\s*"bot"/.test(output) ? "bot" : "user";
+  return T.reminder(ids, as);
 }

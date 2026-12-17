@@ -107,6 +107,9 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   you are woken with the reply when someone answers, also inside a thread. Answer with
   `ocs lark reply -- --message-id om_… --text "…"`; `ocs lark list` / `ocs lark status` show what
   is watched. Polled every 20 s via lark-cli, no Lark app or event subscription needed. macOS/Linux.
+  Sent one with lark-cli / lark-im directly? Decide yourself: a question or a request to confirm, decide
+  or act → `ocs lark watch om_… --as user|bot` (`--once` if one answer settles it); a notification → nothing.
+  Once you have what you needed, `ocs lark unwatch om_…`. Don't wait to be told.
 - Grok Build sessions started with `grok --leader` appear in `ocs who` as
   `grok-<full-session-uuid>`. DM, @mentions, rename and paired LAN replies use
   the same address. Grok's `GROK_SESSION_ID` identifies replies automatically.

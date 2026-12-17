@@ -24,6 +24,33 @@ that `--as user` is added when no `--as` is given and `--format json` is always 
 Needs [lark-cli](https://github.com/larksuite/cli) logged in (`lark-cli auth login`). macOS and Linux.
 Not on Windows yet: lark-cli is a `.cmd` shim there, and cmd.exe would re-parse the message text.
 
+## Deciding when to watch, and when to stop
+
+The agent decides; nobody has to tell it to.
+
+- **Start.** `ocs lark send|reply` watch right away. When an agent sends with lark-cli directly (the
+  lark-im skill does), a reminder after the command asks it to decide: a question, or asking someone
+  to confirm, decide or do something → `ocs lark watch <om_id>`; a notification → nothing. The
+  reminder never registers anything by itself.
+- **Stop.** Every wake ends with `ocs lark unwatch <origin>` for when the agent has what it needed.
+  `--once` (on `send`, `reply`, `watch`) ends the watch after the first reply is handed over, for a
+  question one answer settles. Otherwise a watch ends 24 h after the last reply (at most 7 days).
+
+Where the reminder comes from, per host:
+
+| Host | Reminder after a lark-cli send | Set up |
+|---|---|---|
+| Claude Code | PostToolUse hook, `additionalContext` | `ocs lark hook install` |
+| Codex | same hook in `$CODEX_HOME/hooks.json` | `ocs lark hook install`, then trust it once in `/hooks` |
+| Pi | the ocs Pi extension appends it to the bash tool result | `ocs skill install` |
+| OpenCode, Grok, Hermes, agy | no post-command hook used yet; the ocs skill tells the agent | `ocs skill install` |
+| Cursor | open Cursor chats cannot be woken at all (docs/cursor.md) | — |
+
+`ocs lark hook install` only changes the files of hosts that exist (`~/.claude/settings.json`,
+`$CODEX_HOME/hooks.json`), adds one `PostToolUse` entry with matcher `Bash`, keeps everything else,
+backs the file up first and refuses a file that is not a JSON object. `ocs lark hook uninstall`
+removes only that entry. The hook prints nothing for any other command and never fails the tool call.
+
 ## Why polling, not events
 
 lark-cli can stream events (`lark-cli event consume im.message.receive_v1`), but a Lark app accepts

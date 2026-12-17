@@ -7,12 +7,13 @@ import type { Lang } from "./i18n.ts";
 import { larkMessages } from "./i18n-lark.ts";
 import {
   CHAT_ID_RE, LARK_DEFAULT_INTERVAL_S, LARK_DEFAULT_TTL_MS, LARK_SENDER, MESSAGE_ID_RE, THREAD_ID_RE, larkCliPath, larkCliRunner,
-  larkDir, parseLarkJson, pollOnce, pollerLogPath, pollerPath, readState, registerWatch, removeWatch, settleInflight,
+  larkDir, larkHookContext, parseLarkJson, pollOnce, pollerLogPath, pollerPath, readState, registerWatch, removeWatch, settleInflight,
   type LarkIdentity, type LarkMessage, type LarkRun,
 } from "./lark.ts";
 import { claudeShortId, ownerShortId } from "./names.ts";
 import { selfNameOwner } from "./roster.ts";
 import { acquireLock } from "./store.ts";
+import { installLarkHook, larkHookCommand, larkHookTargets, uninstallLarkHook } from "./lark-hooks.ts";
 
 export const LARK_SPEC = { value: ["to", "for", "as", "interval"], bool: ["json", "wide", "once"], minPos: 1, maxPos: null } as const;
 const OWNER_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,200}$/;
@@ -42,11 +43,12 @@ export async function cmdLark(parsed: Parsed, lang: Lang, env: NodeJS.ProcessEnv
   const rest = parsed.positional.slice(1);
   const flag = (name: string) => { const v = parsed.flags.get(name); return typeof v === "string" ? v : undefined; };
   const allowed: Record<string, string[]> = {
-    send: ["to", "for", "wide"], reply: ["to", "for"], watch: ["to", "for", "as", "wide"], unwatch: [], list: ["json"],
-    start: ["interval"], serve: ["interval", "once"], status: ["json"], stop: [],
+    send: ["to", "for", "wide", "once"], reply: ["to", "for", "once"], watch: ["to", "for", "as", "wide", "once"], unwatch: [], list: ["json"],
+    start: ["interval"], serve: ["interval", "once"], status: ["json"], stop: [], hook: [],
   };
   if (sub === undefined || allowed[sub] === undefined) throw new Error(L.usage);
   for (const key of parsed.flags.keys()) if (!allowed[sub]!.includes(key)) throw new Error(L.usage);
+  if (sub === "hook") return hook(rest, L, env);
   if (process.platform === "win32" && !["list", "status", "unwatch"].includes(sub)) throw new Error(L.windows);
 
   switch (sub) {
@@ -85,7 +87,7 @@ export async function cmdLark(parsed: Parsed, lang: Lang, env: NodeJS.ProcessEnv
     if (!result.ok) throw new Error(L.lookupFailed(id, result.error.message || result.error.type));
     const message = ((result.data.messages as LarkMessage[] | undefined) ?? []).find((m) => m.message_id === id);
     if (message === undefined || typeof message.chat_id !== "string" || !CHAT_ID_RE.test(message.chat_id)) throw new Error(L.lookupFailed(id, "not found"));
-    const watch = registerWatch({ id, chat: message.chat_id, as, owner, ttlMs: ttl, chatWide: parsed.flags.has("wide"),
+    const watch = registerWatch({ id, chat: message.chat_id, as, owner, ttlMs: ttl, chatWide: parsed.flags.has("wide"), once: parsed.flags.has("once"),
       thread: typeof message.thread_id === "string" && THREAD_ID_RE.test(message.thread_id) ? message.thread_id : null,
       position: Number.isFinite(Number(message.message_position)) ? Number(message.message_position) : null }, env);
     console.error(L.watching(watch.id, owner, new Date(watch.expires).toLocaleString()));
@@ -114,9 +116,37 @@ export async function cmdLark(parsed: Parsed, lang: Lang, env: NodeJS.ProcessEnv
   if (!MESSAGE_ID_RE.test(id) || !CHAT_ID_RE.test(chat)) { console.error(L.lookupFailed(id, "lark-cli returned no message_id/chat_id")); process.exitCode = 1; return; }
   // Chat-wide is opt-in: as the user, a direct chat is that person's whole conversation with them.
   const sentAs = parsedResult.identity === "bot" || parsedResult.identity === "user" ? parsedResult.identity : as;
-  const watch = registerWatch({ id, chat, as: sentAs, owner, ttlMs: ttl, chatWide: parsed.flags.has("wide") }, env);
+  const watch = registerWatch({ id, chat, as: sentAs, owner, ttlMs: ttl, chatWide: parsed.flags.has("wide"), once: parsed.flags.has("once") }, env);
   console.error(L.watching(watch.id, owner, new Date(watch.expires).toLocaleString()));
   await reportPoller(L, env);
+}
+
+/** `ocs lark hook` (PostToolUse, stdin JSON) or `hook install|uninstall`. The hook itself never fails the tool call. */
+function hook(rest: string[], L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): void {
+  if (rest.length === 0) {
+    if (process.platform === "win32") return;
+    try {
+      const input = JSON.parse(readFileSync(0, "utf8")) as unknown;
+      const watched = new Set(readState(env).watches.map((w) => w.id));
+      const context = larkHookContext(input, watched, { reminder: L.reminder });
+      if (context !== null) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: context } }));
+    } catch { /* never break the host's tool call */ }
+    return;
+  }
+  const action = rest[0];
+  if (rest.length !== 1 || (action !== "install" && action !== "uninstall")) throw new Error(L.usage);
+  const targets = larkHookTargets(env);
+  if (targets.length === 0) { console.log(L.hookNoHost); return; }
+  let failed = false;
+  for (const target of targets) {
+    const result = action === "install" ? installLarkHook(target.path, larkHookCommand()) : uninstallLarkHook(target.path);
+    if (!result.ok) { failed = true; console.error(L.hookFailed(target.path, result.error)); continue; }
+    if (!result.changed) { console.log(action === "install" ? L.hookPresent(target.path) : L.hookAbsent(target.path)); continue; }
+    console.log(action === "install" ? L.hookInstalled(target.path) : L.hookRemoved(target.path));
+    if (result.backup !== null) console.log(L.hookBackup(result.backup));
+    if (action === "install" && target.host === "codex") console.log(L.codexTrust);
+  }
+  if (failed) process.exitCode = 1;
 }
 
 function resolveOwner(explicit: string | undefined, L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): string {
@@ -293,7 +323,7 @@ async function serve(interval: number, once: boolean, lang: Lang, env: NodeJS.Pr
       try {
         const report = await pollOnce({
           env, run, now: Date.now, log: stamp, selfIds: ids,
-          text: { replied: L.replied, replyHint: L.replyHint, quoted: L.quoted, onlyLark: L.onlyLark },
+          text: { replied: L.replied, replyHint: L.replyHint, quoted: L.quoted, onlyLark: L.onlyLark, stop: L.stop, ended: L.ended },
           deliver: (owner, text) => runDm(owner, text, clean),
           authFailed: async (owners, error) => {
             stamp("auth failure: " + error.type + " " + error.subtype + " " + error.message);
