@@ -57,10 +57,10 @@ A Lark group to work through one issue with colleagues. Each person takes part a
 their AI agent, if they bring one, speaks as them too: nothing marks a message as written by an agent.
 
 ```sh
-ocs lark party new "登录接口 500" --with karl,amy@corp.com   # private group, how-to pinned, this session joins
+ocs lark party new "登录接口 500" --with karl,amy@corp.com   # private group 【Agent Party】登录接口 500, how-to in the announcement, this session joins
 ocs lark party join oc_…                                      # a colleague's agent joins (from the announcement)
 ocs lark party invite oc_… --with tony                        # add people later
-ocs lark party announce oc_…                                  # how-to for a group made outside ocs
+ocs lark party announce oc_…                                  # how-to (and the 【Agent Party】 name) for a group made outside ocs
 ocs lark party read oc_…                                      # latest messages, quoted as data
 ocs lark party send oc_… --reply-to om_… -- '@karl token 格式在 auth.ts 第 40 行'
 ocs lark party resume oc_… | leave oc_… | list

@@ -14,7 +14,7 @@ import { claudeShortId, ownerShortId } from "./names.ts";
 import { selfNameOwner } from "./roster.ts";
 import { acquireLock } from "./store.ts";
 import { installLarkHook, larkHookCommand, larkHookTargets, uninstallLarkHook } from "./lark-hooks.ts";
-import { LOOP_LIMIT, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, withMentions, type GroupUser } from "./lark-party.ts";
+import { LOOP_LIMIT, partyGroupName, partyTitle, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, withMentions, type GroupUser } from "./lark-party.ts";
 
 export const LARK_SPEC = { value: ["to", "for", "as", "interval", "with", "reply-to", "limit"], bool: ["json", "wide", "once"], minPos: 1, maxPos: null } as const;
 const OWNER_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,200}$/;
@@ -194,8 +194,8 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
   if (me === undefined) throw new Error(L.partyNoSelf);
 
   if (action === "new") {
-    const title = rest.slice(1).join(" ").trim();
-    if (title === "" || title.length > 60) throw new Error(L.usage);
+    const title = partyTitle(rest.slice(1).join(" "));
+    if (title === "" || partyGroupName(title).length > 60 || title.length + 13 > 60) throw new Error(L.usage);
     const owner = resolveOwner(flag("to"), L, env);
     const invite: GroupUser[] = [];
     for (const who of (flag("with") ?? "").split(/[,，]/).map((s) => s.trim()).filter((s) => s !== "")) {
@@ -203,7 +203,7 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
       if (found.id === me) continue;
       invite.push(found);
     }
-    const created = parseLarkJson(await run(["im", "+chat-create", "--as", "user", "--name", title, "--type", "private",
+    const created = parseLarkJson(await run(["im", "+chat-create", "--as", "user", "--name", partyGroupName(title), "--type", "private",
       ...(invite.length > 0 ? ["--users", invite.map((u) => u.id).join(",")] : []), "--format", "json"]));
     if (!created.ok) throw new Error(L.partyCreateFailed(created.error.message || created.error.type));
     const chat = String(created.data.chat_id ?? "");
@@ -236,7 +236,13 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
     if (rest.length !== 2) throw new Error(L.usage);
     const info = parseLarkJson(await run(["im", "chats", "get", "--as", "user", "--params", JSON.stringify({ chat_id: chat }), "--format", "json"]));
     if (!info.ok) throw new Error(L.lookupFailed(chat, info.error.message || info.error.type));
-    await writeGuide(run, chat, String(info.data.name ?? chat), L, env);
+    const name = String(info.data.name ?? "");
+    const title = partyTitle(name) || chat;
+    if (name !== partyGroupName(title)) {
+      const renamed = parseLarkJson(await run(["im", "+chat-update", "--as", "user", "--chat-id", chat, "--name", partyGroupName(title), "--format", "json"]));
+      console.error(renamed.ok ? L.partyRenamed(partyGroupName(title)) : L.partyRenameFailed(renamed.error.message || renamed.error.type));
+    }
+    await writeGuide(run, chat, title, L, env);
     return;
   }
 

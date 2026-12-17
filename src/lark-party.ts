@@ -14,6 +14,10 @@ import {
 } from "./lark.ts";
 
 export const LOOP_LIMIT = 10;
+/** Every party group's name starts with this, so people see what the group is. */
+export const PARTY_MARK = "【Agent Party】";
+export const partyGroupName = (title: string) => (title.startsWith(PARTY_MARK) ? title : PARTY_MARK + title).slice(0, 60);
+export const partyTitle = (name: string) => (name.startsWith(PARTY_MARK) ? name.slice(PARTY_MARK.length) : name).trim();
 export const PARTY_IDLE_MS = 7 * 86_400_000;
 const PENDING_MS = 5 * 60_000;
 const KEEP = 2000;

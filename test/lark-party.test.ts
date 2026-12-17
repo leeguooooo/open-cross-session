@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { pollOnce, readState, type LarkMessage, type LarkRun } from "../src/lark.ts";
 import {
-  LOOP_LIMIT, PARTY_IDLE_MS, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, wakesUs, withMentions,
+  PARTY_MARK, partyGroupName, partyTitle, LOOP_LIMIT, PARTY_IDLE_MS, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, wakesUs, withMentions,
   type PartyMember, type PartyPollDeps,
 } from "../src/lark-party.ts";
 import { tempDir, autoCleanupTempDirs } from "./tmp";
@@ -156,4 +156,11 @@ test("membership: one session per group (a later join takes over), ends after 7 
   joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 7, tenant: T1 }, env);
   expect(leaveParty(CHAT, env)?.owner).toBe("claude-aaaa0001");
   expect(leaveParty(CHAT, env)).toBeNull();
+});
+
+test("group names carry the Agent Party mark once; titles drop it", () => {
+  expect(partyGroupName("实物活动联调")).toBe(PARTY_MARK + "实物活动联调");
+  expect(partyGroupName(PARTY_MARK + "实物活动联调")).toBe(PARTY_MARK + "实物活动联调");
+  expect(partyTitle(PARTY_MARK + "实物活动联调")).toBe("实物活动联调");
+  expect(partyGroupName("x".repeat(80)).length).toBe(60);
 });
