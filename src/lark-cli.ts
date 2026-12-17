@@ -16,7 +16,7 @@ import { acquireLock } from "./store.ts";
 import { installLarkHook, larkHookCommand, larkHookTargets, uninstallLarkHook } from "./lark-hooks.ts";
 import { LOOP_LIMIT, partyGroupName, partyTitle, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, withMentions, type GroupUser } from "./lark-party.ts";
 
-export const LARK_SPEC = { value: ["to", "for", "as", "interval", "with", "reply-to", "limit"], bool: ["json", "wide", "once"], minPos: 1, maxPos: null } as const;
+export const LARK_SPEC = { value: ["to", "for", "as", "interval", "with", "reply-to", "limit"], bool: ["json", "wide", "once", "as-is"], minPos: 1, maxPos: null } as const;
 const OWNER_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,200}$/;
 const DURATION_RE = /^(\d{1,4})(m|h|d)$/;
 const UNIT = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
@@ -157,7 +157,7 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
   const action = rest[0];
   const flag = (name: string) => { const v = parsed.flags.get(name); return typeof v === "string" ? v : undefined; };
   const allowed: Record<string, string[]> = {
-    new: ["to", "with"], join: ["to"], announce: [], invite: ["with"], leave: [], send: ["reply-to"], read: ["limit"], resume: [], list: ["json"],
+    new: ["to", "with"], join: ["to"], announce: [], invite: ["with"], leave: [], send: ["reply-to", "as-is"], read: ["limit"], resume: [], list: ["json"],
   };
   if (action === undefined || allowed[action] === undefined) throw new Error(L.usage);
   for (const key of parsed.flags.keys()) if (!allowed[action]!.includes(key)) throw new Error(L.usage);
@@ -291,6 +291,10 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
   const converted = withMentions(body, await groupUsers(run, chat, L));
   if (!converted.ok) throw new Error(L.partyAmbiguous(converted.name, converted.candidates.map((u) => u.name + " " + u.id).join(", ")));
   if (converted.unknown.length > 0) console.error(L.partyUnknownNames(converted.unknown.join(", ")));
+  if (!parsed.flags.has("as-is")) {
+    const slop = await slopHits(body, env);
+    if (slop !== null && slop.length > 0) { console.error(L.partySlop(slop.join("\n"))); process.exitCode = 4; return; }
+  }
   const budget = beginSend(chat, env);
   if (!budget.ok) { console.error(L.partyPaused(budget.count, LOOP_LIMIT, chat)); process.exitCode = 1; return; }
   const content = JSON.stringify({ text: converted.text });
@@ -315,14 +319,24 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
 /** How to take part: the group announcement (one text block per line; the page block id is the chat id).
  * Without the announcement scopes, a pinned message instead. A CJK title gets the Chinese steps. */
 async function writeGuide(run: LarkRun, chat: string, title: string, L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): Promise<void> {
-  const guideText = (/[\u3400-\u9fff]/.test(title) ? larkMessages("zh") : L).partyGuide(title, chat);
+  const guideText = larkMessages("zh").partyGuide(title, chat);
   const existing = parseLarkJson(await run(["api", "GET", "/open-apis/docx/v1/chats/" + chat + "/announcement/blocks", "--as", "user"]));
-  const firstLine = guideText.split("\n")[0]!;
-  if (existing.ok && ((existing.data.items as Array<{ text?: { elements?: Array<{ text_run?: { content?: string } }> } }> | undefined) ?? [])
-    .some((b) => b.text?.elements?.[0]?.text_run?.content === firstLine)) { console.error(L.partyAnnounced); return; }
-  const blocks = guideText.split("\n").map((line) => ({ block_type: 2, text: { elements: [{ text_run: { content: line === "" ? " " : line } }] } }));
-  const announced = parseLarkJson(await run(["api", "POST", "/open-apis/docx/v1/chats/" + chat + "/announcement/blocks/" + chat + "/children",
-    "--as", "user", "--data", JSON.stringify({ children: blocks, index: 0 })]));
+  const firstLine = guideText.split("\n")[0]!.replace(/^## /, "");
+  type Run = { elements?: Array<{ text_run?: { content?: string } }> };
+  if (existing.ok && ((existing.data.items as Array<{ text?: Run; heading2?: Run }> | undefined) ?? [])
+    .some((b) => (b.heading2 ?? b.text)?.elements?.[0]?.text_run?.content === firstLine)) { console.error(L.partyAnnounced); return; }
+  // "## " lines become headings, "· " bullets, "1. " numbered steps; plain text blocks if the rich ones are refused.
+  const block = (line: string, rich: boolean) => {
+    const el = (content: string) => ({ elements: [{ text_run: { content: content === "" ? " " : content } }] });
+    if (rich && line.startsWith("## ")) return { block_type: 4, heading2: el(line.slice(3)) };
+    if (rich && line.startsWith("· ")) return { block_type: 12, bullet: el(line.slice(2)) };
+    if (rich && /^\d+\. /.test(line)) return { block_type: 13, ordered: el(line.replace(/^\d+\. /, "")) };
+    return { block_type: 2, text: el(line) };
+  };
+  const post = async (rich: boolean) => parseLarkJson(await run(["api", "POST", "/open-apis/docx/v1/chats/" + chat + "/announcement/blocks/" + chat + "/children",
+    "--as", "user", "--data", JSON.stringify({ children: guideText.split("\n").map((l) => block(l, rich)), index: 0 })]));
+  let announced = await post(true);
+  if (!announced.ok) announced = await post(false);
   if (announced.ok) console.error(L.partyAnnounced);
   else {
     console.error(L.partyAnnounceFailed(announced.error.message || announced.error.type));
@@ -334,6 +348,31 @@ async function writeGuide(run: LarkRun, chat: string, title: string, L: ReturnTy
       if (!pin.ok) console.error(L.partyPinFailed(pin.error.message || pin.error.type));
     } else console.error(L.partyGuideFailed);
   }
+}
+
+/** The stop-slop-zh checker (github.com/leeguooooo/stop-slop-zh), when installed, on a Chinese message before it goes
+ * to colleagues: AI-sounding wording comes back to the agent to rewrite. null when the checker is absent or fails. */
+export async function slopHits(text: string, env: NodeJS.ProcessEnv): Promise<string[] | null> {
+  if (!/[\u3400-\u9fff]/.test(text)) return null;
+  const bin = env.OCS_STOP_SLOP ?? "stop-slop";
+  if (bin === "off") return null;
+  const path = larkDir(env) + "/slop-" + String(process.pid) + ".txt";
+  try {
+    mkdirSync(larkDir(env), { recursive: true });
+    writeFileSync(path, text);
+    const out = await new Promise<string | null>((resolve) => {
+      let buf = "";
+      const child = spawn(bin, ["detect", path, "--json"], { stdio: ["ignore", "pipe", "ignore"] });
+      const timer = setTimeout(() => { child.kill(); resolve(null); }, 10_000);
+      child.stdout.on("data", (d: Buffer) => { buf += d.toString(); });
+      child.on("error", () => { clearTimeout(timer); resolve(null); });
+      child.on("close", (code) => { clearTimeout(timer); resolve(code === 0 ? buf : null); });
+    });
+    if (out === null) return null;
+    const items = (JSON.parse(out) as { items?: Array<{ level?: string; rule?: string; name?: string; hits?: Array<{ excerpt?: string }> }> }).items ?? [];
+    return items.filter((i) => (i.level === "A" || i.level === "B") && (i.hits?.length ?? 0) > 0)
+      .flatMap((i) => i.hits!.map((h) => "· " + String(i.name) + "：" + String(h.excerpt ?? "").replace(/\s+/g, " ")));
+  } catch { return null; } finally { try { unlinkSync(path); } catch { /* gone */ } }
 }
 
 function endSendRecordMine(id: string, chat: string, env: NodeJS.ProcessEnv): void {

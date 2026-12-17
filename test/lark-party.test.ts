@@ -4,6 +4,7 @@ import {
   PARTY_MARK, partyGroupName, partyTitle, LOOP_LIMIT, PARTY_IDLE_MS, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, wakesUs, withMentions,
   type PartyMember, type PartyPollDeps,
 } from "../src/lark-party.ts";
+import { chmodSync, writeFileSync } from "node:fs";
 import { tempDir, autoCleanupTempDirs } from "./tmp";
 
 autoCleanupTempDirs();
@@ -162,5 +163,19 @@ test("group names carry the Agent Party mark once; titles drop it", () => {
   expect(partyGroupName("实物活动联调")).toBe(PARTY_MARK + "实物活动联调");
   expect(partyGroupName(PARTY_MARK + "实物活动联调")).toBe(PARTY_MARK + "实物活动联调");
   expect(partyTitle(PARTY_MARK + "实物活动联调")).toBe("实物活动联调");
+  expect(partyGroupName(partyTitle("实物活动联调" + PARTY_MARK))).toBe(PARTY_MARK + "实物活动联调");
   expect(partyGroupName("x".repeat(80)).length).toBe(60);
+});
+
+test("stop-slop flags AI wording in Chinese party messages; absent checker or English text passes", async () => {
+  const { slopHits } = await import("../src/lark-cli.ts");
+  const dir = tempDir("ocs-slop-");
+  const bin = dir + "/stop-slop";
+  writeFileSync(bin, "#!/bin/sh\ngrep -q 非常 \"$2\" && echo '{\"items\":[{\"level\":\"A\",\"name\":\"程度副词\",\"hits\":[{\"excerpt\":\"【非常】重要\"}]},{\"level\":\"C\",\"name\":\"句长\",\"hits\":[{\"excerpt\":\"x\"}]}]}' || echo '{\"items\":[]}'\n");
+  chmodSync(bin, 0o755);
+  const env = { ...process.env, OCS_HOME: dir, OCS_STOP_SLOP: bin };
+  expect(await slopHits("这个非常重要", env)).toEqual(["· 程度副词：【非常】重要"]);
+  expect(await slopHits("看了日志，是 token 过期", env)).toEqual([]);
+  expect(await slopHits("this is very important", env)).toBeNull();
+  expect(await slopHits("这个非常重要", { ...env, OCS_STOP_SLOP: dir + "/missing" })).toBeNull();
 });

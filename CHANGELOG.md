@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `ocs lark party`: the group announcement is always in Chinese and explains what an Agent Party group is, why to bring your agent (it answers while you are away), how to join and what happens then, as headings, bullets and numbered steps. `party send` checks Chinese text with stop-slop (github.com/leeguooooo/stop-slop-zh) when it is installed and hands AI-sounding wording back to the agent to rewrite; `--as-is` sends it unchanged.
 - `ocs lark`: once a Lark message is handed to its agent (a reply to a watched message, or a party @-mention or reply), it gets a "Typing" reaction, so the sender sees it is being looked at.
 - `ocs lark party`: one Lark group per issue, where colleagues and their agents debug it together, each as themselves (no AI marker). `new "<issue>" --with <names>` creates the private group, named 【Agent Party】<issue>, with how to join in the announcement; `join`, `invite`, `announce`, `read`, `send`, `resume`, `leave`, `list`. A real Lark @-mention of you or a reply to your message wakes your session; `@name` in `send` becomes a real mention. Loop guard: your agent sends at most 10 messages in a row until you speak in the group. macOS/Linux.
 
