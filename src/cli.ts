@@ -1869,7 +1869,8 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   (not lark-cli: ocs writes how to join into the announcement and binds this session); for a group made
   elsewhere, \`ocs lark party join oc_…\` and \`ocs lark party announce oc_…\`; more people: \`party invite oc_… --with\`.
   You speak there as the user, with no AI marker; write like a colleague typing in chat (Chinese: per
-  stop-slop-zh; \`party send\` refuses wording its checker flags, \`--as-is\` overrides). Woken
+  stop-slop-zh; \`party send\` refuses wording its checker flags, \`--as-is\` overrides). A change you cannot decide
+  alone: \`party send --ask\` the question; the user's 👍 / 👎 on it wakes you with the answer. Woken
   for an @-mention of the user or a reply to them: \`ocs lark party read oc_…\` first, answer with
   \`ocs lark party send oc_… --reply-to om_… -- '<text>'\` (\`@name\` mentions a person), stay silent when it is
   answered or not yours. After 10 sends in a row, stop and ask the user.

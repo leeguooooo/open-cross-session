@@ -16,7 +16,7 @@ import { acquireLock } from "./store.ts";
 import { installLarkHook, larkHookCommand, larkHookTargets, uninstallLarkHook } from "./lark-hooks.ts";
 import { LOOP_LIMIT, partyGroupName, partyTitle, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, withMentions, type GroupUser } from "./lark-party.ts";
 
-export const LARK_SPEC = { value: ["to", "for", "as", "interval", "with", "reply-to", "limit"], bool: ["json", "wide", "once", "as-is"], minPos: 1, maxPos: null } as const;
+export const LARK_SPEC = { value: ["to", "for", "as", "interval", "with", "reply-to", "limit"], bool: ["json", "wide", "once", "as-is", "ask"], minPos: 1, maxPos: null } as const;
 const OWNER_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,200}$/;
 const DURATION_RE = /^(\d{1,4})(m|h|d)$/;
 const UNIT = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
@@ -46,7 +46,7 @@ export async function cmdLark(parsed: Parsed, lang: Lang, env: NodeJS.ProcessEnv
   const allowed: Record<string, string[]> = {
     send: ["to", "for", "wide", "once"], reply: ["to", "for", "once"], watch: ["to", "for", "as", "wide", "once"], unwatch: [], list: ["json"],
     start: ["interval"], serve: ["interval", "once"], status: ["json"], stop: [], hook: [],
-    party: ["to", "with", "reply-to", "limit", "json"],
+    party: ["to", "with", "reply-to", "limit", "json", "as-is", "ask"],
   };
   if (sub === undefined || allowed[sub] === undefined) throw new Error(L.usage);
   for (const key of parsed.flags.keys()) if (!allowed[sub]!.includes(key)) throw new Error(L.usage);
@@ -157,7 +157,7 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
   const action = rest[0];
   const flag = (name: string) => { const v = parsed.flags.get(name); return typeof v === "string" ? v : undefined; };
   const allowed: Record<string, string[]> = {
-    new: ["to", "with"], join: ["to"], announce: [], invite: ["with"], leave: [], send: ["reply-to", "as-is"], read: ["limit"], resume: [], list: ["json"],
+    new: ["to", "with"], join: ["to"], announce: [], invite: ["with"], leave: [], send: ["reply-to", "as-is", "ask"], read: ["limit"], resume: [], list: ["json"],
   };
   if (action === undefined || allowed[action] === undefined) throw new Error(L.usage);
   for (const key of parsed.flags.keys()) if (!allowed[action]!.includes(key)) throw new Error(L.usage);
@@ -307,6 +307,13 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
   if (result.ok && MESSAGE_ID_RE.test(id)) {
     endSend(chat, { id }, env);
     console.log(L.partySent(id, converted.mentioned.map((u) => u.name).join(", ")));
+    if (parsed.flags.has("ask")) {
+      const owner = party(readState(env)).members.find((m) => m.chat === chat)?.owner;
+      if (owner !== undefined) {
+        updateState(env, (state) => { const p = party(state); p.asks = [...p.asks.filter((a) => a.id !== id), { chat, id, owner, at: Date.now(), text: body }].slice(-50); });
+        console.log(L.partyAsked(id));
+      }
+    }
     await reportPoller(L, env);
     return;
   }
@@ -337,8 +344,22 @@ async function writeGuide(run: LarkRun, chat: string, title: string, L: ReturnTy
     "--as", "user", "--data", JSON.stringify({ children: guideText.split("\n").map((l) => block(l, rich)), index: 0 })]));
   let announced = await post(true);
   if (!announced.ok) announced = await post(false);
-  if (announced.ok) console.error(L.partyAnnounced);
-  else {
+  if (announced.ok) {
+    console.error(L.partyAnnounced);
+    // Tell the group, and keep it at the top: the announcement itself when allowed, else this message pinned.
+    const top = parseLarkJson(await run(["api", "POST", "/open-apis/im/v1/chats/" + chat + "/top_notice/put_top_notice", "--as", "user",
+      "--data", JSON.stringify({ chat_top_notice: [{ action_type: "2" }] })]));
+    const notice = parseLarkJson(await run(["im", "+messages-send", "--as", "user", "--chat-id", chat, "--msg-type", "text",
+      "--content", JSON.stringify({ text: larkMessages("zh").partyNotice }), "--format", "json"]));
+    if (notice.ok && MESSAGE_ID_RE.test(String(notice.data.message_id ?? ""))) {
+      const id = String(notice.data.message_id);
+      endSendRecordMine(id, chat, env);
+      if (!top.ok) {
+        const pin = parseLarkJson(await run(["im", "pins", "create", "--as", "user", "--data", JSON.stringify({ message_id: id }), "--format", "json"]));
+        if (!pin.ok) console.error(L.partyPinFailed(pin.error.message || pin.error.type));
+      }
+    }
+  } else {
     console.error(L.partyAnnounceFailed(announced.error.message || announced.error.type));
     const guide = parseLarkJson(await run(["im", "+messages-send", "--as", "user", "--chat-id", chat, "--msg-type", "text", "--content", JSON.stringify({ text: guideText }), "--format", "json"]));
     if (guide.ok && MESSAGE_ID_RE.test(String(guide.data.message_id ?? ""))) {
@@ -599,7 +620,7 @@ async function serve(interval: number, once: boolean, lang: Lang, env: NodeJS.Pr
         });
         const partyReport = await pollParty({
           env, run, now: Date.now, log: stamp, selfUser: ids.user, react: (id) => react(id, "user"),
-          text: { mentioned: L.partyMentioned, replied: L.partyReplied, readFirst: L.partyReadFirst, answer: L.partyAnswer, silent: L.partySilent, only: L.partyOnly, quoted: L.quoted },
+          text: { mentioned: L.partyMentioned, replied: L.partyReplied, readFirst: L.partyReadFirst, answer: L.partyAnswer, silent: L.partySilent, only: L.partyOnly, quoted: L.quoted, decided: L.partyDecided },
           deliver: (owner, text) => runDm(owner, text, clean),
           onError: async (error) => {
             if (!isAuthError(error)) return;

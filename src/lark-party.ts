@@ -48,10 +48,25 @@ export interface PartyState {
   sent: string[];
   /** Ids of our own messages (agent or typed): a reply to one is a reply to us. */
   mine: string[];
+  /** Questions the agent left for the user to decide with a reaction (👍 yes, 👎 no). */
+  asks: PartyAsk[];
+}
+
+export interface PartyAsk { chat: string; id: string; owner: string; at: number; text: string }
+export const ASK_TTL_MS = 3 * 86_400_000;
+const YES = new Set(["THUMBSUP", "OK", "DONE", "CheckMark"]);
+const NO = new Set(["ThumbsDown", "No", "CrossMark"]);
+
+/** The user's own reaction on an ask: yes, no, or null (none, or both kinds). Other people's reactions do not count. */
+export function verdict(reactions: Array<{ emoji?: string; by?: string }>, self: string): "yes" | "no" | null {
+  const mine = reactions.filter((r) => r.by === self).map((r) => r.emoji ?? "");
+  const yes = mine.some((e) => YES.has(e));
+  const no = mine.some((e) => NO.has(e));
+  return yes === no ? null : yes ? "yes" : "no";
 }
 
 export function emptyParty(): PartyState {
-  return { members: [], cursors: {}, polled: {}, sends: {}, pending: {}, sent: [], mine: [] };
+  return { members: [], cursors: {}, polled: {}, sends: {}, pending: {}, sent: [], mine: [], asks: [] };
 }
 
 export function party(state: LarkState): PartyState {
@@ -59,6 +74,8 @@ export function party(state: LarkState): PartyState {
   const p = { ...emptyParty(), ...(holder.party ?? {}) } as PartyState;
   p.members = (Array.isArray(p.members) ? p.members : []).filter((m) => typeof m === "object" && m !== null &&
     typeof m.chat === "string" && CHAT_ID_RE.test(m.chat) && typeof m.owner === "string" && typeof m.active === "number");
+  p.asks = (Array.isArray(p.asks) ? p.asks : []).filter((a) => typeof a === "object" && a !== null && typeof a.chat === "string" &&
+    typeof a.id === "string" && typeof a.owner === "string" && typeof a.at === "number" && typeof a.text === "string");
   holder.party = p;
   return p;
 }
@@ -91,6 +108,8 @@ export interface PartyNoteText {
   silent: string;
   only: string;
   quoted: string;
+  /** Header of the wake for a decided ask. */
+  decided?: (yes: boolean, chat: string, id: string) => string;
 }
 
 /** Text with Lark mentions written back as @name. */
@@ -190,7 +209,49 @@ export async function pollParty(deps: PartyPollDeps): Promise<PartyReport> {
       if (complete && p.cursors[chat] !== undefined) p.polled[chat] = Math.max(p.polled[chat] ?? 0, partial ? lastRead : listedAt);
     });
   }
+  await pollAsks(deps, self, report);
   return report;
+}
+
+/** Asks: the user's 👍 / 👎 on the question wakes the agent that asked. Dropped after 3 days. */
+async function pollAsks(deps: PartyPollDeps, self: string, report: PartyReport): Promise<void> {
+  const { env, now } = deps;
+  const old = updateState(env, (state) => {
+    const p = party(state);
+    const gone = p.asks.filter((a) => now() - a.at > ASK_TTL_MS);
+    p.asks = p.asks.filter((a) => !gone.includes(a));
+    return gone;
+  });
+  for (const a of old) deps.log("party: no decision on " + a.id + " after 3 days; dropped");
+  for (const ask of party(readState(env)).asks.slice(0, 20)) {
+    const parsed = parseLarkJson(await deps.run(["im", "reactions", "list", "--as", "user", "--params", JSON.stringify({ message_id: ask.id, page_size: 50 }), "--format", "json"]));
+    if (!parsed.ok) { report.errors.push(parsed.error.type + ": " + parsed.error.message); continue; }
+    const items = (parsed.data.items as Array<{ reaction_type?: { emoji_type?: string }; operator?: { operator_id?: string } }> | undefined) ?? [];
+    const v = verdict(items.map((i) => ({ emoji: i.reaction_type?.emoji_type, by: i.operator?.operator_id })), self);
+    if (v === null || deps.text.decided === undefined) continue;
+    const note = [deps.text.decided(v === "yes", ask.chat, ask.id), "", deps.text.quoted, ...ask.text.split("\n").map((l) => "> " + l)].join("\n");
+    const key = "a:" + ask.id;
+    const go = updateState(env, (state) => {
+      if (state.handled.includes(key) || state.inflight.includes(key)) return false;
+      state.inflight.push(key);
+      return true;
+    });
+    if (!go) continue;
+    const code = await deps.deliver(ask.owner, note);
+    const retry = code === null || code === 1;
+    const done = updateState(env, (state) => {
+      state.inflight = state.inflight.filter((x) => x !== key);
+      const attempts = retry ? (state.attempts[key] ?? 0) + 1 : MAX_ATTEMPTS;
+      if (retry && attempts < MAX_ATTEMPTS) { state.attempts[key] = attempts; return false; }
+      delete state.attempts[key];
+      state.handled.push(key);
+      const p = party(state);
+      p.asks = p.asks.filter((a) => a.id !== ask.id);
+      return true;
+    });
+    if (!retry) { report.delivered++; deps.log("party: woke " + ask.owner + " with your " + (v === "yes" ? "yes" : "no") + " on " + ask.id); }
+    else { report.failed++; deps.log("party: " + (done ? "gave up on" : "will retry") + " decision " + ask.id); }
+  }
 }
 
 /** Same rules as watches: in flight before the dm, only exit 1 / no spawn retried, never resent. */

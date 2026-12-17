@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { pollOnce, readState, type LarkMessage, type LarkRun } from "../src/lark.ts";
+import { pollOnce, readState, updateState, type LarkMessage, type LarkRun } from "../src/lark.ts";
 import {
-  PARTY_MARK, partyGroupName, partyTitle, LOOP_LIMIT, PARTY_IDLE_MS, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, wakesUs, withMentions,
+  verdict, ASK_TTL_MS, PARTY_MARK, partyGroupName, partyTitle, LOOP_LIMIT, PARTY_IDLE_MS, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, wakesUs, withMentions,
   type PartyMember, type PartyPollDeps,
 } from "../src/lark-party.ts";
 import { chmodSync, writeFileSync } from "node:fs";
@@ -179,3 +179,44 @@ test("stop-slop flags AI wording in Chinese party messages; absent checker or En
   expect(await slopHits("this is very important", env)).toBeNull();
   expect(await slopHits("这个非常重要", { ...env, OCS_STOP_SLOP: dir + "/missing" })).toBeNull();
 });
+
+test("asks: only the user's own 👍 / 👎 decides; a decision wakes the asker once and the ask is gone", async () => {
+  expect(verdict([{ emoji: "THUMBSUP", by: KARL }], LEO)).toBeNull();
+  expect(verdict([{ emoji: "Typing", by: LEO }], LEO)).toBeNull();
+  expect(verdict([{ emoji: "THUMBSUP", by: LEO }, { emoji: "ThumbsDown", by: LEO }], LEO)).toBeNull();
+  expect(verdict([{ emoji: "OK", by: LEO }, { emoji: "ThumbsDown", by: KARL }], LEO)).toBe("yes");
+  expect(verdict([{ emoji: "ThumbsDown", by: LEO }], LEO)).toBe("no");
+
+  const env = { OCS_HOME: tempDir("ocs-ask-") };
+  let reactions: Array<{ reaction_type: { emoji_type: string }; operator: { operator_id: string } }> = [];
+  const run: LarkRun = async (args) => {
+    const out = args[1] === "reactions" ? { ok: true, data: { items: reactions } } : { ok: true, data: { messages: [] } };
+    return { code: 0, stdout: JSON.stringify(out), stderr: "" };
+  };
+  const woken: Array<{ owner: string; text: string }> = [];
+  let clock = 1_000_000;
+  const deps: PartyPollDeps = {
+    env, run, now: () => clock, log: () => {}, selfUser: LEO,
+    text: { ...text, decided: (yes, chat, id) => (yes ? "YES " : "NO ") + chat + " " + id },
+    deliver: async (owner, note) => { woken.push({ owner, text: note }); return 0; },
+  };
+  updateStateForTest(env, [{ chat: CHAT, id: "om_ask000001", owner: "claude-a", at: clock, text: "要不要改 X？" }, { chat: CHAT, id: "om_ask000002", owner: "claude-a", at: clock, text: "old" }]);
+  reactions = [{ reaction_type: { emoji_type: "THUMBSUP" }, operator: { operator_id: KARL } }];
+  await pollParty(deps);
+  expect(woken).toEqual([]);
+  reactions = [{ reaction_type: { emoji_type: "THUMBSUP" }, operator: { operator_id: LEO } }];
+  await pollParty(deps);
+  await pollParty(deps);
+  expect(woken.map((w) => w.text.split("\n")[0])).toEqual(["YES " + CHAT + " om_ask000001", "YES " + CHAT + " om_ask000002"]);
+  expect(woken[0]!.text).toContain("> 要不要改 X？");
+  expect(party(readState(env)).asks).toEqual([]);
+  updateStateForTest(env, [{ chat: CHAT, id: "om_ask000003", owner: "claude-a", at: clock, text: "q" }]);
+  clock += ASK_TTL_MS + 1;
+  await pollParty(deps);
+  expect(party(readState(env)).asks).toEqual([]);
+  expect(woken.length).toBe(2);
+});
+
+function updateStateForTest(env: NodeJS.ProcessEnv, asks: Array<{ chat: string; id: string; owner: string; at: number; text: string }>) {
+  updateState(env, (s) => { party(s).asks = asks; });
+}

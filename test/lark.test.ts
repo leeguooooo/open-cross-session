@@ -324,3 +324,11 @@ test("a reply that was handed over gets one reaction; a retried one not yet", as
   await pollOnce(deps);
   expect(reacted).toEqual(["om_reply0001:user"]);
 });
+
+test("system messages in a watched group (rename, pinned announcement) wake nobody (#116)", async () => {
+  const { env, fake, deps, woken } = setup();
+  registerWatch({ id: ORIGIN, chat: CHAT, as: "user", owner: OWNER, ttlMs: 3_600_000, chatWide: true, position: 10 }, env, 1_000_000);
+  fake.chat = [{ ...msg("om_sys000001", 11), msg_type: "system", sender: { id: "", sender_type: "" } as never }, msg("om_user00001", 12)];
+  await pollOnce(deps);
+  expect(woken.map((w) => w.text.includes("om_sys000001"))).toEqual([false]);
+});

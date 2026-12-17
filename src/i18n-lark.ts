@@ -3,7 +3,7 @@ const en = {
   usage: "usage: ocs lark send|reply [--to <address>] [--for <30m|8h|7d>] [--wide] [--once] -- <lark-cli im +messages-send|+messages-reply flags>\n" +
     "       ocs lark watch <om_id> [--to <address>] [--for <dur>] [--as user|bot] [--wide] [--once] | unwatch <om_id> | list [--json]\n" +
     "       ocs lark start|serve [--interval <seconds>] [--once] | status [--json] | stop | hook [install|uninstall]\n" +
-    "       ocs lark party new <title> [--with <name|mail|ou_id>,…] | join <oc_chat> [--to <address>] | invite <oc_chat> --with <names> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] -- <text>|- | read <oc_chat> [--limit <n>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
+    "       ocs lark party new <title> [--with <name|mail|ou_id>,…] | join <oc_chat> [--to <address>] | invite <oc_chat> --with <names> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] [--ask] [--as-is] -- <text>|- | read <oc_chat> [--limit <n>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
   windows: "ocs lark is not supported on Windows yet (lark-cli is a .cmd shim there and would re-parse message text)",
   noCli: "lark-cli not found (set OCS_LARK_CLI or install it: npm i -g @larksuite/cli)",
   noOwner: "cannot tell which agent session this is; run inside an agent session or pass --to <address>",
@@ -54,6 +54,9 @@ const en = {
   partyCreateFailed: (detail: string) => "ocs lark: could not create the group: " + detail,
   partyGuideFailed: "ocs lark: the group is created, but posting the how-to message failed",
   partyAnnounced: "ocs lark: how to join is in the group announcement",
+  partyNotice: "Group announcement is up: what this Agent Party group is for and how to bring your own agent in.",
+  partyAsked: (id: string) => "ocs lark: waiting for the user's 👍 (yes) or 👎 (no) on " + id + " in Lark; the answer wakes this session. Tell the user so.",
+  partyDecided: (yes: boolean, chat: string, id: string) => "[ocs lark party] The user reacted " + (yes ? "👍 (yes)" : "👎 (no)") + " to your question " + id + " in " + chat + ". Act on it; to tell the group: ocs lark party send " + chat + " --reply-to " + id + " -- '…'",
   partySlop: (hits: string) => "ocs lark: not sent, this reads as AI-written (stop-slop). Rewrite it the way you would type in a chat and send again; --as-is sends it unchanged.\n" + hits,
   partyRenamed: (name: string) => "ocs lark: group renamed to " + name,
   partyRenameFailed: (detail: string) => "ocs lark: could not rename the group: " + detail,
@@ -106,7 +109,7 @@ const zh: typeof en = {
   usage: "用法: ocs lark send|reply [--to <地址>] [--for <30m|8h|7d>] [--wide] [--once] -- <lark-cli im +messages-send|+messages-reply 的参数>\n" +
     "      ocs lark watch <om_id> [--to <地址>] [--for <时长>] [--as user|bot] [--wide] [--once] | unwatch <om_id> | list [--json]\n" +
     "      ocs lark start|serve [--interval <秒>] [--once] | status [--json] | stop | hook [install|uninstall]\n" +
-    "      ocs lark party new <标题> [--with <名字|邮箱|ou_id>,…] | join <oc_chat> [--to <地址>] | invite <oc_chat> --with <名字> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] -- <正文>|- | read <oc_chat> [--limit <条数>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
+    "      ocs lark party new <标题> [--with <名字|邮箱|ou_id>,…] | join <oc_chat> [--to <地址>] | invite <oc_chat> --with <名字> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] [--ask] [--as-is] -- <正文>|- | read <oc_chat> [--limit <条数>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
   windows: "ocs lark 暂不支持 Windows（那里的 lark-cli 是 .cmd 包装，会重新解析消息正文）",
   noCli: "找不到 lark-cli（设置 OCS_LARK_CLI，或安装：npm i -g @larksuite/cli）",
   noOwner: "认不出当前是哪个 agent 会话；请在 agent 会话里运行，或用 --to <地址> 指定",
@@ -157,6 +160,9 @@ const zh: typeof en = {
   partyCreateFailed: (detail) => "ocs lark: 建群失败：" + detail,
   partyGuideFailed: "ocs lark: 群已建好，但发送使用说明失败",
   partyAnnounced: "ocs lark: 使用和加入方式已写进群公告",
+  partyNotice: "群公告写好了：这个群是做什么的，怎么把自己的 agent 接进来，大家看一下。",
+  partyAsked: (id) => "ocs lark: 等用户在飞书里对 " + id + " 点 👍（同意）或 👎（不同意），结果会叫醒这个会话。跟用户说一声。",
+  partyDecided: (yes, chat, id) => "[ocs lark party] 用户对你在 " + chat + " 的提问 " + id + " 点了 " + (yes ? "👍（同意）" : "👎（不同意）") + "。照这个去做；要告诉群里：ocs lark party send " + chat + " --reply-to " + id + " -- '…'",
   partySlop: (hits) => "ocs lark: 没发出去，这条读着像 AI 写的（stop-slop）。按平时聊天的说法改完再发；确定原样发就加 --as-is。\n" + hits,
   partyRenamed: (name) => "ocs lark: 群名已改为 " + name,
   partyRenameFailed: (detail) => "ocs lark: 改群名失败：" + detail,

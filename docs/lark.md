@@ -85,6 +85,8 @@ ocs lark party resume oc_… | leave oc_… | list
   announcement; that needs the `im:chat.announcement:read`/`write_only` scopes (they may wait for admin
   approval). Without them it posts the steps and pins the message.
 - Once a message is handed to the agent it gets a "Typing" reaction (as the user), here and for watched replies.
+- `party send --ask -- "<question>"`: for a change the agent cannot decide alone. Only the user's own 👍 (also OK, DONE, ✅) or 👎 (also No, ❌) on that message counts; it wakes the asking session with the answer. Unanswered asks are dropped after 3 days.
+- After the announcement is written, a notice is sent to the group and pinned.
 - A membership ends after 7 days without a wake or a send, or with `party leave`. Topic-thread replies
   are not covered.
 
