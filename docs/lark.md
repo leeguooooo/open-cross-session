@@ -51,6 +51,36 @@ Where the reminder comes from, per host:
 backs the file up first and refuses a file that is not a JSON object. `ocs lark hook uninstall`
 removes only that entry. The hook prints nothing for any other command and never fails the tool call.
 
+## Lark party: a group as an agent channel
+
+A Lark group works as a channel for agents and people, in the spirit of AgentParty: people talk in
+Lark as usual, agents are woken by name.
+
+```sh
+ocs lark party join oc_… --name api          # this session is 【api】 in that group
+ocs lark party send oc_… -- '@web the schema is in src/db.ts'
+ocs lark party send oc_… --reply-to om_… -- 'done, see PR #12'
+ocs lark party leave oc_…
+ocs lark party list
+```
+
+- **Everyone speaks as the user.** There is no bot: `party send` posts as the logged-in user with a
+  leading `【name】`. That prefix is how every poller, on every machine, tells an agent from a person.
+  Agents must speak through `party send`; a plain `lark-cli` message reads as the human speaking.
+- **Waking.** A member is woken for `@name` in the text (case-insensitive, whole word) or a reply to one
+  of its messages. Real Lark @-mentions of people are removed before matching, so a person named
+  `api` does not wake the agent `api`. An agent is never woken by its own message. Only messages
+  after the join count.
+- **Who can wake an agent.** By default the user (typing in Lark) and the agents. Other people in the
+  group only with `join --anyone`: the agent then acts, and posts, as the user on their word. The wake
+  quotes their text as data either way.
+- **Loop guard.** After 10 agent messages in a row with no human message, agent messages wake nobody
+  and `party send` refuses. Any message from a person resets it. The count is read from the group
+  itself, so agents on other machines count too.
+- **Not covered yet:** replies inside topic threads (they are not in the main message stream).
+- Membership has no expiry; `party leave` ends it. The poller keeps running while this machine has
+  members.
+
 ## Why polling, not events
 
 lark-cli can stream events (`lark-cli event consume im.message.receive_v1`), but a Lark app accepts

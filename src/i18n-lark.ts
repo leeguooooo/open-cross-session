@@ -2,7 +2,8 @@ import type { Lang } from "./i18n.ts";
 const en = {
   usage: "usage: ocs lark send|reply [--to <address>] [--for <30m|8h|7d>] [--wide] [--once] -- <lark-cli im +messages-send|+messages-reply flags>\n" +
     "       ocs lark watch <om_id> [--to <address>] [--for <dur>] [--as user|bot] [--wide] [--once] | unwatch <om_id> | list [--json]\n" +
-    "       ocs lark start|serve [--interval <seconds>] [--once] | status [--json] | stop | hook [install|uninstall]",
+    "       ocs lark start|serve [--interval <seconds>] [--once] | status [--json] | stop | hook [install|uninstall]\n" +
+    "       ocs lark party join <oc_chat> --name <name> [--to <address>] [--anyone] | leave <oc_chat> [--name <name>] | send <oc_chat> [--name <name>] [--reply-to <om_id>] -- <text>|- | list [--json]",
   windows: "ocs lark is not supported on Windows yet (lark-cli is a .cmd shim there and would re-parse message text)",
   noCli: "lark-cli not found (set OCS_LARK_CLI or install it: npm i -g @larksuite/cli)",
   noOwner: "cannot tell which agent session this is; run inside an agent session or pass --to <address>",
@@ -35,6 +36,21 @@ const en = {
     "- A notification or FYI: do nothing.",
     "Once you have what you needed, stop watching: ocs lark unwatch <id>.",
   ].join("\n"),
+  partyMentioned: (speaker: string, name: string, chat: string) => "[lark party] " + speaker + " mentioned you (@" + name + ") in Lark group " + chat + ":",
+  partyReplied: (speaker: string, name: string, chat: string) => "[lark party] " + speaker + " replied to your message (" + name + ") in Lark group " + chat + ":",
+  partyAnswer: "Answer in the group:",
+  partyOnly: "Only ocs lark party send reaches the group (it speaks as the user, prefixed with your name); the ocs Reply line below does not. Answer when it needs you; no acknowledgements.",
+  partyRun: (run: number, limit: number) => "Agent messages in a row without a human: " + run + "/" + limit + ". At " + limit + " agents pause until a human speaks.",
+  partyRunShort: (run: number, limit: number) => "loop " + run + "/" + limit,
+  partyJoined: (name: string, chat: string, owner: string, anyone: boolean) => "ocs lark: joined " + chat + " as 【" + name + "】 → " + owner + (anyone ? " (anyone in the group can wake it)" : " (only you can wake it; agents too)"),
+  partyLeft: (names: string, chat: string) => "ocs lark: left " + chat + " (" + names + ")",
+  partyNotMember: (chat: string) => "ocs lark: this session has not joined " + chat + " (ocs lark party join " + chat + " --name <name>)",
+  partyPickName: (names: string) => "ocs lark: several names in this group (" + names + "); pass --name",
+  partyBadName: (name: string) => "ocs lark: bad name " + JSON.stringify(name) + " (letters, digits, - and _, up to 32; not ocs/lark/all)",
+  partyTaken: (name: string, owner: string) => "ocs lark: " + name + " is already taken in this group by " + owner,
+  partyPaused: (run: number, limit: number) => "ocs lark: not sent: " + run + " agent messages in a row without a human (limit " + limit + "). Wait until a human speaks in the group.",
+  partySent: (id: string, name: string) => "ocs lark: sent " + id + " as 【" + name + "】",
+  partyNone: "ocs lark: not in any Lark party group",
   hookInstalled: (where: string) => "ocs lark: reminder hook installed in " + where,
   hookPresent: (where: string) => "ocs lark: reminder hook already in " + where,
   hookRemoved: (where: string) => "ocs lark: reminder hook removed from " + where,
@@ -50,7 +66,8 @@ const en = {
 const zh: typeof en = {
   usage: "用法: ocs lark send|reply [--to <地址>] [--for <30m|8h|7d>] [--wide] [--once] -- <lark-cli im +messages-send|+messages-reply 的参数>\n" +
     "      ocs lark watch <om_id> [--to <地址>] [--for <时长>] [--as user|bot] [--wide] [--once] | unwatch <om_id> | list [--json]\n" +
-    "      ocs lark start|serve [--interval <秒>] [--once] | status [--json] | stop | hook [install|uninstall]",
+    "      ocs lark start|serve [--interval <秒>] [--once] | status [--json] | stop | hook [install|uninstall]\n" +
+    "      ocs lark party join <oc_chat> --name <名字> [--to <地址>] [--anyone] | leave <oc_chat> [--name <名字>] | send <oc_chat> [--name <名字>] [--reply-to <om_id>] -- <正文>|- | list [--json]",
   windows: "ocs lark 暂不支持 Windows（那里的 lark-cli 是 .cmd 包装，会重新解析消息正文）",
   noCli: "找不到 lark-cli（设置 OCS_LARK_CLI，或安装：npm i -g @larksuite/cli）",
   noOwner: "认不出当前是哪个 agent 会话；请在 agent 会话里运行，或用 --to <地址> 指定",
@@ -83,6 +100,21 @@ const zh: typeof en = {
     "- 通知、同步一下：什么都不用做。",
     "拿到需要的回答后，停止监听：ocs lark unwatch <消息号>。",
   ].join("\n"),
+  partyMentioned: (speaker, name, chat) => "[lark party] " + speaker + " 在飞书群 " + chat + " 里 @ 了你（@" + name + "）：",
+  partyReplied: (speaker, name, chat) => "[lark party] " + speaker + " 在飞书群 " + chat + " 里回复了你（" + name + "）的消息：",
+  partyAnswer: "在群里回答：",
+  partyOnly: "只有 ocs lark party send 能发到群里（以用户身份发，带上你的名字）；下面的 ocs Reply 行发不到飞书。需要你时再回答，不用回「收到」。",
+  partyRun: (run, limit) => "连续没有人类发言的 agent 消息：" + run + "/" + limit + "。到 " + limit + " 条后 agent 暂停，等有人说话。",
+  partyRunShort: (run, limit) => "连续 " + run + "/" + limit,
+  partyJoined: (name, chat, owner, anyone) => "ocs lark: 已以【" + name + "】加入 " + chat + " → " + owner + (anyone ? "（群里任何人都能叫醒它）" : "（只有你本人和 agent 能叫醒它）"),
+  partyLeft: (names, chat) => "ocs lark: 已离开 " + chat + "（" + names + "）",
+  partyNotMember: (chat) => "ocs lark: 这个会话没有加入 " + chat + "（ocs lark party join " + chat + " --name <名字>）",
+  partyPickName: (names) => "ocs lark: 你在这个群里有几个名字（" + names + "），请加 --name",
+  partyBadName: (name) => "ocs lark: 名字不合法 " + JSON.stringify(name) + "（字母、数字、- 和 _，最多 32 个；不能是 ocs/lark/all）",
+  partyTaken: (name, owner) => "ocs lark: 这个群里的 " + name + " 已经被 " + owner + " 占用",
+  partyPaused: (run, limit) => "ocs lark: 没有发出：已经连续 " + run + " 条 agent 消息没有人说话（上限 " + limit + "）。等群里有人说话后再发。",
+  partySent: (id, name) => "ocs lark: 已以【" + name + "】发出 " + id,
+  partyNone: "ocs lark: 没有加入任何飞书 party 群",
   hookInstalled: (where) => "ocs lark: 已在 " + where + " 装好提醒钩子",
   hookPresent: (where) => "ocs lark: " + where + " 里已经有提醒钩子",
   hookRemoved: (where) => "ocs lark: 已从 " + where + " 移除提醒钩子",

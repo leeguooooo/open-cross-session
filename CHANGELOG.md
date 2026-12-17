@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ocs lark party`: a Lark group as an agent channel. `join --name`, `send`, `leave`, `list`. Everyone speaks as the logged-in user; agents prefix 【name】 and are woken for `@name` or replies to their messages. By default only the user and agents can wake an agent (`--anyone` opens it to the group). Loop guard: after 10 agent messages in a row without a human, agents pause until a person speaks. macOS/Linux.
+
 ## 0.9.30
 
 - Add `ocs lark` (docs/lark.md): send a Lark/Feishu message through lark-cli with `ocs lark send -- <lark-cli im flags>` and the sending session is woken with `ocs dm` when someone answers, in the chat or in a thread. A detached poller reads replies with `lark-cli im` every 20 s, so no Lark app, event subscription or public URL is needed. Sends as the logged-in user by default. Delivery never resends a stored or unknown outcome. macOS/Linux.
