@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { readState, registerWatch, routeChatMessage, pollOnce, settleInflight, updateState, parseLarkJson, larkNote, isAuthError, larkTime, larkHookContext,
+  isExternalChatError, EXTERNAL_CHAT_CODES,
   type LarkMessage, type LarkRun, type LarkWatch, type PollDeps } from "../src/lark.ts";
 import { isReservedOcsName } from "../src/names.ts";
 import { installLarkHook, uninstallLarkHook } from "../src/lark-hooks.ts";
@@ -331,4 +332,19 @@ test("system messages in a watched group (rename, pinned announcement) wake nobo
   fake.chat = [{ ...msg("om_sys000001", 11), msg_type: "system", sender: { id: "", sender_type: "" } as never }, msg("om_user00001", 12)];
   await pollOnce(deps);
   expect(woken.map((w) => w.text.includes("om_sys000001"))).toEqual([false]);
+});
+
+test("parseLarkJson keeps error.code, and isExternalChatError spots external-target refusals", () => {
+  const err = (code: number) => ({ code: 1, stdout: "", stderr: JSON.stringify({ ok: false, error: { type: "authorization", subtype: "user_unauthorized", code, message: "denied" } }) });
+  for (const code of EXTERNAL_CHAT_CODES) {
+    const parsed = parseLarkJson(err(code));
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok === false) expect(parsed.error.code).toBe(code);
+    expect(isExternalChatError(parsed)).toBe(true);
+  }
+  // a non-external error (e.g. missing scope) must not trigger the fallback
+  const other = parseLarkJson(err(99991679));
+  expect(isExternalChatError(other)).toBe(false);
+  // a success is never an external error
+  expect(isExternalChatError(parseLarkJson({ code: 0, stdout: JSON.stringify({ ok: true, data: { message_id: "om_x" } }), stderr: "" }))).toBe(false);
 });
