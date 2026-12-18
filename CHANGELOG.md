@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Agent party moves into its own directory, `src/party/` (commands, state, strings), with tests in `test/party/` and docs in docs/party.md. Core ocs reaches it only through `ocs lark`'s command layer; a test keeps that boundary. No behaviour change.
+
 ## 0.9.34
 
 - README (English and Chinese) cut to about 100 lines: what ocs is, install, use, what it can wake, Lark, other computers. The full reference moved unchanged to docs/usage.md and docs/usage.zh-CN.md; the Chinese guide gains the Lark section.

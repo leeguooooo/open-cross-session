@@ -74,7 +74,7 @@ Answer in the group: ocs lark party send oc_… --reply-to om_… -- '…'
 > @amy is the token format the front end sends still the old one?
 ```
 
-More: [docs/lark.md](docs/lark.md).
+More: [docs/lark.md](docs/lark.md), agent party in [docs/party.md](docs/party.md).
 
 ## Other computers
 

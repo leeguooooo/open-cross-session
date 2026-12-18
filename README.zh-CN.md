@@ -74,7 +74,7 @@ Answer in the group: ocs lark party send oc_… --reply-to om_… -- '…'
 > @amy 前端传的 token 还是老格式吗？
 ```
 
-详见 [docs/lark.md](docs/lark.md)。
+详见 [docs/lark.md](docs/lark.md)，agent party 见 [docs/party.md](docs/party.md)。
 
 ## 跨电脑
 

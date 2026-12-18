@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import { dmWake, larkChildEnv, noteWake, pollOnce, readState, updateState, type LarkMessage, type LarkRun } from "../src/lark.ts";
+import { dmWake, larkChildEnv, noteWake, pollOnce, readState, updateState, type LarkMessage, type LarkRun } from "../../src/lark.ts";
 import {
   verdict, ALL_WINDOW_MS, ASK_TTL_MS, sendCount, PARTY_MARK, partyGroupName, partyTitle, LOOP_LIMIT, PARTY_IDLE_MS, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, wakesUs, withMentions,
   type PartyMember, type PartyPollDeps,
-} from "../src/lark-party.ts";
+} from "../../src/party/party.ts";
 import { chmodSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { tempDir, autoCleanupTempDirs } from "./tmp";
+import { tempDir, autoCleanupTempDirs } from "../tmp";
 
 autoCleanupTempDirs();
 
@@ -237,7 +237,7 @@ test("group names carry the Agent Party mark once; titles drop it", () => {
 });
 
 test("stop-slop flags AI wording in Chinese party messages; absent checker or English text passes", async () => {
-  const { slopHits } = await import("../src/lark-cli.ts");
+  const { slopHits } = await import("../../src/party/cli.ts");
   const dir = tempDir("ocs-slop-");
   const bin = dir + "/stop-slop";
   writeFileSync(bin, "#!/bin/sh\ngrep -q 非常 \"$2\" && echo '{\"items\":[{\"level\":\"A\",\"name\":\"程度副词\",\"hits\":[{\"excerpt\":\"【非常】重要\"}]},{\"level\":\"C\",\"name\":\"句长\",\"hits\":[{\"excerpt\":\"x\"}]}]}' || echo '{\"items\":[]}'\n");
@@ -367,8 +367,8 @@ test("a wake parked for lack of a live session is recorded for status; a real wa
 });
 
 test("lark poller login item: its own label and unit running `ocs lark serve`; none on Windows; the LAN one is unchanged", async () => {
-  const { larkAutostartPlan } = await import("../src/lark-cli.ts");
-  const { autostartPlan } = await import("../src/lan-autostart.ts");
+  const { larkAutostartPlan } = await import("../../src/lark-cli.ts");
+  const { autostartPlan } = await import("../../src/lan-autostart.ts");
   const mac = larkAutostartPlan({ OCS_HOME: "/tmp/h" }, "darwin", "/Users/x")!;
   expect(mac).toMatchObject({ kind: "file", path: join("/Users/x", "Library", "LaunchAgents", "com.leeguooooo.ocs.lark.plist") });
   const content = (mac as { content: string }).content;
