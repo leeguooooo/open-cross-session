@@ -7,16 +7,18 @@ import type { Lang } from "./i18n.ts";
 import { larkMessages } from "./i18n-lark.ts";
 import {
   CHAT_ID_RE, LARK_DEFAULT_INTERVAL_S, LARK_DEFAULT_TTL_MS, LARK_SENDER, MESSAGE_ID_RE, THREAD_ID_RE, larkCliPath, larkCliRunner,
-  isAuthError, larkDir, larkHookContext, parseLarkJson, pollOnce, updateState, pollerLogPath, pollerPath, readState, registerWatch, removeWatch, settleInflight,
+  dmWake, isAuthError, larkDir, larkHookContext, noteWake, parseLarkJson, pollOnce, updateState, pollerLogPath, pollerPath, readState, registerWatch, removeWatch, settleInflight,
   type LarkIdentity, type LarkMessage, type LarkRun,
 } from "./lark.ts";
 import { claudeShortId, ownerShortId } from "./names.ts";
 import { selfNameOwner } from "./roster.ts";
 import { acquireLock } from "./store.ts";
 import { installLarkHook, larkHookCommand, larkHookTargets, uninstallLarkHook } from "./lark-hooks.ts";
-import { LOOP_LIMIT, partyGroupName, partyTitle, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, withMentions, type GroupUser } from "./lark-party.ts";
+import { autostartPlan, autostartState, disableAutostart, enableAutostart, type AutostartPlan, type AutostartService } from "./lan-autostart.ts";
+import { homedir } from "node:os";
+import { LOOP_LIMIT, partyGroupName, partyTitle, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, withMentions, type GroupUser, type PartyMember } from "./lark-party.ts";
 
-export const LARK_SPEC = { value: ["to", "for", "as", "interval", "with", "reply-to", "limit"], bool: ["json", "wide", "once", "as-is", "ask", "keep", "mention-only"], minPos: 1, maxPos: null } as const;
+export const LARK_SPEC = { value: ["to", "for", "as", "interval", "with", "reply-to", "limit"], bool: ["json", "wide", "once", "as-is", "ask", "keep", "mention-only", "all"], minPos: 1, maxPos: null } as const;
 const OWNER_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,200}$/;
 const DURATION_RE = /^(\d{1,4})(m|h|d)$/;
 const UNIT = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
@@ -45,8 +47,8 @@ export async function cmdLark(parsed: Parsed, lang: Lang, env: NodeJS.ProcessEnv
   const flag = (name: string) => { const v = parsed.flags.get(name); return typeof v === "string" ? v : undefined; };
   const allowed: Record<string, string[]> = {
     send: ["to", "for", "wide", "once"], reply: ["to", "for", "once"], watch: ["to", "for", "as", "wide", "once"], unwatch: [], list: ["json"],
-    start: ["interval"], serve: ["interval", "once"], status: ["json"], stop: [], hook: [],
-    party: ["to", "with", "reply-to", "limit", "json", "as-is", "ask", "keep", "mention-only"],
+    start: ["interval"], serve: ["interval", "once"], status: ["json"], stop: [], hook: [], autostart: [],
+    party: ["to", "with", "reply-to", "limit", "json", "as-is", "ask", "keep", "mention-only", "all"],
   };
   if (sub === undefined || allowed[sub] === undefined) throw new Error(L.usage);
   for (const key of parsed.flags.keys()) if (!allowed[sub]!.includes(key)) throw new Error(L.usage);
@@ -57,6 +59,15 @@ export async function cmdLark(parsed: Parsed, lang: Lang, env: NodeJS.ProcessEnv
   switch (sub) {
     case "list": return listWatches(parsed.flags.has("json"), L, env);
     case "status": return status(parsed.flags.has("json"), L, env);
+    case "autostart": {
+      const arg = rest[0];
+      if (rest.length !== 1 || (arg !== "on" && arg !== "off")) throw new Error(L.usage);
+      const plan = larkAutostartPlan(env);
+      if (plan === null) throw new Error(L.autostartUnsupported);
+      if (arg === "on") console.log(L.autostartOn(enableAutostart(plan)));
+      else console.log(L.autostartOff(disableAutostart(plan)));
+      return;
+    }
     case "stop": return stop(L, env);
     case "unwatch": {
       const id = rest[0];
@@ -157,7 +168,7 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
   const action = rest[0];
   const flag = (name: string) => { const v = parsed.flags.get(name); return typeof v === "string" ? v : undefined; };
   const allowed: Record<string, string[]> = {
-    new: ["to", "with"], join: ["to", "keep", "mention-only"], announce: [], invite: ["with"], leave: [], send: ["reply-to", "as-is", "ask"], read: ["limit"], resume: [], list: ["json"],
+    new: ["to", "with", "keep", "all"], join: ["to", "keep", "mention-only", "all"], announce: [], invite: ["with"], leave: [], send: ["reply-to", "as-is", "ask"], read: ["limit"], resume: [], list: ["json"],
   };
   if (action === undefined || allowed[action] === undefined) throw new Error(L.usage);
   for (const key of parsed.flags.keys()) if (!allowed[action]!.includes(key)) throw new Error(L.usage);
@@ -165,11 +176,13 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
     const p = party(readState(env));
     if (parsed.flags.has("json")) { console.log(JSON.stringify({ members: p.members, sends: p.sends, limit: LOOP_LIMIT })); return; }
     if (p.members.length === 0) { console.log(L.partyNone); return; }
-    for (const m of p.members) {
-      console.log([m.chat, m.title ?? "", "→ " + m.owner, L.partyLoop(p.sends[m.chat] ?? 0, LOOP_LIMIT), m.keep === true ? L.partyKeep : "", m.mentionOnly === true ? L.partyMentionOnly : "", L.partyActive(new Date(m.active).toLocaleString())].filter((s) => s !== "").join("  "));
-    }
+    for (const m of p.members) console.log(memberLine(m, p.sends[m.chat] ?? 0, L));
     return;
   }
+  const keep = parsed.flags.has("keep");
+  const mentionOnly = parsed.flags.has("mention-only");
+  const all = parsed.flags.has("all");
+  if (all && mentionOnly) throw new Error(L.partyAllMentionOnly);
   if (action !== "new") {
     const chat = rest[1];
     if (rest.length < 2 || chat === undefined || !CHAT_ID_RE.test(chat)) throw new Error(L.usage);
@@ -177,6 +190,7 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
       if (rest.length !== 2) throw new Error(L.usage);
       const gone = leaveParty(chat, env);
       console.log(gone === null ? L.partyNotMember(chat) : L.partyLeft(chat));
+      if (gone?.keep === true) dropAutostartIfUnused(L, env);
       return;
     }
     if (action === "resume") {
@@ -209,10 +223,11 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
     const chat = String(created.data.chat_id ?? "");
     if (!CHAT_ID_RE.test(chat)) throw new Error(L.partyCreateFailed("no chat_id"));
     const users = await groupUsers(run, chat, L);
-    joinParty({ chat, owner, cursor: -1, tenant: users.find((u) => u.id === me)?.tenant ?? null, title }, env);
+    const { member } = joinParty({ chat, owner, cursor: -1, tenant: users.find((u) => u.id === me)?.tenant ?? null, title, keep, all }, env);
     await writeGuide(run, chat, title, L, env);
     console.log(L.partyCreated(title, chat, invite.map((u) => u.name).join(", ") || "-", owner));
     if (typeof created.data.share_link === "string") console.log("  " + created.data.share_link);
+    afterJoin(member, L, env);
     await reportPoller(L, env);
     return;
   }
@@ -225,10 +240,10 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
     const listed = parseLarkJson(await run(["im", "+chat-messages-list", "--chat-id", chat, "--as", "user", "--order", "desc", "--page-size", "1", "--no-reactions", "--format", "json"]));
     if (!listed.ok) throw new Error(L.lookupFailed(chat, listed.error.message || listed.error.type));
     const top = Number(((listed.data.messages as LarkMessage[] | undefined) ?? [])[0]?.message_position);
-    const { member, previous } = joinParty({ chat, owner, cursor: Number.isFinite(top) ? top : -1, tenant: users.find((u) => u.id === me)?.tenant ?? null,
-      keep: parsed.flags.has("keep"), mentionOnly: parsed.flags.has("mention-only") }, env);
+    const { member, previous } = joinParty({ chat, owner, cursor: Number.isFinite(top) ? top : -1, tenant: users.find((u) => u.id === me)?.tenant ?? null, keep, mentionOnly, all }, env);
     if (previous !== null) console.error(L.partyTakenOver(previous));
-    console.error(L.partyJoined(chat, member.owner, member.keep === true, member.mentionOnly === true));
+    console.error(L.partyJoined(chat, member.owner, member.keep === true, member.mentionOnly === true, member.all === true));
+    afterJoin(member, L, env);
     await reportPoller(L, env);
     return;
   }
@@ -494,12 +509,96 @@ function writePoller(record: PollerRecord, env: NodeJS.ProcessEnv): void {
   renameSync(tmp, pollerPath(env));
 }
 
-function status(json: boolean, L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): void {
+async function status(json: boolean, L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): Promise<void> {
   const poller = readPoller(env);
-  const watches = readState(env).watches.filter((w) => w.expires > Date.now()).length;
-  if (json) { console.log(JSON.stringify({ poller, watches })); return; }
+  const state = readState(env);
+  const live = state.watches.filter((w) => w.expires > Date.now());
+  const p = party(state);
+  const plan = larkAutostartPlan(env);
+  const autostart = plan === null ? null : autostartState(plan);
+  const owners = [...new Set([...live.map((w) => w.owner), ...p.members.map((m) => m.owner)])];
+  const running = owners.length === 0 ? new Set<string>() : await liveAddresses(env);
+  const missing = owners.filter((o) => running !== null && !running.has(o.toLowerCase()));
+  const parked = state.parked ?? {};
+  if (json) {
+    console.log(JSON.stringify({ poller, watches: live.length, autostart, members: p.members, sends: p.sends, limit: LOOP_LIMIT,
+      notRunning: running === null ? null : missing, parked }));
+    return;
+  }
   console.log(poller === null ? L.pollerOff : L.pollerUp(poller.pid) + (poller.lastError ? " — " + poller.lastError : ""));
-  console.log(watches === 0 ? L.none : "ocs lark: " + watches + " watched message(s)");
+  const kept = p.members.some((m) => m.keep === true);
+  if (autostart !== null && (autostart !== "off" || kept)) console.log(L.statusAutostart(autostart, kept));
+  console.log(live.length === 0 ? L.none : "ocs lark: " + live.length + " watched message(s)");
+  for (const m of p.members) console.log(memberLine(m, p.sends[m.chat] ?? 0, L));
+  if (running === null && owners.length > 0) console.log(L.statusWhoFailed);
+  for (const owner of owners) {
+    const gone = missing.includes(owner);
+    const held = parked[owner];
+    if (!gone && held === undefined) continue;
+    console.log(L.statusOwnerGone(owner, gone, held === undefined ? null : { count: held.count, since: new Date(held.since).toLocaleString() }));
+  }
+}
+
+const LARK_SERVICE: AutostartService = {
+  label: "com.leeguooooo.ocs.lark",
+  args: ["lark", "serve"],
+  unit: "ocs-lark.service",
+  description: "ocs lark poller (open-cross-session)",
+  windows: null,
+};
+
+export function larkAutostartPlan(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, home = homedir()): AutostartPlan | null {
+  return autostartPlan(platform, selfCommand(), env, home, LARK_SERVICE);
+}
+
+function memberLine(m: PartyMember, sends: number, L: ReturnType<typeof larkMessages>): string {
+  return [m.chat, m.title ?? "", "→ " + m.owner, m.all === true ? L.partyAllMode : m.mentionOnly === true ? L.partyMentionOnly : "", m.keep === true ? L.partyKeep : L.partyActive(new Date(m.active).toLocaleString()),
+    sends >= LOOP_LIMIT ? L.partyLoopPaused(LOOP_LIMIT) : L.partyLoop(sends, LOOP_LIMIT)].filter((s) => s !== "").join("  ");
+}
+
+/** After party new/join: keep a --keep membership's poller alive across logins, flag duplicate watches. */
+function afterJoin(member: PartyMember, L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): void {
+  if (member.keep === true) {
+    const plan = larkAutostartPlan(env);
+    if (plan === null) console.error(L.autostartUnsupported);
+    else if (autostartState(plan) !== "on") console.error(L.autostartOn(enableAutostart(plan)));
+  } else dropAutostartIfUnused(L, env);
+  if (member.all === true) {
+    // A --wide watch on the same chat would wake the session a second time for every message.
+    const dupes = readState(env).watches.filter((w) => w.chat === member.chat && w.chatWide && w.expires > Date.now()).map((w) => w.id);
+    if (dupes.length > 0) console.error(L.partyWideDupes(dupes));
+  }
+}
+
+/** The login item exists only while a --keep membership does. */
+function dropAutostartIfUnused(L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): void {
+  if (party(readState(env)).members.some((m) => m.keep === true)) return;
+  const plan = larkAutostartPlan(env);
+  if (plan === null || autostartState(plan) === "off") return;
+  console.error(L.autostartOff(disableAutostart(plan)));
+}
+
+/** Lower-cased addresses `ocs who` lists as live (ids, names, workspace aliases); null when it could not tell. */
+async function liveAddresses(env: NodeJS.ProcessEnv): Promise<Set<string> | null> {
+  const [command, ...args] = selfCommand();
+  return new Promise((resolve) => {
+    let out = "";
+    let done = false;
+    const child = spawn(command!, [...args, "who", "--json"], { env: larkEnvironment(env), stdio: ["ignore", "pipe", "ignore"] });
+    const finish = (value: Set<string> | null) => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
+    const timer = setTimeout(() => { child.kill("SIGTERM"); finish(null); }, 30_000);
+    child.stdout.on("data", (c: Buffer) => { out += c.toString("utf8"); });
+    child.on("error", () => finish(null));
+    child.on("close", (code) => {
+      if (code !== 0) return finish(null);
+      try {
+        const entries = (JSON.parse(out) as { entries?: Array<Record<string, unknown>> }).entries ?? [];
+        const set = new Set<string>();
+        for (const e of entries) for (const key of ["id", "name", "workspaceAlias", "address"]) if (typeof e[key] === "string") set.add((e[key] as string).toLowerCase());
+        finish(set);
+      } catch { finish(null); }
+    });
+  });
 }
 
 async function stop(L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): Promise<void> {
@@ -553,11 +652,12 @@ async function selfIds(run: LarkRun): Promise<Partial<Record<LarkIdentity, strin
   return ids;
 }
 
+/** `ocs dm --json`; a wake parked for lack of a live session is recorded for `ocs lark status` (exit 0 alone does not say it). */
 function runDm(owner: string, text: string, env: NodeJS.ProcessEnv): Promise<number | null | "timeout"> {
   const [command, ...args] = selfCommand();
   return new Promise((resolve) => {
     let done = false;
-    const child = spawn(command!, [...args, "dm", "--as", LARK_SENDER, "--", owner, text], { env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command!, [...args, "dm", "--json", "--as", LARK_SENDER, "--", owner, text], { env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     child.stdout.on("data", (c: Buffer) => { out += c.toString("utf8"); });
     child.stderr.on("data", (c: Buffer) => { out += c.toString("utf8"); });
@@ -568,6 +668,9 @@ function runDm(owner: string, text: string, env: NodeJS.ProcessEnv): Promise<num
       done = true;
       clearTimeout(timer);
       if (out.trim() !== "") stamp("dm " + owner + ": " + out.trim().split("\n").join(" | ").slice(0, 400));
+      const wake = dmWake(out);
+      try { noteWake(env, owner, wake, Date.now()); } catch { /* status only */ }
+      if (wake === "parked") stamp("dm " + owner + ": no live session; the message is parked, not seen (ocs lark status)");
       resolve(code);
     });
   });
@@ -621,7 +724,7 @@ async function serve(interval: number, once: boolean, lang: Lang, env: NodeJS.Pr
         });
         const partyReport = await pollParty({
           env, run, now: Date.now, log: stamp, selfUser: ids.user, react: (id) => react(id, "user"),
-          text: { mentioned: L.partyMentioned, replied: L.partyReplied, readFirst: L.partyReadFirst, answer: L.partyAnswer, silent: L.partySilent, only: L.partyOnly, quoted: L.quoted, decided: L.partyDecided },
+          text: { mentioned: L.partyMentioned, replied: L.partyReplied, wrote: L.partyWrote, readFirst: L.partyReadFirst, answer: L.partyAnswer, silent: L.partySilent, only: L.partyOnly, quoted: L.quoted, decided: L.partyDecided },
           deliver: (owner, text) => runDm(owner, text, clean),
           onError: async (error) => {
             if (!isAuthError(error)) return;

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `ocs lark party new|join --all --keep` (#119): a standing group, such as a service's support group. `--all` wakes the session on every message people post in the group, not only @-mentions and replies (still not your own, apps, other tenants or system messages); it cannot be combined with `--mention-only`. `party new` takes `--keep` too. While a `--keep` membership exists the poller starts at login (LaunchAgent `com.leeguooooo.ocs.lark` / systemd user unit `ocs-lark.service`; `ocs lark autostart on|off` by hand); leaving the last one removes it. In an `--all` group the loop guard also resets after an hour without a send by your agent.
+- `ocs lark status` lists party groups with their mode and loop guard, whether login start is on, and wake targets that are not running: owners `ocs who` does not list, and owners whose wakes `ocs dm` parked unseen (the poller now reads `ocs dm --json`; before, a parked wake looked like success).
+- `ocs lark` runs lark-cli with lark-cli's own directory on PATH, so a poller started by launchd or systemd finds `node`.
+
 ## 0.9.32
 
 - `ocs lark party join oc_… --keep --mention-only`: listen in someone else's group you are already in. `--keep` stays until `party leave` (no 7-day idle exit), `--mention-only` wakes on an @-mention only, not on replies to your messages. `party list` shows both. Joining again sets them anew. The skill no longer tells agents to announce a group they did not set up.

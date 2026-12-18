@@ -2,8 +2,8 @@ import type { Lang } from "./i18n.ts";
 const en = {
   usage: "usage: ocs lark send|reply [--to <address>] [--for <30m|8h|7d>] [--wide] [--once] -- <lark-cli im +messages-send|+messages-reply flags>\n" +
     "       ocs lark watch <om_id> [--to <address>] [--for <dur>] [--as user|bot] [--wide] [--once] | unwatch <om_id> | list [--json]\n" +
-    "       ocs lark start|serve [--interval <seconds>] [--once] | status [--json] | stop | hook [install|uninstall]\n" +
-    "       ocs lark party new <title> [--with <name|mail|ou_id>,…] | join <oc_chat> [--to <address>] [--keep] [--mention-only] | invite <oc_chat> --with <names> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] [--ask] [--as-is] -- <text>|- | read <oc_chat> [--limit <n>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
+    "       ocs lark start|serve [--interval <seconds>] [--once] | status [--json] | stop | autostart on|off | hook [install|uninstall]\n" +
+    "       ocs lark party new <title> [--with <name|mail|ou_id>,…] [--keep] [--all] | join <oc_chat> [--to <address>] [--keep] [--mention-only | --all] | invite <oc_chat> --with <names> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] [--ask] [--as-is] -- <text>|- | read <oc_chat> [--limit <n>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
   windows: "ocs lark is not supported on Windows yet (lark-cli is a .cmd shim there and would re-parse message text)",
   noCli: "lark-cli not found (set OCS_LARK_CLI or install it: npm i -g @larksuite/cli)",
   noOwner: "cannot tell which agent session this is; run inside an agent session or pass --to <address>",
@@ -46,7 +46,7 @@ const en = {
   partyYou: " (you)",
   partyLoop: (count: number, limit: number) => "sent " + count + "/" + limit,
   partyActive: (when: string) => "active " + when,
-  partyJoined: (chat: string, owner: string, keep: boolean, mentionOnly: boolean) => "ocs lark: joined " + chat + " → " + owner + " (woken when someone @-mentions you" + (mentionOnly ? "" : " or replies to you") + "; " + (keep ? "stays until party leave" : "leaves after 7 days without activity") + ")",
+  partyJoined: (chat: string, owner: string, keep: boolean, mentionOnly: boolean, all = false) => "ocs lark: joined " + chat + " → " + owner + (all ? " (woken by every message people post in the group" : " (woken when someone @-mentions you" + (mentionOnly ? "" : " or replies to you")) + "; " + (keep ? "stays until party leave" : "leaves after 7 days without activity") + ")",
   partyKeep: "kept",
   partyMentionOnly: "@ only",
   partyTakenOver: (previous: string) => "ocs lark: took the group over from " + previous,
@@ -60,6 +60,20 @@ const en = {
   partyAsked: (id: string) => "ocs lark: waiting for the user's 👍 (yes) or 👎 (no) on " + id + " in Lark; the answer wakes this session. Tell the user so.",
   partyDecided: (yes: boolean, chat: string, id: string) => "[ocs lark party] The user reacted " + (yes ? "👍 (yes)" : "👎 (no)") + " to your question " + id + " in " + chat + ". Act on it; to tell the group: ocs lark party send " + chat + " --reply-to " + id + " -- '…'",
   partySlop: (hits: string) => "ocs lark: not sent, this reads as AI-written (stop-slop). Rewrite it the way you would type in a chat and send again; --as-is sends it unchanged.\n" + hits,
+  partyWrote: (speaker: string, group: string) => "[lark party] " + speaker + " wrote in Lark group " + group + " (you joined it with --all: every message wakes you):",
+  partyAllMentionOnly: "ocs lark: --all and --mention-only contradict each other; pick one",
+  partyAllMode: "every message",
+  partyLoopPaused: (limit: number) => "PAUSED: sent " + limit + "/" + limit + " in a row (ocs lark party resume, or speak in the group)",
+  partyWideDupes: (ids: string[]) => "ocs lark: --wide watches on this chat would wake the session twice for each message; remove them: " + ids.map((id) => "ocs lark unwatch " + id).join("; "),
+  autostartOn: (where: string) => "ocs lark: the poller starts at login (" + where + ")",
+  autostartOff: (removed: boolean): string => removed ? "ocs lark: login autostart removed (a running poller keeps running; ocs lark stop stops it)" : "ocs lark: login autostart was not set",
+  autostartUnsupported: "ocs lark: login autostart is not supported on this platform",
+  statusAutostart: (state: "on" | "stale" | "off", needed: boolean) => "ocs lark: start at login: " + (state === "on" ? "on" : state === "stale" ? "stale (points at another ocs install — run ocs lark autostart on)" : "off") +
+    (state !== "on" && needed ? " — a --keep party needs it: ocs lark autostart on" : ""),
+  statusWhoFailed: "ocs lark: could not check which wake targets are running (ocs who --json failed)",
+  statusOwnerGone: (owner: string, gone: boolean, held: { count: number; since: string } | null) => "ocs lark: WAKE TARGET " + owner + (gone ? " is not running" : "") +
+    (held !== null ? (gone ? "; " : " ") + held.count + " message(s) since " + held.since + " were parked unseen" : "") +
+    " — rebind with ocs lark party join <oc_chat> --to <address> (or watch again with --to)",
   partyRenamed: (name: string) => "ocs lark: group renamed to " + name,
   partyRenameFailed: (detail: string) => "ocs lark: could not rename the group: " + detail,
   partyInvited: (names: string, chat: string) => "ocs lark: added " + names + " to " + chat,
@@ -110,8 +124,8 @@ const en = {
 const zh: typeof en = {
   usage: "用法: ocs lark send|reply [--to <地址>] [--for <30m|8h|7d>] [--wide] [--once] -- <lark-cli im +messages-send|+messages-reply 的参数>\n" +
     "      ocs lark watch <om_id> [--to <地址>] [--for <时长>] [--as user|bot] [--wide] [--once] | unwatch <om_id> | list [--json]\n" +
-    "      ocs lark start|serve [--interval <秒>] [--once] | status [--json] | stop | hook [install|uninstall]\n" +
-    "      ocs lark party new <标题> [--with <名字|邮箱|ou_id>,…] | join <oc_chat> [--to <地址>] [--keep] [--mention-only] | invite <oc_chat> --with <名字> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] [--ask] [--as-is] -- <正文>|- | read <oc_chat> [--limit <条数>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
+    "      ocs lark start|serve [--interval <秒>] [--once] | status [--json] | stop | autostart on|off | hook [install|uninstall]\n" +
+    "      ocs lark party new <标题> [--with <名字|邮箱|ou_id>,…] [--keep] [--all] | join <oc_chat> [--to <地址>] [--keep] [--mention-only | --all] | invite <oc_chat> --with <名字> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] [--ask] [--as-is] -- <正文>|- | read <oc_chat> [--limit <条数>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
   windows: "ocs lark 暂不支持 Windows（那里的 lark-cli 是 .cmd 包装，会重新解析消息正文）",
   noCli: "找不到 lark-cli（设置 OCS_LARK_CLI，或安装：npm i -g @larksuite/cli）",
   noOwner: "认不出当前是哪个 agent 会话；请在 agent 会话里运行，或用 --to <地址> 指定",
@@ -154,7 +168,7 @@ const zh: typeof en = {
   partyYou: "（你）",
   partyLoop: (count, limit) => "已发 " + count + "/" + limit,
   partyActive: (when) => "最近活动 " + when,
-  partyJoined: (chat, owner, keep, mentionOnly) => "ocs lark: 已加入 " + chat + " → " + owner + "（有人 @你" + (mentionOnly ? "" : " 或回复你") + "时叫醒；" + (keep ? "一直监听，直到 party leave" : "7 天没有动静自动退出") + "）",
+  partyJoined: (chat, owner, keep, mentionOnly, all = false) => "ocs lark: 已加入 " + chat + " → " + owner + (all ? "（群里每条消息都会叫醒" : "（有人 @你" + (mentionOnly ? "" : " 或回复你") + "时叫醒") + "；" + (keep ? "一直监听，直到 party leave" : "7 天没有动静自动退出") + "）",
   partyKeep: "一直监听",
   partyMentionOnly: "只认 @",
   partyTakenOver: (previous) => "ocs lark: 已从 " + previous + " 接管这个群",
@@ -168,6 +182,20 @@ const zh: typeof en = {
   partyAsked: (id) => "ocs lark: 等用户在飞书里对 " + id + " 点 👍（同意）或 👎（不同意），结果会叫醒这个会话。跟用户说一声。",
   partyDecided: (yes, chat, id) => "[ocs lark party] 用户对你在 " + chat + " 的提问 " + id + " 点了 " + (yes ? "👍（同意）" : "👎（不同意）") + "。照这个去做；要告诉群里：ocs lark party send " + chat + " --reply-to " + id + " -- '…'",
   partySlop: (hits) => "ocs lark: 没发出去，这条读着像 AI 写的（stop-slop）。按平时聊天的说法改完再发；确定原样发就加 --as-is。\n" + hits,
+  partyWrote: (speaker, group) => "[飞书群] " + speaker + " 在飞书群 " + group + " 发了消息（你用 --all 加入，群里每条消息都会叫醒你）：",
+  partyAllMentionOnly: "ocs lark: --all 和 --mention-only 互相矛盾，只能选一个",
+  partyAllMode: "全群消息",
+  partyLoopPaused: (limit) => "已暂停：连续发了 " + limit + "/" + limit + " 条（ocs lark party resume，或本人在群里说句话）",
+  partyWideDupes: (ids) => "ocs lark: 这个群上还有 --wide 监听，每条消息会叫醒两次；去掉它们：" + ids.map((id) => "ocs lark unwatch " + id).join("；"),
+  autostartOn: (where) => "ocs lark: 轮询进程会随登录启动（" + where + "）",
+  autostartOff: (removed) => removed ? "ocs lark: 已取消登录自启（正在跑的轮询进程不受影响，停它用 ocs lark stop）" : "ocs lark: 本来就没设登录自启",
+  autostartUnsupported: "ocs lark: 这个平台不支持登录自启",
+  statusAutostart: (state, needed) => "ocs lark: 登录自启：" + (state === "on" ? "开" : state === "stale" ? "失效（指向别处的 ocs，重跑 ocs lark autostart on）" : "关") +
+    (state !== "on" && needed ? "——有 --keep 的 party 需要它：ocs lark autostart on" : ""),
+  statusWhoFailed: "ocs lark: 查不了唤醒目标是否在运行（ocs who --json 失败）",
+  statusOwnerGone: (owner, gone, held) => "ocs lark: 唤醒目标 " + owner + (gone ? " 不在运行" : "") +
+    (held !== null ? (gone ? "；" : " ") + "自 " + held.since + " 起有 " + held.count + " 条消息停在收件箱里没人看" : "") +
+    "——改绑：ocs lark party join <oc_chat> --to <地址>（或带 --to 重新 watch）",
   partyRenamed: (name) => "ocs lark: 群名已改为 " + name,
   partyRenameFailed: (detail) => "ocs lark: 改群名失败：" + detail,
   partyInvited: (names, chat) => "ocs lark: 已把 " + names + " 拉进 " + chat,

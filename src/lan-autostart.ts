@@ -20,8 +20,28 @@ export const AUTOSTART_LABEL = "com.leeguooooo.ocs.lan";
 const WINDOWS_RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const WINDOWS_RUN_VALUE = "ocs-lan";
 
+/** 一个登录自启的服务：lan 守护进程，或 lark 轮询进程（docs/lark.md）。 */
+export interface AutostartService {
+  label: string;
+  /** 跟在 ocs 自身命令后面的参数。 */
+  args: readonly string[];
+  /** systemd user unit 文件名。 */
+  unit: string;
+  description: string;
+  /** Windows Run 值与参数；null = 这个平台不支持。 */
+  windows: { value: string; args: readonly string[] } | null;
+}
+
+export const LAN_SERVICE: AutostartService = {
+  label: AUTOSTART_LABEL,
+  args: [LAN_DAEMON_COMMAND],
+  unit: "ocs-lan.service",
+  description: "ocs LAN daemon (open-cross-session)",
+  windows: { value: WINDOWS_RUN_VALUE, args: ["lan", "up"] },
+};
+
 export type AutostartPlan =
-  | { kind: "file"; path: string; content: string; activate?: string[] }
+  | { kind: "file"; path: string; content: string; activate?: string[]; unit?: string }
   | { kind: "registry"; key: string; value: string; data: string };
 
 function xmlEscape(value: string): string {
@@ -42,10 +62,11 @@ export function autostartPlan(
   selfCommand: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
   home: string = homedir(),
+  service: AutostartService = LAN_SERVICE,
 ): AutostartPlan | null {
   const ocsHome = env[OCS_HOME_ENV];
   if (platform === "darwin") {
-    const args = [...selfCommand, LAN_DAEMON_COMMAND];
+    const args = [...selfCommand, ...service.args];
     const envBlock = typeof ocsHome === "string" && ocsHome !== ""
       ? `  <key>EnvironmentVariables</key>\n  <dict>\n    <key>${OCS_HOME_ENV}</key>\n    <string>${xmlEscape(ocsHome)}</string>\n  </dict>\n`
       : "";
@@ -54,7 +75,7 @@ export function autostartPlan(
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>${AUTOSTART_LABEL}</string>
+  <string>${xmlEscape(service.label)}</string>
   <key>ProgramArguments</key>
   <array>
 ${args.map((arg) => `    <string>${xmlEscape(arg)}</string>`).join("\n")}
@@ -68,26 +89,27 @@ ${envBlock}  <key>RunAtLoad</key>
 </dict>
 </plist>
 `;
-    return { kind: "file", path: join(home, "Library", "LaunchAgents", `${AUTOSTART_LABEL}.plist`), content };
+    return { kind: "file", path: join(home, "Library", "LaunchAgents", `${service.label}.plist`), content };
   }
   if (platform === "win32") {
+    if (service.windows === null) return null;
     const prefix = typeof ocsHome === "string" && ocsHome !== ""
       ? `cmd /c set "${OCS_HOME_ENV}=${ocsHome}" && `
       : "";
     return {
       kind: "registry",
       key: WINDOWS_RUN_KEY,
-      value: WINDOWS_RUN_VALUE,
-      data: `${prefix}${[...selfCommand, "lan", "up"].map(quoteWindows).join(" ")}`,
+      value: service.windows.value,
+      data: `${prefix}${[...selfCommand, ...service.windows.args].map(quoteWindows).join(" ")}`,
     };
   }
   if (platform === "linux") {
     const envLine = typeof ocsHome === "string" && ocsHome !== "" ? `Environment=${quoteSystemd(`${OCS_HOME_ENV}=${ocsHome}`)}\n` : "";
     const content = `[Unit]
-Description=ocs LAN daemon (open-cross-session)
+Description=${service.description}
 
 [Service]
-ExecStart=${[...selfCommand, LAN_DAEMON_COMMAND].map(quoteSystemd).join(" ")}
+ExecStart=${[...selfCommand, ...service.args].map(quoteSystemd).join(" ")}
 ${envLine}Restart=no
 
 [Install]
@@ -95,9 +117,10 @@ WantedBy=default.target
 `;
     return {
       kind: "file",
-      path: join(home, ".config", "systemd", "user", "ocs-lan.service"),
+      path: join(home, ".config", "systemd", "user", service.unit),
       content,
-      activate: ["systemctl", "--user", "enable", "ocs-lan.service"],
+      activate: ["systemctl", "--user", "enable", service.unit],
+      unit: service.unit,
     };
   }
   return null;
@@ -123,7 +146,7 @@ export function enableAutostart(plan: AutostartPlan): string {
 
 export function disableAutostart(plan: AutostartPlan): boolean {
   if (plan.kind === "file") {
-    if (plan.activate !== undefined) spawnSync("systemctl", ["--user", "disable", "ocs-lan.service"], { stdio: "ignore" });
+    if (plan.activate !== undefined) spawnSync("systemctl", ["--user", "disable", plan.unit ?? "ocs-lan.service"], { stdio: "ignore" });
     try {
       unlinkSync(plan.path);
       return true;
