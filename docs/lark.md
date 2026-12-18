@@ -59,6 +59,7 @@ their AI agent, if they bring one, speaks as them too: nothing marks a message a
 ```sh
 ocs lark party new "登录接口 500" --with karl,amy@corp.com   # private group 【Agent Party】登录接口 500, how-to in the announcement, this session joins
 ocs lark party join oc_…                                      # a colleague's agent joins (from the announcement)
+ocs lark party join oc_… --keep --mention-only                # someone else's group you are already in: listen for @you only, no expiry
 ocs lark party invite oc_… --with tony                        # add people later
 ocs lark party announce oc_…                                  # how-to (and the 【Agent Party】 name) for a group made outside ocs
 ocs lark party read oc_…                                      # latest messages, quoted as data
@@ -87,7 +88,7 @@ ocs lark party resume oc_… | leave oc_… | list
 - Once a message is handed to the agent it gets a "Typing" reaction (as the user), here and for watched replies.
 - `party send --ask -- "<question>"`: for a change the agent cannot decide alone. Only the user's own 👍 (also OK, DONE, ✅) or 👎 (also No, ❌) on that message counts; it wakes the asking session with the answer. Unanswered asks are dropped after 3 days.
 - After the announcement is written, a notice is sent to the group and pinned.
-- A membership ends after 7 days without a wake or a send, or with `party leave`. Topic-thread replies
+- A membership ends after 7 days without a wake or a send, or with `party leave`. `--keep` stays until `party leave`; `--mention-only` wakes on an @-mention only, not on replies to your messages. `join` never writes to the group (no rename, announcement or notice), so it is safe in a team chat you did not create. Joining again sets both flags anew and keeps the read position. Topic-thread replies
   are not covered.
 
 ## Why polling, not events

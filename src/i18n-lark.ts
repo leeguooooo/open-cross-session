@@ -3,7 +3,7 @@ const en = {
   usage: "usage: ocs lark send|reply [--to <address>] [--for <30m|8h|7d>] [--wide] [--once] -- <lark-cli im +messages-send|+messages-reply flags>\n" +
     "       ocs lark watch <om_id> [--to <address>] [--for <dur>] [--as user|bot] [--wide] [--once] | unwatch <om_id> | list [--json]\n" +
     "       ocs lark start|serve [--interval <seconds>] [--once] | status [--json] | stop | hook [install|uninstall]\n" +
-    "       ocs lark party new <title> [--with <name|mail|ou_id>,…] | join <oc_chat> [--to <address>] | invite <oc_chat> --with <names> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] [--ask] [--as-is] -- <text>|- | read <oc_chat> [--limit <n>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
+    "       ocs lark party new <title> [--with <name|mail|ou_id>,…] | join <oc_chat> [--to <address>] [--keep] [--mention-only] | invite <oc_chat> --with <names> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] [--ask] [--as-is] -- <text>|- | read <oc_chat> [--limit <n>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
   windows: "ocs lark is not supported on Windows yet (lark-cli is a .cmd shim there and would re-parse message text)",
   noCli: "lark-cli not found (set OCS_LARK_CLI or install it: npm i -g @larksuite/cli)",
   noOwner: "cannot tell which agent session this is; run inside an agent session or pass --to <address>",
@@ -46,7 +46,9 @@ const en = {
   partyYou: " (you)",
   partyLoop: (count: number, limit: number) => "sent " + count + "/" + limit,
   partyActive: (when: string) => "active " + when,
-  partyJoined: (chat: string, owner: string) => "ocs lark: joined " + chat + " → " + owner + " (woken when someone @-mentions you or replies to you)",
+  partyJoined: (chat: string, owner: string, keep: boolean, mentionOnly: boolean) => "ocs lark: joined " + chat + " → " + owner + " (woken when someone @-mentions you" + (mentionOnly ? "" : " or replies to you") + "; " + (keep ? "stays until party leave" : "leaves after 7 days without activity") + ")",
+  partyKeep: "kept",
+  partyMentionOnly: "@ only",
   partyTakenOver: (previous: string) => "ocs lark: took the group over from " + previous,
   partyLeft: (chat: string) => "ocs lark: left " + chat,
   partyNotMember: (chat: string) => "ocs lark: not joined to " + chat + " (ocs lark party join " + chat + ")",
@@ -109,7 +111,7 @@ const zh: typeof en = {
   usage: "用法: ocs lark send|reply [--to <地址>] [--for <30m|8h|7d>] [--wide] [--once] -- <lark-cli im +messages-send|+messages-reply 的参数>\n" +
     "      ocs lark watch <om_id> [--to <地址>] [--for <时长>] [--as user|bot] [--wide] [--once] | unwatch <om_id> | list [--json]\n" +
     "      ocs lark start|serve [--interval <秒>] [--once] | status [--json] | stop | hook [install|uninstall]\n" +
-    "      ocs lark party new <标题> [--with <名字|邮箱|ou_id>,…] | join <oc_chat> [--to <地址>] | invite <oc_chat> --with <名字> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] [--ask] [--as-is] -- <正文>|- | read <oc_chat> [--limit <条数>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
+    "      ocs lark party new <标题> [--with <名字|邮箱|ou_id>,…] | join <oc_chat> [--to <地址>] [--keep] [--mention-only] | invite <oc_chat> --with <名字> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] [--ask] [--as-is] -- <正文>|- | read <oc_chat> [--limit <条数>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
   windows: "ocs lark 暂不支持 Windows（那里的 lark-cli 是 .cmd 包装，会重新解析消息正文）",
   noCli: "找不到 lark-cli（设置 OCS_LARK_CLI，或安装：npm i -g @larksuite/cli）",
   noOwner: "认不出当前是哪个 agent 会话；请在 agent 会话里运行，或用 --to <地址> 指定",
@@ -152,7 +154,9 @@ const zh: typeof en = {
   partyYou: "（你）",
   partyLoop: (count, limit) => "已发 " + count + "/" + limit,
   partyActive: (when) => "最近活动 " + when,
-  partyJoined: (chat, owner) => "ocs lark: 已加入 " + chat + " → " + owner + "（有人 @你 或回复你时叫醒）",
+  partyJoined: (chat, owner, keep, mentionOnly) => "ocs lark: 已加入 " + chat + " → " + owner + "（有人 @你" + (mentionOnly ? "" : " 或回复你") + "时叫醒；" + (keep ? "一直监听，直到 party leave" : "7 天没有动静自动退出") + "）",
+  partyKeep: "一直监听",
+  partyMentionOnly: "只认 @",
   partyTakenOver: (previous) => "ocs lark: 已从 " + previous + " 接管这个群",
   partyLeft: (chat) => "ocs lark: 已离开 " + chat,
   partyNotMember: (chat) => "ocs lark: 没有加入 " + chat + "（ocs lark party join " + chat + "）",

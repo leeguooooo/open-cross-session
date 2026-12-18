@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ocs lark party join oc_… --keep --mention-only`: listen in someone else's group you are already in. `--keep` stays until `party leave` (no 7-day idle exit), `--mention-only` wakes on an @-mention only, not on replies to your messages. `party list` shows both. Joining again sets them anew. The skill no longer tells agents to announce a group they did not set up.
+
 ## 0.9.31
 
 - `ocs lark party`: after writing the announcement, a short notice goes to the group and is pinned (the announcement itself is pinned when the app allows it). `party send --ask` posts a question only the user can decide; their own 👍 / 👎 reaction on it wakes the asking session with the answer (other people's reactions do not count; dropped after 3 days).

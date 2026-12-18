@@ -210,6 +210,23 @@ test("several groups on one machine stay apart: own session, cursor, loop guard 
   expect(p.sends).toEqual({ [B]: 1 });
 });
 
+test("someone else's big group: --mention-only ignores replies, --keep stays past 7 idle days; a later join sets both anew", async () => {
+  const chat: LarkMessage[] = [];
+  const { env, woken, deps, tick } = machine(LEO, chat);
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1, keep: true, mentionOnly: true }, env);
+  chat.push(say("om_mine0001", 1, LEO, "我看了，是缓存的问题"), say("om_reply001", 2, KARL, "收到", { reply_to: "om_mine0001" }),
+    say("om_at000001", 3, KARL, "@leo 那个缓存多久过期", at(LEO)));
+  await pollParty(deps);
+  expect(woken.map((w) => w.text.split("\n")[0])).toEqual(["MENTION karl"]);
+  tick(PARTY_IDLE_MS + 1);
+  expect((await pollParty(deps)).members).toBe(1);
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 99, tenant: T1 }, env, 2_000_000_000);
+  const m = party(readState(env)).members[0]!;
+  expect([m.keep, m.mentionOnly, party(readState(env)).cursors[CHAT]]).toEqual([undefined, undefined, 3]);
+  tick(PARTY_IDLE_MS * 400);
+  expect((await pollParty(deps)).members).toBe(0);
+});
+
 test("group names carry the Agent Party mark once; titles drop it", () => {
   expect(partyGroupName("实物活动联调")).toBe(PARTY_MARK + "实物活动联调");
   expect(partyGroupName(PARTY_MARK + "实物活动联调")).toBe(PARTY_MARK + "实物活动联调");

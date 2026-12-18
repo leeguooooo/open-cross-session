@@ -16,7 +16,7 @@ import { acquireLock } from "./store.ts";
 import { installLarkHook, larkHookCommand, larkHookTargets, uninstallLarkHook } from "./lark-hooks.ts";
 import { LOOP_LIMIT, partyGroupName, partyTitle, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, withMentions, type GroupUser } from "./lark-party.ts";
 
-export const LARK_SPEC = { value: ["to", "for", "as", "interval", "with", "reply-to", "limit"], bool: ["json", "wide", "once", "as-is", "ask"], minPos: 1, maxPos: null } as const;
+export const LARK_SPEC = { value: ["to", "for", "as", "interval", "with", "reply-to", "limit"], bool: ["json", "wide", "once", "as-is", "ask", "keep", "mention-only"], minPos: 1, maxPos: null } as const;
 const OWNER_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,200}$/;
 const DURATION_RE = /^(\d{1,4})(m|h|d)$/;
 const UNIT = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
@@ -46,7 +46,7 @@ export async function cmdLark(parsed: Parsed, lang: Lang, env: NodeJS.ProcessEnv
   const allowed: Record<string, string[]> = {
     send: ["to", "for", "wide", "once"], reply: ["to", "for", "once"], watch: ["to", "for", "as", "wide", "once"], unwatch: [], list: ["json"],
     start: ["interval"], serve: ["interval", "once"], status: ["json"], stop: [], hook: [],
-    party: ["to", "with", "reply-to", "limit", "json", "as-is", "ask"],
+    party: ["to", "with", "reply-to", "limit", "json", "as-is", "ask", "keep", "mention-only"],
   };
   if (sub === undefined || allowed[sub] === undefined) throw new Error(L.usage);
   for (const key of parsed.flags.keys()) if (!allowed[sub]!.includes(key)) throw new Error(L.usage);
@@ -157,7 +157,7 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
   const action = rest[0];
   const flag = (name: string) => { const v = parsed.flags.get(name); return typeof v === "string" ? v : undefined; };
   const allowed: Record<string, string[]> = {
-    new: ["to", "with"], join: ["to"], announce: [], invite: ["with"], leave: [], send: ["reply-to", "as-is", "ask"], read: ["limit"], resume: [], list: ["json"],
+    new: ["to", "with"], join: ["to", "keep", "mention-only"], announce: [], invite: ["with"], leave: [], send: ["reply-to", "as-is", "ask"], read: ["limit"], resume: [], list: ["json"],
   };
   if (action === undefined || allowed[action] === undefined) throw new Error(L.usage);
   for (const key of parsed.flags.keys()) if (!allowed[action]!.includes(key)) throw new Error(L.usage);
@@ -166,7 +166,7 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
     if (parsed.flags.has("json")) { console.log(JSON.stringify({ members: p.members, sends: p.sends, limit: LOOP_LIMIT })); return; }
     if (p.members.length === 0) { console.log(L.partyNone); return; }
     for (const m of p.members) {
-      console.log([m.chat, m.title ?? "", "→ " + m.owner, L.partyLoop(p.sends[m.chat] ?? 0, LOOP_LIMIT), L.partyActive(new Date(m.active).toLocaleString())].filter((s) => s !== "").join("  "));
+      console.log([m.chat, m.title ?? "", "→ " + m.owner, L.partyLoop(p.sends[m.chat] ?? 0, LOOP_LIMIT), m.keep === true ? L.partyKeep : "", m.mentionOnly === true ? L.partyMentionOnly : "", L.partyActive(new Date(m.active).toLocaleString())].filter((s) => s !== "").join("  "));
     }
     return;
   }
@@ -225,9 +225,10 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
     const listed = parseLarkJson(await run(["im", "+chat-messages-list", "--chat-id", chat, "--as", "user", "--order", "desc", "--page-size", "1", "--no-reactions", "--format", "json"]));
     if (!listed.ok) throw new Error(L.lookupFailed(chat, listed.error.message || listed.error.type));
     const top = Number(((listed.data.messages as LarkMessage[] | undefined) ?? [])[0]?.message_position);
-    const { member, previous } = joinParty({ chat, owner, cursor: Number.isFinite(top) ? top : -1, tenant: users.find((u) => u.id === me)?.tenant ?? null }, env);
+    const { member, previous } = joinParty({ chat, owner, cursor: Number.isFinite(top) ? top : -1, tenant: users.find((u) => u.id === me)?.tenant ?? null,
+      keep: parsed.flags.has("keep"), mentionOnly: parsed.flags.has("mention-only") }, env);
     if (previous !== null) console.error(L.partyTakenOver(previous));
-    console.error(L.partyJoined(chat, member.owner));
+    console.error(L.partyJoined(chat, member.owner, member.keep === true, member.mentionOnly === true));
     await reportPoller(L, env);
     return;
   }
