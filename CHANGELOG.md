@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `ocs spawn <dir> -- <task>` (#131): hand a task to a new Claude Code (`--host codex`: Codex) session in another folder, opened in a visible terminal: a Rex pane when Rex runs, else the current tmux, a Terminal/iTerm window, else headless (`--via wt` for Windows Terminal). The task asks the new session to `ocs dm` you at each milestone, and you get at most two notices (last reply + screen tail): one if it needs a person (a startup prompt such as "trust this folder", which only the user answers, or a permission prompt) and one when it finishes or exits. Terminals only run `ocs _spawn-run <job>`; the task text never goes through a shell, AppleScript or cmd.exe, and a job runs once. See docs/spawn.md.
+- `ocs peek <session>`: the last turns of a local session's own record (inputs, replies, tool calls) and whether it waits for a person, without waking it.
+- `ocs who` shows Claude sessions waiting on a permission prompt as `waiting (needs a person)`, and spawned sessions that have not started their conversation. `ocs doctor` says whether Rex is installed.
+
 ## 0.9.39
 
 - `ocs lark party`: the agent speaks as the user, so the wake now tells it to write in the first person (never the user's name or "after X confirms") and to `party send --ask` before taking on work, promising a time or agreeing to a plan for the user; plain facts still go out directly (#129, #130).

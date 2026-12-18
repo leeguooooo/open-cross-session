@@ -10,8 +10,8 @@
 bun install
 bun test               # 真 UDS 端到端 + 假 IPC 路由器全握手 + 真脱离终端的 idle watcher
 bunx tsc --noEmit
-bun src/cli.ts <cmd>   # 本地跑 CLI（who/dm/send/read/notify-when-idle/sessions/watch/doctor/upgrade/lan）
-                       # 内部子命令（不进 help）：_idle-watch、_claude-wake（回执 helper）、_lan-daemon
+bun src/cli.ts <cmd>   # 本地跑 CLI（who/dm/send/read/notify-when-idle/spawn/peek/sessions/watch/doctor/upgrade/lan）
+                       # 内部子命令（不进 help）：_idle-watch、_claude-wake（回执 helper）、_lan-daemon、_spawn-run
 ```
 
 发布：main 的 macOS / Linux / Windows CI 通过后，若 `CHANGELOG.md` 的 `Unreleased` 非空，自动递增 patch、同步 `package.json` / `OCS_VERSION` / changelog、原子推送版本提交及 tag，并直接调用 release workflow。较旧 main 的 CI、空说明均跳过。四平台构建、签名、测试及校验和全部通过后才公开 GitHub Release；失败可重跑对应 CI 的失败 job。手动 `v*` tag 发布入口保留（minor / major 需同步版本及 changelog）。**不发 npm registry。**
@@ -43,6 +43,8 @@ bun src/cli.ts <cmd>   # 本地跑 CLI（who/dm/send/read/notify-when-idle/sessi
 18. **Cursor（`src/cursor.ts` / `src/cursor-worker.ts`，docs/cursor.md）只有 headless 接收端**：Cursor 不允许别的进程唤醒已打开的对话（IDE 与交互式 `cursor-agent` 都一样；hooks 只在该对话自己的回合边界触发，不是投递通道），绝不 `--resume` 别人开着的对话、不模拟按键、不用 deeplink。接收端只 resume 自己用 `create-chat` 建、按频道 + 工作目录存在 `chats` 表里的对话；建对话期间收到 stop 就不再起任务；建不出来就失败，不换个对话重跑。不加 `--force`/`--yolo`/`--approve-mcps`/`--sandbox`，更严的 `--mode ask|plan` 只在用户显式传入时用。Windows 只跑 `versions/<最新>/node.exe index.js`，拒绝 `.cmd/.bat/.ps1`（cmd.exe 会重新解析对方可控的正文）；CLI 子进程 `windowsHide` 且**不许 detached**（否则它起的每个控制台子进程都会弹窗），管道身份在实际写帧的句柄上核对。写出无确认 = unknown 不重发；执行中断的任务不重跑。`test/cursor*.test.ts` 守着，改之前先跑变异自检。
 
 19. **agent party 是附加功能，单独放在 `src/party/`（docs/party.md）**：ocs 的核心是「主动通知 agent」的基础设施，party（飞书群协作）不能把核心撑大。核心只在 `src/lark-cli.ts` 一处接 party（`party` 子命令、轮询进程每轮一次 `pollParty`、status 的群行）；party 可以用核心库（`lark.ts`、`lan-autostart.ts`、`i18n*.ts`），绝不 import 命令层（`lark-cli.ts`、`cli.ts`），需要的东西走 `PartyCore` 参数传进来。party 的文案在 `src/party/i18n.ts`，测试在 `test/party/`，`test/party/boundary.test.ts` 守着这条边界。新的群协作功能往 `src/party/` 里加。
+
+20. **`ocs spawn`（`src/spawn.ts`，#131，docs/spawn.md）**：终端里只跑 `<ocs> _spawn-run <job id> <ocs home>`，任务正文只在 0600 job 文件里、作为 `--` 之后的一个 argv 元素交给宿主，绝不拼进 shell / AppleScript / cmd.exe 字符串；Windows 只直接起 `.exe`。job 用原子 rename 认领，只跑一次。ocs 绝不替新会话回答任何提示（信任文件夹、权限、Codex hooks 审查），不加任何绕过权限的参数，`--mode` 只传用户自己选的。Codex 只认头部带本次 `[ocs-spawn <id>]` 标记的唯一新 rollout。通知上限：「要人处理」一条 + 「结束」一条；通知里的屏幕只读 spawn 自己开的那个面板（继承来的 `REX_BLOCK` / `TMUX_PANE` 不算）。`test/spawn.test.ts` 守着，改之前先跑变异自检。
 
 ## 路线（owner 已拍板）
 
