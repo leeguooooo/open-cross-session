@@ -11,7 +11,7 @@
 // are treated as handed over.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { acquireLock, ocsHome } from "./store.ts";
 
@@ -63,7 +63,11 @@ export interface LarkState {
   inflight: string[];
   attempts: Record<string, number>;
   authNotified: number;
+  /** owner → wakes `ocs dm` parked because the owner had no live session (cleared by the next real wake). */
+  parked: Record<string, ParkedWakes>;
 }
+
+export interface ParkedWakes { since: number; last: number; count: number }
 
 export interface LarkMessage {
   message_id?: string;
@@ -93,7 +97,7 @@ export const pollerPath = (env: NodeJS.ProcessEnv) => join(larkDir(env), "poller
 export const pollerLogPath = (env: NodeJS.ProcessEnv) => join(larkDir(env), "poller.log");
 
 export function emptyState(): LarkState {
-  return { v: 1, watches: [], chats: {}, polled: {}, threads: {}, handled: [], inflight: [], attempts: {}, authNotified: 0 };
+  return { v: 1, watches: [], chats: {}, polled: {}, threads: {}, handled: [], inflight: [], attempts: {}, authNotified: 0, parked: {} };
 }
 
 function ensureDir(env: NodeJS.ProcessEnv): void {
@@ -149,6 +153,32 @@ export function parseLarkJson(result: LarkResult): LarkJson {
   }
   const detail = (result.stderr || result.stdout).trim().split("\n").slice(-3).join(" ").slice(0, 300);
   return { ok: false, error: { type: result.code === null ? "timeout" : "unknown", subtype: "", message: detail || "exit " + String(result.code), exit: result.code } };
+}
+
+/** What `ocs dm --json` said about the wake: "parked" = stored, but the owner has no live session. */
+export function dmWake(output: string): string | null {
+  for (const line of output.split("\n").reverse()) {
+    const start = line.indexOf("{");
+    if (start < 0) continue;
+    try {
+      const parsed = JSON.parse(line.slice(start)) as { v?: unknown; wake?: unknown };
+      if (parsed.v === 1) return typeof parsed.wake === "string" ? parsed.wake : null;
+    } catch { /* not the JSON line */ }
+  }
+  return null;
+}
+
+/** Remember wakes that found no live session, so `ocs lark status` can say so; a real wake clears it. */
+export function noteWake(env: NodeJS.ProcessEnv, owner: string, wake: string | null, now: number): void {
+  if (wake === null) return;
+  updateState(env, (state) => {
+    const parked = typeof state.parked === "object" && state.parked !== null ? state.parked : {};
+    state.parked = parked;
+    if (wake === "accepted" || wake === "deferred") { delete parked[owner]; return; }
+    if (wake !== "parked") return;
+    const old = parked[owner];
+    parked[owner] = { since: old?.since ?? now, last: now, count: (old?.count ?? 0) + 1 };
+  });
 }
 
 /** Problems a person has to fix (login, scopes, profile): lark-cli exits 3 for auth, "config" covers a missing profile. */
@@ -457,12 +487,19 @@ export function larkCliPath(env: NodeJS.ProcessEnv = process.env): string | null
   return null;
 }
 
+/** lark-cli is a `#!/usr/bin/env node` script: under launchd/systemd (bare PATH) node must be found next to it. */
+export function larkChildEnv(bin: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const dirs = [...(env.PATH ?? "").split(delimiter), dirname(bin), join(homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
+  return { ...env, PATH: [...new Set(dirs.filter((d) => d !== ""))].join(delimiter) };
+}
+
 export function larkCliRunner(bin: string, env: NodeJS.ProcessEnv, timeoutMs = 60_000): LarkRun {
+  const childEnv = larkChildEnv(bin, env);
   return (args) => new Promise((resolve) => {
     let stdout = "";
     let stderr = "";
     let settled = false;
-    const child = spawn(bin, [...args], { env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(bin, [...args], { env: childEnv, stdio: ["ignore", "pipe", "pipe"] });
     const timer = setTimeout(() => { child.kill("SIGTERM"); finish(null); }, timeoutMs);
     const finish = (code: number | null) => {
       if (settled) return;

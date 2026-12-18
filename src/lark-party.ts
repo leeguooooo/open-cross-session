@@ -19,6 +19,8 @@ export const PARTY_MARK = "【Agent Party】";
 export const partyGroupName = (title: string) => (title.startsWith(PARTY_MARK) ? title : PARTY_MARK + title).slice(0, 60);
 export const partyTitle = (name: string) => name.replaceAll(PARTY_MARK, "").trim();
 export const PARTY_IDLE_MS = 7 * 86_400_000;
+/** In an --all group the loop guard counts the agent's sends in this rolling window. */
+export const ALL_WINDOW_MS = 3_600_000;
 const PENDING_MS = 5 * 60_000;
 const KEEP = 2000;
 const MAX_ATTEMPTS = 5;
@@ -38,6 +40,8 @@ export interface PartyMember {
   keep?: boolean;
   /** Only an @-mention wakes; replies to your messages do not (a busy group). */
   mentionOnly?: boolean;
+  /** Wake on every message people of our tenant post in the group, not only @-mentions of us and replies to us. */
+  all?: boolean;
 }
 
 export interface PartyState {
@@ -54,6 +58,8 @@ export interface PartyState {
   mine: string[];
   /** Questions the agent left for the user to decide with a reaction (👍 yes, 👎 no). */
   asks: PartyAsk[];
+  /** chat → when our agent started each send in the last hour (--all groups: at most LOOP_LIMIT per rolling hour). */
+  times: Record<string, number[]>;
 }
 
 export interface PartyAsk { chat: string; id: string; owner: string; at: number; text: string }
@@ -70,7 +76,7 @@ export function verdict(reactions: Array<{ emoji?: string; by?: string }>, self:
 }
 
 export function emptyParty(): PartyState {
-  return { members: [], cursors: {}, polled: {}, sends: {}, pending: {}, sent: [], mine: [], asks: [] };
+  return { members: [], cursors: {}, polled: {}, sends: {}, pending: {}, sent: [], mine: [], asks: [], times: {} };
 }
 
 export function party(state: LarkState): PartyState {
@@ -92,22 +98,29 @@ type Mention = { id?: string; name?: string };
 const mentionsOf = (m: LarkMessage): Mention[] => ((m as LarkMessage & { mentions?: Mention[] }).mentions ?? []);
 const tenantOf = (m: LarkMessage): string | undefined => (m.sender as { tenant_key?: string } | undefined)?.tenant_key;
 
-/** Should this message wake our member? (Not ours, from a person of our tenant, and @-mentions us or replies to us.) */
-export function wakesUs(message: LarkMessage, member: PartyMember, selfUser: string, mine: ReadonlySet<string>): "mention" | "reply" | null {
+export type WakeKind = "mention" | "reply" | "message";
+
+/** Should this message wake our member? (Not ours, from a person of our tenant, and @-mentions us or replies to us;
+ *  with --all any such message.) */
+export function wakesUs(message: LarkMessage, member: PartyMember, selfUser: string, mine: ReadonlySet<string>): WakeKind | null {
   if (message.deleted === true || typeof message.message_id !== "string") return null;
-  if (message.sender?.id === selfUser) return null;
+  if (message.msg_type === "system" || typeof message.sender?.id !== "string" || message.sender.id === "") return null;
+  if (message.sender.id === selfUser) return null;
   if (message.sender?.sender_type !== undefined && message.sender.sender_type !== "user") return null;
   const tenant = tenantOf(message);
   if (member.tenant !== null && tenant !== undefined && tenant !== member.tenant) return null;
   if (mentionsOf(message).some((x) => x.id === selfUser)) return "mention";
   if (member.mentionOnly === true) return null;
   const replyTo = message.reply_to ?? null;
-  return replyTo !== null && mine.has(replyTo) ? "reply" : null;
+  if (replyTo !== null && mine.has(replyTo)) return "reply";
+  return member.all === true ? "message" : null;
 }
 
 export interface PartyNoteText {
   mentioned: (speaker: string, group: string) => string;
   replied: (speaker: string, group: string) => string;
+  /** Header for a plain message in an --all group. */
+  wrote?: (speaker: string, group: string) => string;
   readFirst: string;
   answer: string;
   silent: string;
@@ -122,7 +135,7 @@ export function plainText(message: LarkMessage): string {
   return message.content ?? "";
 }
 
-export function partyNote(message: LarkMessage, member: PartyMember, kind: "mention" | "reply", T: PartyNoteText): string {
+export function partyNote(message: LarkMessage, member: PartyMember, kind: WakeKind, T: PartyNoteText): string {
   const speaker = message.sender?.name || message.sender?.id || "?";
   const group = member.title !== undefined ? member.title + " (" + member.chat + ")" : member.chat;
   let content = plainText(message);
@@ -131,7 +144,7 @@ export function partyNote(message: LarkMessage, member: PartyMember, kind: "ment
     content += " …";
   }
   return [
-    (kind === "mention" ? T.mentioned : T.replied)(speaker, group),
+    (kind === "mention" ? T.mentioned : kind === "reply" ? T.replied : T.wrote ?? T.mentioned)(speaker, group),
     T.readFirst + " ocs lark party read " + member.chat,
     T.answer + " ocs lark party send " + member.chat + " --reply-to " + String(message.message_id) + " -- '…'",
     T.silent,
@@ -198,7 +211,7 @@ export async function pollParty(deps: PartyPollDeps): Promise<PartyReport> {
           if (!p.mine.includes(id)) p.mine = [...p.mine, id].slice(-KEEP);
           const pending = p.pending[chat];
           const inFlight = pending !== undefined && now() - pending < PENDING_MS;
-          if (!p.sent.includes(id) && !inFlight && (p.sends[chat] ?? 0) > 0) { p.sends[chat] = 0; deps.log("party: you spoke in " + chat + "; loop guard reset"); }
+          if (!p.sent.includes(id) && !inFlight && (p.sends[chat] ?? 0) > 0) { p.sends[chat] = 0; delete p.times[chat]; deps.log("party: you spoke in " + chat + "; loop guard reset"); }
         });
       } else {
         const state = party(readState(env));
@@ -260,7 +273,7 @@ async function pollAsks(deps: PartyPollDeps, self: string, report: PartyReport):
 }
 
 /** Same rules as watches: in flight before the dm, only exit 1 / no spawn retried, never resent. */
-async function deliverTo(deps: PartyPollDeps, message: LarkMessage, member: PartyMember, kind: "mention" | "reply", report: PartyReport): Promise<"done" | "retry"> {
+async function deliverTo(deps: PartyPollDeps, message: LarkMessage, member: PartyMember, kind: WakeKind, report: PartyReport): Promise<"done" | "retry"> {
   const key = "p:" + String(message.message_id) + "@" + member.chat;
   const go = updateState(deps.env, (state) => {
     if (state.handled.includes(key) || state.inflight.includes(key)) return false;
@@ -294,19 +307,19 @@ async function deliverTo(deps: PartyPollDeps, message: LarkMessage, member: Part
 }
 
 function forgetChat(p: PartyState, chat: string): void {
-  delete p.cursors[chat]; delete p.polled[chat]; delete p.sends[chat]; delete p.pending[chat];
+  delete p.cursors[chat]; delete p.polled[chat]; delete p.sends[chat]; delete p.pending[chat]; delete p.times[chat];
 }
 
-export interface JoinInput { chat: string; owner: string; cursor: number; tenant: string | null; title?: string; keep?: boolean; mentionOnly?: boolean }
+export interface JoinInput { chat: string; owner: string; cursor: number; tenant: string | null; title?: string; keep?: boolean; mentionOnly?: boolean; all?: boolean }
 
-/** Bind this machine's session for the group (one per group; a later join takes it over and sets keep / mention-only anew). */
+/** Bind this machine's session for the group (one per group; a later join takes it over and sets keep / mention-only / all anew). */
 export function joinParty(input: JoinInput, env: NodeJS.ProcessEnv, now = Date.now()): { member: PartyMember; previous: string | null } {
   return updateState(env, (state) => {
     const p = party(state);
     const old = p.members.find((m) => m.chat === input.chat);
     const member: PartyMember = { chat: input.chat, owner: input.owner, joined: old?.joined ?? now, active: now, tenant: input.tenant ?? old?.tenant ?? null,
       ...(input.title !== undefined ? { title: input.title } : old?.title !== undefined ? { title: old.title } : {}),
-      ...(input.keep === true ? { keep: true } : {}), ...(input.mentionOnly === true ? { mentionOnly: true } : {}) };
+      ...(input.keep === true ? { keep: true } : {}), ...(input.mentionOnly === true ? { mentionOnly: true } : {}), ...(input.all === true ? { all: true } : {}) };
     p.members = [...p.members.filter((m) => m !== old), member];
     if (p.cursors[input.chat] === undefined) p.cursors[input.chat] = input.cursor;
     return { member, previous: old !== undefined && old.owner !== input.owner ? old.owner : null };
@@ -324,13 +337,29 @@ export function leaveParty(chat: string, env: NodeJS.ProcessEnv): PartyMember | 
 }
 
 export function resumeParty(chat: string, env: NodeJS.ProcessEnv): void {
-  updateState(env, (state) => { party(state).sends[chat] = 0; });
+  updateState(env, (state) => { const p = party(state); p.sends[chat] = 0; delete p.times[chat]; });
 }
 
 /** Take one send from the loop-guard budget before lark-cli runs; refused at LOOP_LIMIT. */
+/** Sends counted against the loop guard now (an --all group counts only the last hour). */
+export function sendCount(p: PartyState, member: PartyMember, now = Date.now()): number {
+  return member.all === true ? (p.times[member.chat] ?? []).filter((t) => now - t < ALL_WINDOW_MS).length : p.sends[member.chat] ?? 0;
+}
+
 export function beginSend(chat: string, env: NodeJS.ProcessEnv, now = Date.now()): { ok: true } | { ok: false; count: number } {
   return updateState(env, (state) => {
     const p = party(state);
+    const member = p.members.find((m) => m.chat === chat);
+    if (member?.all === true) {
+      // A support group answers people all day: the limit is per rolling hour, not "in a row until the user speaks".
+      const recent = (p.times[chat] ?? []).filter((t) => now - t < ALL_WINDOW_MS);
+      p.times[chat] = recent;
+      if (recent.length >= LOOP_LIMIT) return { ok: false as const, count: recent.length };
+      p.times[chat] = [...recent, now];
+      p.sends[chat] = recent.length + 1;
+      p.pending[chat] = now;
+      return { ok: true as const };
+    }
     const count = p.sends[chat] ?? 0;
     if (count >= LOOP_LIMIT) return { ok: false as const, count };
     p.sends[chat] = count + 1;
@@ -345,7 +374,7 @@ export function endSend(chat: string, outcome: { id: string } | "failed" | "unkn
     const p = party(state);
     if (outcome === "unknown") return; // pending expires by itself; the count stays
     delete p.pending[chat];
-    if (outcome === "failed") { p.sends[chat] = Math.max(0, (p.sends[chat] ?? 1) - 1); return; }
+    if (outcome === "failed") { p.sends[chat] = Math.max(0, (p.sends[chat] ?? 1) - 1); p.times[chat]?.pop(); return; }
     p.sent = [...p.sent, outcome.id].slice(-KEEP);
     p.mine = [...p.mine, outcome.id].slice(-KEEP);
     const m = p.members.find((x) => x.chat === chat);

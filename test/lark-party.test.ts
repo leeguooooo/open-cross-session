@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { pollOnce, readState, updateState, type LarkMessage, type LarkRun } from "../src/lark.ts";
+import { dmWake, larkChildEnv, noteWake, pollOnce, readState, updateState, type LarkMessage, type LarkRun } from "../src/lark.ts";
 import {
-  verdict, ASK_TTL_MS, PARTY_MARK, partyGroupName, partyTitle, LOOP_LIMIT, PARTY_IDLE_MS, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, wakesUs, withMentions,
+  verdict, ALL_WINDOW_MS, ASK_TTL_MS, sendCount, PARTY_MARK, partyGroupName, partyTitle, LOOP_LIMIT, PARTY_IDLE_MS, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, wakesUs, withMentions,
   type PartyMember, type PartyPollDeps,
 } from "../src/lark-party.ts";
 import { chmodSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { tempDir, autoCleanupTempDirs } from "./tmp";
 
 autoCleanupTempDirs();
@@ -288,3 +289,106 @@ test("asks: only the user's own 👍 / 👎 decides; a decision wakes the asker 
 function updateStateForTest(env: NodeJS.ProcessEnv, asks: Array<{ chat: string; id: string; owner: string; at: number; text: string }>) {
   updateState(env, (s) => { party(s).asks = asks; });
 }
+
+test("--all: any message from a person of our tenant wakes; still never our own, apps, other tenants, system or sender-less messages", () => {
+  const m = member({ all: true });
+  const mine = new Set<string>();
+  expect(wakesUs(say("om_a1", 1, KARL, "接口 500 了"), m, LEO, mine)).toBe("message");
+  expect(wakesUs(say("om_a2", 1, KARL, "@leo", at(LEO)), m, LEO, mine)).toBe("mention");
+  expect(wakesUs(say("om_a3", 1, LEO, "我自己说"), m, LEO, mine)).toBeNull();
+  expect(wakesUs(say("om_a4", 1, KARL, "bot", { sender: { id: "cli_bot", sender_type: "app" } }), m, LEO, mine)).toBeNull();
+  expect(wakesUs(say("om_a5", 1, KARL, "x", { sender: { id: KARL, sender_type: "user", tenant_key: "other" } as LarkMessage["sender"] }), m, LEO, mine)).toBeNull();
+  expect(wakesUs(say("om_a6", 1, KARL, "karl joined", { msg_type: "system" }), m, LEO, mine)).toBeNull();
+  expect(wakesUs(say("om_a7", 1, KARL, "x", { sender: undefined }), m, LEO, mine)).toBeNull();
+  expect(wakesUs(say("om_a8", 1, KARL, "接口 500 了"), member(), LEO, mine)).toBeNull();
+});
+
+test("--all group: every message wakes once with the group-message header; system messages do not", async () => {
+  const chat: LarkMessage[] = [];
+  const { env, woken, deps } = machine(LEO, chat);
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1, all: true }, env);
+  chat.push(say("om_q0000001", 1, KARL, "支付回调没到"), say("om_sys00001", 2, KARL, "karl 修改了群名", { msg_type: "system" }), say("om_q0000002", 3, KARL, "订单号 123"));
+  await pollParty({ ...deps, text: { ...text, wrote: (s: string) => "WROTE " + s } });
+  await pollParty({ ...deps, text: { ...text, wrote: (s: string) => "WROTE " + s } });
+  expect(woken.map((w) => w.text.split("\n")[0])).toEqual(["WROTE karl", "WROTE karl"]);
+  expect(woken[1]!.text).toContain("--reply-to om_q0000002");
+});
+
+test("--keep --all membership never expires; a join sets --all exactly as given", async () => {
+  const { env, deps, tick } = machine(LEO, []);
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1, all: true, keep: true }, env, 1_000_000);
+  tick(PARTY_IDLE_MS * 10);
+  expect((await pollParty(deps)).members).toBe(1);
+  expect(party(readState(env)).members[0]).toMatchObject({ all: true, keep: true });
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1 }, env, 1_000_000 + PARTY_IDLE_MS * 10);
+  const plain = party(readState(env)).members[0]!;
+  expect(plain.all).toBeUndefined();
+  expect(plain.keep).toBeUndefined();
+  tick(PARTY_IDLE_MS + 1);
+  expect((await pollParty(deps)).members).toBe(0);
+});
+
+test("loop guard in an --all group: at most LOOP_LIMIT agent sends per rolling hour; without --all the old rule stays", () => {
+  const env = { OCS_HOME: tempDir("ocs-party-") };
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1, all: true, keep: true }, env);
+  const t0 = 5_000_000;
+  // Steady answers every 10 minutes never pause: only the last hour counts.
+  for (let i = 0; i < 3 * LOOP_LIMIT; i++) { expect(beginSend(CHAT, env, t0 + i * 600_000).ok).toBe(true); endSend(CHAT, { id: "om_s" + String(i).padStart(6, "0") }, env, t0 + i * 600_000); }
+  // A burst stops at LOOP_LIMIT and opens again as the hour rolls on.
+  const t1 = t0 + 100 * ALL_WINDOW_MS;
+  for (let i = 0; i < LOOP_LIMIT; i++) expect(beginSend(CHAT, env, t1 + i).ok).toBe(true);
+  expect(beginSend(CHAT, env, t1 + LOOP_LIMIT)).toEqual({ ok: false, count: LOOP_LIMIT });
+  expect(sendCount(party(readState(env)), party(readState(env)).members[0]!, t1 + LOOP_LIMIT)).toBe(LOOP_LIMIT);
+  expect(beginSend(CHAT, env, t1 + ALL_WINDOW_MS).ok).toBe(true);
+  // A failed send gives its slot back; resume clears the window.
+  endSend(CHAT, "failed", env);
+  resumeParty(CHAT, env);
+  expect(party(readState(env)).times[CHAT]).toBeUndefined();
+  // Without --all the hour changes nothing.
+  const plain = { OCS_HOME: tempDir("ocs-party-") };
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1 }, plain);
+  for (let i = 0; i < LOOP_LIMIT; i++) beginSend(CHAT, plain, t0 + i * 600_000);
+  expect(beginSend(CHAT, plain, t0 + 10 * ALL_WINDOW_MS)).toEqual({ ok: false, count: LOOP_LIMIT });
+});
+
+test("a wake parked for lack of a live session is recorded for status; a real wake clears it", () => {
+  const env = { OCS_HOME: tempDir("ocs-park-") };
+  const parked = '{"v":1,"command":"dm","stored":true,"wake":"parked","exit":0,"lines":[]}';
+  expect(dmWake("noise\n" + parked + "\n")).toBe("parked");
+  expect(dmWake("not json")).toBeNull();
+  noteWake(env, "claude-gone0001", dmWake(parked), 100);
+  noteWake(env, "claude-gone0001", "parked", 200);
+  noteWake(env, "claude-gone0001", "failed", 300);
+  expect(readState(env).parked).toEqual({ "claude-gone0001": { since: 100, last: 200, count: 2 } });
+  noteWake(env, "claude-gone0001", null, 400);
+  expect(readState(env).parked["claude-gone0001"]?.count).toBe(2);
+  noteWake(env, "claude-gone0001", "accepted", 500);
+  expect(readState(env).parked).toEqual({});
+});
+
+test("lark poller login item: its own label and unit running `ocs lark serve`; none on Windows; the LAN one is unchanged", async () => {
+  const { larkAutostartPlan } = await import("../src/lark-cli.ts");
+  const { autostartPlan } = await import("../src/lan-autostart.ts");
+  const mac = larkAutostartPlan({ OCS_HOME: "/tmp/h" }, "darwin", "/Users/x")!;
+  expect(mac).toMatchObject({ kind: "file", path: join("/Users/x", "Library", "LaunchAgents", "com.leeguooooo.ocs.lark.plist") });
+  const content = (mac as { content: string }).content;
+  expect(content).toContain("<string>com.leeguooooo.ocs.lark</string>");
+  expect(content).toContain("<string>lark</string>\n    <string>serve</string>");
+  expect(content).toContain("<key>OCS_HOME</key>");
+  expect(content).toContain("<key>StandardOutPath</key>\n  <string>" + join("/tmp/h", "lark", "poller.log") + "</string>");
+  expect(content).toContain("<false/>"); // no KeepAlive: `ocs lark stop` stops it, a busy lock does not respawn-loop
+  const linux = larkAutostartPlan({}, "linux", "/home/x")!;
+  expect(linux).toMatchObject({ path: join("/home/x", ".config", "systemd", "user", "ocs-lark.service"), activate: ["systemctl", "--user", "enable", "ocs-lark.service"] });
+  expect((linux as { content: string }).content).toMatch(/ExecStart=.* lark serve\n/);
+  expect(larkAutostartPlan({}, "win32", "C:\\Users\\x")).toBeNull();
+  expect(autostartPlan("linux", ["/o"], {}, "/home/x")).toMatchObject({ path: join("/home/x", ".config", "systemd", "user", "ocs-lan.service") });
+  expect(autostartPlan("win32", ["C:\\o.exe"], {}, "C:\\x")).toMatchObject({ kind: "registry", value: "ocs-lan" });
+});
+
+test("lark-cli runs with its own directory on PATH (launchd gives a bare PATH and lark-cli is an env-node script)", () => {
+  const bin = join("/Users/x", ".nvm", "bin", "lark-cli");
+  const path = larkChildEnv(bin, { PATH: ["/usr/bin", "/bin"].join(delimiter), OCS_HOME: "/h" }).PATH!.split(delimiter);
+  expect(path.slice(0, 3)).toEqual(["/usr/bin", "/bin", join("/Users/x", ".nvm", "bin")]);
+  expect(path).toContain("/opt/homebrew/bin");
+  expect(new Set(path).size).toBe(path.length);
+});
