@@ -159,6 +159,57 @@ test("membership: one session per group (a later join takes over), ends after 7 
   expect(leaveParty(CHAT, env)).toBeNull();
 });
 
+test("several groups on one machine stay apart: own session, cursor, loop guard and failures per group", async () => {
+  const A = "oc_groupA001", B = "oc_groupB001";
+  const chats: Record<string, LarkMessage[]> = { [A]: [], [B]: [] };
+  const down = new Set<string>();
+  const { env, woken, deps } = machine(LEO, [], [0, 1, 0, 0]);
+  deps.run = async (args) => {
+    const chat = args[args.indexOf("--chat-id") + 1]!;
+    if (down.has(chat)) return { code: 1, stdout: "", stderr: "network down" };
+    return { code: 0, stdout: JSON.stringify({ ok: true, data: { messages: chats[chat] } }), stderr: "" };
+  };
+  joinParty({ chat: A, owner: "claude-aaaa0001", cursor: 0, tenant: T1, title: "login bug" }, env);
+  joinParty({ chat: B, owner: "codex-bbbb0002", cursor: 0, tenant: T1, title: "pay bug" }, env);
+  const inA = (id: string, pos: number) => ({ ...say(id, pos, KARL, "@leo A", at(LEO)), chat_id: A });
+  const inB = (id: string, pos: number) => ({ ...say(id, pos, KARL, "@leo B", at(LEO)), chat_id: B });
+
+  // A cannot be read this round; B is woken anyway.
+  down.add(A);
+  chats[A]!.push(inA("om_a0000001", 1));
+  chats[B]!.push(inB("om_b0000001", 1));
+  const r1 = await pollParty(deps);
+  expect(r1.errors).toHaveLength(1);
+  expect(woken.map((w) => w.owner)).toEqual(["codex-bbbb0002"]);
+  expect(party(readState(env)).cursors).toEqual({ [A]: 0, [B]: 1 });
+
+  // A is back; its delivery fails once (exit 1) and waits, B goes on.
+  down.delete(A);
+  chats[B]!.push(inB("om_b0000002", 2));
+  await pollParty(deps);
+  await pollParty(deps);
+  expect(woken.map((w) => w.owner + " " + w.text.split("\n")[1])).toEqual([
+    "codex-bbbb0002 Read: ocs lark party read " + B,
+    "claude-aaaa0001 Read: ocs lark party read " + A, // exit 1, retried
+    "codex-bbbb0002 Read: ocs lark party read " + B,
+    "claude-aaaa0001 Read: ocs lark party read " + A,
+  ]);
+  expect(party(readState(env)).cursors).toEqual({ [A]: 1, [B]: 2 });
+
+  // A's loop guard is spent; B can still send.
+  for (let i = 0; i < LOOP_LIMIT; i++) { beginSend(A, env); endSend(A, { id: "om_as" + String(i).padStart(6, "0") }, env); }
+  expect(beginSend(A, env).ok).toBe(false);
+  expect(beginSend(B, env).ok).toBe(true);
+  endSend(B, { id: "om_bs000001" }, env);
+
+  // Leaving A keeps B as it was.
+  leaveParty(A, env);
+  const p = party(readState(env));
+  expect(p.members.map((m) => m.chat)).toEqual([B]);
+  expect(p.cursors).toEqual({ [B]: 2 });
+  expect(p.sends).toEqual({ [B]: 1 });
+});
+
 test("group names carry the Agent Party mark once; titles drop it", () => {
   expect(partyGroupName("实物活动联调")).toBe(PARTY_MARK + "实物活动联调");
   expect(partyGroupName(PARTY_MARK + "实物活动联调")).toBe(PARTY_MARK + "实物活动联调");
