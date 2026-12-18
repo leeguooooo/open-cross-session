@@ -1,0 +1,552 @@
+// `ocs spawn`（#131）：把一件事交给另一个目录里的新 agent 会话，开在看得见的终端里，并在它空闲、等人处理、
+// 退出或没起来时通知发起方一次。
+//
+// 安全形状：所有终端（rex / tmux / Terminal / iTerm / wt / 无头）只运行 `<ocs> _spawn-run <uuid>`。任务正文只
+// 落在 0600 的任务文件里，由这个包装进程按 argv 数组交给宿主——永远不拼进 shell、AppleScript 或 cmd.exe 字符串。
+// 任务文件靠原子 rename 认领，终端恢复、重开都不会把同一件事跑第二遍。
+//
+// 通知只发一次（铁律 8）：包装进程是宿主的父进程，盯它的会话状态，第一次出现「做完后空闲 / 等人处理 /
+// 一直没进入对话 / 退出 / 没起来」就 `ocs dm` 发起方，之后只等宿主退出。Claude 用 --session-id 预先定下会话 id，
+// 按完整 id + 子进程 pid 认会话，绝不按「这个目录里最新的会话」去猜。
+
+import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { accessSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, delimiter, join } from "node:path";
+import { stripSessionEnv } from "./claude-channel.ts";
+import { resolveSessionSocketByPid } from "./claude-inject.ts";
+import { codexSessionsRoot, codexShortId, listCodexRolloutFiles, listCodexSessions } from "./codex-sessions.ts";
+import { spawnDetached } from "./detach.ts";
+import type { Lang } from "./i18n.ts";
+import { spawnMessages, type SpawnEventKind, type SpawnMessages } from "./i18n-spawn.ts";
+import { formatDuration, selfCommand } from "./idle.ts";
+import { claudeShortId } from "./names.ts";
+import { codexTaskState, lastAssistantText } from "./peek.ts";
+import { readRecordTail, sessionRecordPath } from "./seen-wakes.ts";
+import { ocsHome } from "./store.ts";
+import { neutralizeWakeBody, truncateUtf8 } from "./wake.ts";
+
+export const SPAWN_RUN_COMMAND = "_spawn-run";
+export type SpawnHost = "claude" | "codex";
+export type Launcher = "rex" | "tmux" | "terminal" | "iterm" | "wt" | "headless";
+export const LAUNCHERS: readonly Launcher[] = ["rex", "tmux", "terminal", "iterm", "wt", "headless"];
+
+export interface SpawnJob {
+  v: 1;
+  id: string;
+  dir: string;
+  host: SpawnHost;
+  prompt: string;
+  /** 发起方的 ocs 地址；不在 agent 会话里发起时为 null（不通知、不让它回报）。 */
+  spawner: string | null;
+  /** 发起方是 Claude 会话：通知里才提 notify-when-idle（它只支持 Claude ↔ Claude）。 */
+  spawnerIsClaude: boolean;
+  /** Claude：预先定下的会话 id（--session-id）。 */
+  sessionId: string | null;
+  launcher: Launcher;
+  /** 用户显式给的权限模式；ocs 自己从不加放行类参数。 */
+  mode: string | null;
+  lang: Lang;
+  created: number;
+  ocsHome: string;
+}
+
+export type SpawnScreen = { kind: "rex"; block: string } | { kind: "tmux"; pane: string };
+
+export interface SpawnState {
+  id: string;
+  wrapperPid: number;
+  started: number;
+  host: SpawnHost;
+  dir: string;
+  childPid?: number;
+  sessionId?: string | null;
+  threadId?: string;
+  error?: string;
+  notice?: SpawnEventKind;
+  noticeExit?: number | null;
+  exited?: boolean;
+  exitCode?: number | null;
+  screen?: SpawnScreen;
+  log?: string;
+}
+
+const ID_RE = /^[0-9a-f-]{36}$/;
+
+export function spawnDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(ocsHome(env), "spawn");
+}
+const jobPath = (id: string, env?: NodeJS.ProcessEnv) => join(spawnDir(env), `${id}.job.json`);
+const runPath = (id: string, env?: NodeJS.ProcessEnv) => join(spawnDir(env), `${id}.run.json`);
+const statePath = (id: string, env?: NodeJS.ProcessEnv) => join(spawnDir(env), `${id}.state.json`);
+export const spawnLogPath = (id: string, env?: NodeJS.ProcessEnv) => join(spawnDir(env), `${id}.log`);
+
+function writePrivate(path: string, value: unknown): void {
+  const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
+  renameSync(tmp, path);
+}
+
+export function saveSpawnState(state: SpawnState, env?: NodeJS.ProcessEnv): void {
+  mkdirSync(spawnDir(env), { recursive: true, mode: 0o700 });
+  writePrivate(statePath(state.id, env), state);
+}
+
+export function loadSpawnState(id: string, env?: NodeJS.ProcessEnv): SpawnState | null {
+  if (!ID_RE.test(id)) return null;
+  try {
+    const value = JSON.parse(readFileSync(statePath(id, env), "utf8")) as SpawnState;
+    return typeof value === "object" && value !== null && value.id === id && typeof value.wrapperPid === "number" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function isJob(value: unknown): value is SpawnJob {
+  const j = value as Partial<SpawnJob> | null;
+  return typeof j === "object" && j !== null && j.v === 1 && typeof j.id === "string" && ID_RE.test(j.id) &&
+    typeof j.dir === "string" && (j.host === "claude" || j.host === "codex") && typeof j.prompt === "string" &&
+    (j.spawner === null || typeof j.spawner === "string") && (j.sessionId === null || (typeof j.sessionId === "string" && ID_RE.test(j.sessionId))) &&
+    LAUNCHERS.includes(j.launcher as Launcher) && (j.mode === null || typeof j.mode === "string") &&
+    (j.lang === "en" || j.lang === "zh") && typeof j.ocsHome === "string";
+}
+
+export function createSpawnJob(input: Omit<SpawnJob, "v" | "id" | "created" | "sessionId">, env?: NodeJS.ProcessEnv): SpawnJob {
+  const job: SpawnJob = { v: 1, id: randomUUID(), created: Date.now(), sessionId: input.host === "claude" ? randomUUID() : null, ...input };
+  mkdirSync(spawnDir(env), { recursive: true, mode: 0o700 });
+  writePrivate(jobPath(job.id, env), job);
+  return job;
+}
+
+export function dropSpawnJob(id: string, env?: NodeJS.ProcessEnv): void {
+  try { unlinkSync(jobPath(id, env)); } catch { /* claimed or gone */ }
+}
+
+/** 一次性认领：rename 成功的那个进程才跑。 */
+export function claimSpawnJob(id: string, env?: NodeJS.ProcessEnv): SpawnJob | null {
+  if (!ID_RE.test(id)) return null;
+  try {
+    renameSync(jobPath(id, env), runPath(id, env));
+  } catch {
+    return null;
+  }
+  try {
+    const job = JSON.parse(readFileSync(runPath(id, env), "utf8")) as unknown;
+    return isJob(job) && job.id === id ? job : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 7 天前、包装进程已不在的残留文件。 */
+export function pruneSpawnFiles(env?: NodeJS.ProcessEnv, now = Date.now()): void {
+  let files: string[];
+  try { files = readdirSync(spawnDir(env)); } catch { return; }
+  for (const file of files) {
+    const path = join(spawnDir(env), file);
+    try {
+      if (now - statSync(path).mtimeMs < 7 * 86_400_000) continue;
+      const id = file.slice(0, 36);
+      const state = loadSpawnState(id, env);
+      if (state !== null && pidAlive(state.wrapperPid)) continue;
+      unlinkSync(path);
+    } catch { /* gone */ }
+  }
+}
+
+export function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** PATH 上有没有这个可执行文件（Windows 按 PATHEXT）。 */
+export function onPath(bin: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): boolean {
+  const exts = platform === "win32" ? (env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";").filter((e) => e !== "") : [""];
+  for (const dir of (env.PATH ?? env.Path ?? "").split(platform === "win32" ? ";" : delimiter)) {
+    if (dir === "") continue;
+    for (const ext of exts) {
+      try {
+        accessSync(join(dir, bin + ext.toLowerCase()), constants.X_OK);
+        return true;
+      } catch { /* next */ }
+      if (ext !== "") {
+        try { accessSync(join(dir, bin + ext), constants.X_OK); return true; } catch { /* next */ }
+      }
+    }
+  }
+  return false;
+}
+
+export interface LauncherEnv {
+  platform: NodeJS.Platform;
+  env: NodeJS.ProcessEnv;
+  has: (bin: string) => boolean;
+  /** Rex 服务端在跑（装了但没开不算「看得见」）。 */
+  rexUp: () => boolean;
+}
+
+/** 选终端：Rex → 当前 tmux → macOS iTerm/Terminal → Windows Terminal → 后台 tmux → 无头。 */
+export function pickLauncher(via: string | undefined, e: LauncherEnv): { ok: true; launcher: Launcher } | { ok: false; reason: "bad" | "unavailable" } {
+  const available = (l: Launcher): boolean => {
+    switch (l) {
+      case "rex": return e.has("rex") && e.rexUp();
+      case "tmux": return e.has("tmux");
+      case "terminal": return e.platform === "darwin";
+      case "iterm": return e.platform === "darwin" && existsSync("/Applications/iTerm.app");
+      case "wt": return e.platform === "win32" && e.has("wt");
+      case "headless": return true;
+    }
+  };
+  if (via !== undefined) {
+    if (!LAUNCHERS.includes(via as Launcher)) return { ok: false, reason: "bad" };
+    return available(via as Launcher) ? { ok: true, launcher: via as Launcher } : { ok: false, reason: "unavailable" };
+  }
+  if (available("rex")) return { ok: true, launcher: "rex" };
+  if (e.env.TMUX !== undefined && e.env.TMUX !== "" && e.has("tmux")) return { ok: true, launcher: "tmux" };
+  if (e.platform === "darwin") return { ok: true, launcher: e.env.TERM_PROGRAM === "iTerm.app" && available("iterm") ? "iterm" : "terminal" };
+  if (available("wt")) return { ok: true, launcher: "wt" };
+  if (e.has("tmux")) return { ok: true, launcher: "tmux" };
+  return { ok: true, launcher: "headless" };
+}
+
+/** 终端标签：只用安全字符（tmux 会话名不能有 . 和 :）。 */
+export function spawnLabel(dir: string, id: string): string {
+  const base = basename(dir).replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "dir";
+  return `ocs-${base}-${id.slice(0, 4)}`;
+}
+
+const shq = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
+const appleString = (s: string) => '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+
+/**
+ * 打开终端的命令。终端里只跑 `<ocs> _spawn-run <job id>`：任务正文不在这里出现。
+ * 无头不走终端，返回 null。
+ */
+export function launchCommand(launcher: Launcher, self: readonly string[], id: string, dir: string, label: string, insideTmux: boolean): { cmd: string; args: string[] } | null {
+  const run = [...self, SPAWN_RUN_COMMAND, id];
+  switch (launcher) {
+    case "rex":
+      return { cmd: "rex", args: ["run", "--focus=false", "--json", "--cwd", dir, "--label", label, "--", ...run] };
+    case "tmux":
+      return insideTmux
+        ? { cmd: "tmux", args: ["new-window", "-d", "-P", "-F", "#{pane_id}", "-c", dir, "-n", label, ...run] }
+        : { cmd: "tmux", args: ["new-session", "-d", "-P", "-F", "#{pane_id}", "-s", label, "-c", dir, ...run] };
+    case "terminal":
+      return { cmd: "osascript", args: ["-e", `tell application "Terminal" to do script ${appleString(run.map(shq).join(" "))}`] };
+    case "iterm":
+      return { cmd: "osascript", args: ["-e", [
+        'tell application "iTerm"',
+        "set w to (create window with default profile)",
+        `tell current session of w to write text ${appleString(run.map(shq).join(" "))}`,
+        "end tell",
+      ].join("\n")] };
+    case "wt":
+      return { cmd: "wt", args: ["-w", "new", "-d", dir, ...run] };
+    case "headless":
+      return null;
+  }
+}
+
+/** 宿主命令行（argv 数组，正文在 `--` 之后）。ocs 从不自己加放行权限的参数。 */
+export function hostArgv(job: Pick<SpawnJob, "host" | "launcher" | "sessionId" | "mode" | "prompt">): string[] {
+  const headless = job.launcher === "headless";
+  if (job.host === "claude") {
+    return ["claude", ...(headless ? ["-p"] : []), ...(job.sessionId === null ? [] : ["--session-id", job.sessionId]),
+      ...(job.mode === null ? [] : ["--permission-mode", job.mode]), "--", job.prompt];
+  }
+  return ["codex", ...(headless ? ["exec"] : []), "--", job.prompt];
+}
+
+/** 打开终端后能看它屏幕的命令。 */
+export function screenCommand(launcher: Launcher, opened: string | null, label: string, insideTmux: boolean): string | null {
+  if (launcher === "rex" && opened !== null) return `rex capture -b ${opened} --trim`;
+  if (launcher === "tmux" && opened !== null) return insideTmux ? `tmux capture-pane -p -t ${opened}` : `tmux attach -t ${label}`;
+  return null;
+}
+
+/** 跑终端命令；Rex 返回新块 id，tmux 返回 pane id。 */
+export function openTerminal(cmd: { cmd: string; args: string[] }, launcher: Launcher): { ok: true; opened: string | null } | { ok: false; detail: string } {
+  const r = spawnSync(cmd.cmd, cmd.args, { encoding: "utf8", timeout: 15_000, windowsHide: true });
+  if (r.error !== undefined) return { ok: false, detail: r.error.message };
+  if (r.status !== 0) return { ok: false, detail: (r.stderr || r.stdout || `exit ${r.status}`).trim().slice(0, 300) };
+  if (launcher === "rex") {
+    try {
+      const block = (JSON.parse(r.stdout) as { block_ids?: string[] }).block_ids?.[0];
+      return { ok: true, opened: typeof block === "string" ? block : null };
+    } catch {
+      return { ok: true, opened: null };
+    }
+  }
+  if (launcher === "tmux") return { ok: true, opened: r.stdout.trim() || null };
+  return { ok: true, opened: null };
+}
+
+/** 无头：直接在后台起包装进程（它再起宿主，输出进日志）。 */
+export function startHeadless(id: string, dir: string, env: NodeJS.ProcessEnv): void {
+  const [cmd, ...args] = selfCommand();
+  const clean = spawnChildEnv(env, ocsHome(env));
+  // 无头不在任何终端里：别带着发起方的终端身份。
+  for (const key of Object.keys(clean)) if (/^(REX_|TMUX)/.test(key)) delete clean[key];
+  const child = spawnDetached(cmd!, [...args, SPAWN_RUN_COMMAND, id], { cwd: dir, stdio: "ignore", env: clean, windowsHide: true });
+  child.unref();
+}
+
+/** 包装进程自己所在的屏幕，只按它是怎么开的来认：环境里的 REX_BLOCK / TMUX_PANE 可能是从发起方
+ * （或启动 tmux 服务端的那个面板）继承来的，读它会把别人的屏幕当成新会话的发进通知。 */
+export function screenOf(launcher: Launcher, env: NodeJS.ProcessEnv): { screen?: SpawnScreen } {
+  if (launcher === "rex" && env.REX_BLOCK) return { screen: { kind: "rex", block: env.REX_BLOCK } };
+  if (launcher === "tmux" && env.TMUX_PANE) return { screen: { kind: "tmux", pane: env.TMUX_PANE } };
+  return {};
+}
+
+/** 包装进程 / 宿主的环境：去掉会话身份（否则新会话把发起方当成「自己」），钉住 OCS_HOME。 */
+export function spawnChildEnv(env: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
+  const clean = stripSessionEnv(env);
+  for (const key of ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SESSION_ID", "OCS_NAME", "ANTIGRAVITY_CONVERSATION_ID", "HERMES_UI_SESSION_ID"]) delete clean[key];
+  clean.OCS_HOME = home;
+  return clean;
+}
+
+/** 等包装进程在终端里起来（它一起来就写状态文件）。 */
+export async function waitForSpawnState(id: string, ms: number, env?: NodeJS.ProcessEnv, until: (s: SpawnState) => boolean = () => true): Promise<SpawnState | null> {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const state = loadSpawnState(id, env);
+    if (state !== null && until(state)) return state;
+    if (Date.now() >= deadline) return state;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+// ---- 包装进程：盯状态，只通知一次 ----
+
+export const NO_SESSION_MS = 45_000;
+export const WAITING_MS = 10_000;
+export const IDLE_SETTLE_MS = 3_000;
+export const NEVER_WORKED_MS = 90_000;
+
+export interface SpawnWatch {
+  since: number;
+  worked: boolean;
+  busySince?: number;
+  waitingSince?: number;
+  idleSince?: number;
+}
+
+export type SpawnObs = { exited: true; code: number | null } | { exited: false; session: "none" | "busy" | "idle" | "waiting" | "other" };
+
+/**
+ * 一步判定。第一次满足下面任一条就返回要发的通知（调用方发完不再调用）：
+ * 退出；一直没有会话（信任文件夹？）；waiting 持续一会儿；干过活之后空闲稳定下来；一直没干活也一直空闲。
+ */
+export function spawnStep(w: SpawnWatch, obs: SpawnObs, now: number): { watch: SpawnWatch; fire: SpawnEventKind | null } {
+  if (obs.exited) return { watch: w, fire: "exited" };
+  const s = obs.session;
+  if (s === "none") return { watch: w, fire: now - w.since >= NO_SESSION_MS ? "no-session" : null };
+  if (s === "busy") return { watch: { since: w.since, worked: true, busySince: w.busySince ?? now }, fire: null };
+  if (s === "waiting") {
+    const waitingSince = w.waitingSince ?? now;
+    const next = { since: w.since, worked: true, waitingSince, ...(w.busySince === undefined ? {} : { busySince: w.busySince }) };
+    return { watch: next, fire: now - waitingSince >= WAITING_MS ? "waiting" : null };
+  }
+  if (s === "idle") {
+    const base = { since: w.since, worked: w.worked, ...(w.busySince === undefined ? {} : { busySince: w.busySince }) };
+    if (!w.worked) return { watch: base, fire: now - w.since >= NEVER_WORKED_MS ? "idle" : null };
+    const idleSince = w.idleSince ?? now;
+    return { watch: { ...base, idleSince }, fire: now - idleSince >= IDLE_SETTLE_MS ? "idle" : null };
+  }
+  return { watch: { since: w.since, worked: w.worked, ...(w.busySince === undefined ? {} : { busySince: w.busySince }) }, fire: null };
+}
+
+/** 屏幕尾巴：rex / tmux 能读就读，失败就没有。 */
+export function captureScreen(screen: SpawnScreen | undefined): string | null {
+  if (screen === undefined) return null;
+  const r = screen.kind === "rex"
+    ? spawnSync("rex", ["capture", "-b", screen.block, "--trim"], { encoding: "utf8", timeout: 5000 })
+    : spawnSync("tmux", ["capture-pane", "-p", "-t", screen.pane], { encoding: "utf8", timeout: 5000 });
+  if (r.status !== 0 || typeof r.stdout !== "string") return null;
+  return r.stdout;
+}
+
+/** 最后几行非空内容。 */
+export function tailLines(text: string, lines = 15): string {
+  return text.split("\n").map((l) => l.replace(/\s+$/, "")).filter((l) => l !== "").slice(-lines).join("\n");
+}
+
+const quote = (text: string, bytes: number) => truncateUtf8(neutralizeWakeBody(text), bytes).split("\n").map((l) => "> " + l).join("\n");
+
+/** 发给发起方的那一条通知（≤4096B：唤醒正文逐字内联的上限）。 */
+export function spawnNotice(M: SpawnMessages, kind: SpawnEventKind, p: {
+  host: SpawnHost; address: string | null; dir: string; detail: string; canWatch: boolean; reply: string | null; screen: string | null;
+}): string {
+  const parts = [M.event(kind, p.host, p.address ?? M.noAddress, p.dir, p.detail), M.once(p.address, p.canWatch)];
+  if (p.reply !== null && p.reply.trim() !== "") parts.push("", M.lastReply, quote(p.reply, 1200));
+  if (p.screen !== null && p.screen.trim() !== "") parts.push("", M.lastScreen, quote(p.screen, 1200));
+  return truncateUtf8(parts.join("\n"), 3900);
+}
+
+export interface SpawnRunDeps {
+  /** 观测宿主会话（测试替换）。 */
+  observe?: (job: SpawnJob, state: SpawnState) => "none" | "busy" | "idle" | "waiting" | "other";
+  notify?: (spawner: string, body: string, env: NodeJS.ProcessEnv) => Promise<number | null>;
+  pollMs?: number;
+}
+
+function observeClaude(job: SpawnJob, state: SpawnState, env: NodeJS.ProcessEnv): "none" | "busy" | "idle" | "waiting" | "other" {
+  if (state.childPid === undefined) return "none";
+  const r = resolveSessionSocketByPid(state.childPid, { expectSessionId: job.sessionId, env });
+  if (!r.ok) return "none";
+  const s = r.session.status;
+  return s === "busy" || s === "idle" || s === "waiting" ? s : "other";
+}
+
+function observeCodex(job: SpawnJob, state: SpawnState, known: ReadonlySet<string>, env: NodeJS.ProcessEnv): "none" | "busy" | "idle" | "other" {
+  if (state.threadId === undefined) {
+    // 只认「包装进程起来之后新出现、工作目录就是这个目录」的唯一一份记录；两份以上不猜。
+    const fresh = listCodexSessions(codexSessionsRoot(env), { cwd: job.dir, limit: 50 }).filter((s) => !known.has(s.threadId));
+    if (fresh.length !== 1) return "none";
+    state.threadId = fresh[0]!.threadId;
+    saveSpawnState(state, env);
+  }
+  const path = sessionRecordPath({ kind: "codex", threadId: state.threadId }, env);
+  if (path === null) return "none";
+  return codexTaskState(readRecordTail(path, 256 * 1024)) ?? "other";
+}
+
+function lastReply(job: SpawnJob, state: SpawnState, env: NodeJS.ProcessEnv): string | null {
+  const source = job.host === "claude"
+    ? (job.sessionId === null ? null : { kind: "claude" as const, sessionId: job.sessionId })
+    : (state.threadId === undefined ? null : { kind: "codex" as const, threadId: state.threadId });
+  if (source === null) return null;
+  const path = sessionRecordPath(source, env);
+  return path === null ? null : lastAssistantText(source.kind, readRecordTail(path, 256 * 1024));
+}
+
+export function spawnAddress(job: Pick<SpawnJob, "host" | "sessionId">, state: Pick<SpawnState, "threadId"> | null): string | null {
+  if (job.host === "claude") return claudeShortId(job.sessionId);
+  return state?.threadId !== undefined ? codexShortId(state.threadId) : null;
+}
+
+/** `ocs dm --as spawn`：普通投递规则（落盘、回执、停靠）都照旧。 */
+function notifyByDm(spawner: string, body: string, env: NodeJS.ProcessEnv): Promise<number | null> {
+  const [cmd, ...args] = selfCommand();
+  return new Promise((resolve) => {
+    const child = spawn(cmd!, [...args, "dm", "--as", "spawn", "--json", "--", spawner, body], { env, stdio: "ignore", windowsHide: true });
+    const timer = setTimeout(() => { child.kill(); resolve(null); }, 90_000);
+    child.on("error", () => { clearTimeout(timer); resolve(null); });
+    child.on("close", (code) => { clearTimeout(timer); resolve(code); });
+  });
+}
+
+/** `ocs _spawn-run <id>`：在终端里（或后台）跑宿主，盯它，通知一次，返回宿主的退出码。 */
+export async function runSpawnRun(id: string, env: NodeJS.ProcessEnv = process.env, deps: SpawnRunDeps = {}): Promise<number> {
+  const job = claimSpawnJob(id, env);
+  if (job === null) {
+    console.error(spawnMessages(env.OCS_LANG === "en" ? "en" : "zh").claimed);
+    return 2;
+  }
+  const M = spawnMessages(job.lang);
+  const childEnv = spawnChildEnv(env, job.ocsHome);
+  const headless = job.launcher === "headless";
+  const state: SpawnState = {
+    id, wrapperPid: process.pid, started: Date.now(), host: job.host, dir: job.dir, sessionId: job.sessionId,
+    ...screenOf(job.launcher, env),
+    ...(headless ? { log: spawnLogPath(id, childEnv) } : {}),
+  };
+  const known = new Set(job.host === "codex" ? listCodexRolloutFiles(codexSessionsRoot(env)).map((f) => f.threadId) : []);
+  saveSpawnState(state, childEnv);
+
+  let fired = false;
+  const notify = async (kind: SpawnEventKind, detail: string) => {
+    if (fired) return;
+    fired = true;
+    state.notice = kind;
+    saveSpawnState(state, childEnv);
+    if (job.spawner === null) return;
+    const screen = state.screen !== undefined ? captureScreen(state.screen)
+      : state.log !== undefined ? (() => { try { return readFileSync(state.log, "utf8").slice(-8000); } catch { return null; } })() : null;
+    const body = spawnNotice(M, kind, {
+      host: job.host, address: spawnAddress(job, state), dir: job.dir, detail,
+      canWatch: job.spawnerIsClaude && job.host === "claude" && (kind === "idle" || kind === "waiting"),
+      reply: kind === "failed" || kind === "no-session" ? null : lastReply(job, state, childEnv),
+      screen: screen === null ? null : tailLines(screen),
+    });
+    state.noticeExit = await (deps.notify ?? notifyByDm)(job.spawner, body, childEnv);
+    saveSpawnState(state, childEnv);
+  };
+
+  const argv = hostArgv(job);
+  let logFd: number | null = null;
+  if (headless) logFd = openSync(state.log!, "a", 0o600);
+  // 交互终端里 Ctrl-C 会发给整个前台进程组：包装进程不能先死，否则通知就丢了。
+  const ignore = () => {};
+  process.on("SIGINT", ignore);
+  const child = spawn(argv[0]!, argv.slice(1), {
+    cwd: job.dir, env: childEnv, windowsHide: headless,
+    stdio: logFd === null ? "inherit" : ["ignore", logFd, logFd],
+  });
+  const started = await new Promise<Error | null>((resolve) => {
+    child.once("spawn", () => resolve(null));
+    child.once("error", (error) => resolve(error));
+  });
+  if (started !== null) {
+    state.error = started.message;
+    saveSpawnState(state, childEnv);
+    console.error(M.failedInPane(started.message));
+    await notify("failed", started.message);
+    process.off("SIGINT", ignore);
+    return 1;
+  }
+  state.childPid = child.pid;
+  saveSpawnState(state, childEnv);
+  let exit: { code: number | null } | null = null;
+  const exited = new Promise<void>((resolve) => child.once("exit", (code) => { exit = { code }; resolve(); }));
+
+  const pollMs = deps.pollMs ?? 2000;
+  let watch: SpawnWatch = { since: Date.now(), worked: false };
+  while (exit === null) {
+    await Promise.race([exited, new Promise((r) => setTimeout(r, pollMs))]);
+    if (fired) continue;
+    const now = Date.now();
+    const obs: SpawnObs = exit !== null ? { exited: true, code: (exit as { code: number | null }).code }
+      : { exited: false, session: deps.observe !== undefined ? deps.observe(job, state)
+        : job.host === "claude" ? observeClaude(job, state, childEnv) : observeCodex(job, state, known, childEnv) };
+    const step = spawnStep(watch, obs, now);
+    watch = step.watch;
+    if (step.fire !== null) {
+      const detail = step.fire === "idle" ? (watch.busySince === undefined ? "" : M.busyFor(formatDuration(now - watch.busySince)))
+        : step.fire === "no-session" ? formatDuration(now - watch.since)
+        : step.fire === "exited" ? M.exitCode(obs.exited ? obs.code : null) : "";
+      await notify(step.fire, detail);
+    }
+  }
+  const code = (exit as { code: number | null } | null)?.code ?? null;
+  if (!fired) await notify("exited", M.exitCode(code));
+  state.exited = true;
+  state.exitCode = code;
+  saveSpawnState(state, childEnv);
+  process.off("SIGINT", ignore);
+  return code ?? 1;
+}
+
+/** `ocs who`：包装进程还在、但宿主还没进入对话的 spawn（多半停在信任文件夹确认上）。 */
+export function stalledSpawns(env: NodeJS.ProcessEnv = process.env, now = Date.now()): SpawnState[] {
+  let files: string[];
+  try { files = readdirSync(spawnDir(env)); } catch { return []; }
+  const out: SpawnState[] = [];
+  for (const file of files) {
+    if (!file.endsWith(".state.json")) continue;
+    const state = loadSpawnState(file.slice(0, 36), env);
+    if (state === null || state.exited === true || !pidAlive(state.wrapperPid) || now - state.started < 20_000) continue;
+    if (state.childPid === undefined) continue;
+    const inConversation = state.host === "claude"
+      ? resolveSessionSocketByPid(state.childPid, { expectSessionId: state.sessionId ?? null, env }).ok
+      : state.threadId !== undefined;
+    if (!inConversation) out.push(state);
+  }
+  return out;
+}

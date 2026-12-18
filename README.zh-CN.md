@@ -44,6 +44,20 @@ Reply: ocs dm alice "<你的回复>"
 Thread: ocs read dm-…
 ```
 
+## 把活交给新会话
+
+让一个 agent 在别的目录开一个新会话去做事，比如修 ocs 自己，或者在新 worktree 里实现一个需求：
+
+```bash
+ocs spawn ../other-repo -- "修登录跳转，建好 PR"     # 在那里开 Claude Code，开在看得见的面板里
+ocs spawn ~/wt/feature-42 --host codex -- "实现 #42"
+ocs peek claude-1a2b3c4d                              # 看它最后几轮在做什么，不打扰它
+```
+
+- **开在哪**：Rex 在跑就开在 Rex 面板里。推荐这样用：你随时能切过去看、能接手、能处理它的提示，agent 也能用 `rex capture` 读它的屏幕。没有 Rex 就依次用当前 tmux、Terminal / iTerm 新窗口（macOS）或 Windows Terminal，最后才无头跑（`claude -p` / `codex exec`，输出写日志）。`--via` 可以指定。
+- **怎么知道进展**：任务里会让新会话每到一个节点就 `ocs dm` 你。另外它第一次干完活空闲、等人处理（权限提示）、一直没进入对话、退出或者没起来时，你会收到一条通知，只有这一条，里面带它最后的回复和屏幕最后几行。之后用 `ocs peek` 看，或者 `ocs notify-when-idle <地址>` 再等一次。
+- **只有你能做的**：会话第一次进某个目录，会停在「信任文件夹」确认上，要你去那个面板里点，ocs 不会替你点。无头会话根本点不了提示，需要的话自己传 `--mode`。`ocs who` 会标出在等人处理的会话。
+
 ## 能叫醒谁
 
 | 宿主 | 地址 | 说明 |
