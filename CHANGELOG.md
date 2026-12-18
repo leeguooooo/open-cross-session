@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `ocs lark`: a `--wide` watch no longer drops a message that quote-replies to some other message; it falls through to the thread and chat-wide rules (#125).
+- `ocs lark`: in a one-to-one chat every later message from the other side wakes the owner, without `--wide`; the poller looks the chat type up once (#126). Messages in a watched chat that wake nobody are logged as `not routed`, and `ocs lark status` lists the watches.
+
 ## 0.9.36
 
 - `ocs lark party send`/`reply` to an external person or external group (which the Lark open API refuses — 230038 cross-tenant p2p, 230027 external group, 232033 external chat) now falls back to [lark-cli-ext](https://github.com/leeguooooo/lark-cli-ext), the external-send plugin: it resends the same text through the Lark web gateway using the local Chrome login. Install it (`curl -fsSL https://raw.githubusercontent.com/leeguooooo/lark-cli-ext/main/install.sh | sh`) and external party sends go out automatically; without it the send still fails with a one-line pointer. `$OCS_LARK_EXT` overrides the binary path. No change to in-tenant sends or to polling.
