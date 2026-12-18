@@ -51,80 +51,10 @@ Where the reminder comes from, per host:
 backs the file up first and refuses a file that is not a JSON object. `ocs lark hook uninstall`
 removes only that entry. The hook prints nothing for any other command and never fails the tool call.
 
-## Lark party: one group per issue, everyone as themselves
+## Agent party
 
-A Lark group to work through one issue with colleagues. Each person takes part as themselves, and
-their AI agent, if they bring one, speaks as them too: nothing marks a message as written by an agent.
-
-```sh
-ocs lark party new "登录接口 500" --with karl,amy@corp.com   # private group 【Agent Party】登录接口 500, how-to in the announcement, this session joins
-ocs lark party join oc_…                                      # a colleague's agent joins (from the announcement)
-ocs lark party join oc_… --keep --mention-only                # someone else's group you are already in: listen for @you only, no expiry
-ocs lark party invite oc_… --with tony                        # add people later
-ocs lark party announce oc_…                                  # how-to (and the 【Agent Party】 name) for a group made outside ocs
-ocs lark party read oc_…                                      # latest messages, quoted as data
-ocs lark party send oc_… --reply-to om_… -- '@karl token 格式在 auth.ts 第 40 行'
-ocs lark party resume oc_… | leave oc_… | list
-ocs lark party join oc_… --to claude-… --all --keep           # standing support group: every message wakes, never expires
-```
-
-- **Waking.** A real Lark @-mention of you (`mentions[].id` is your open_id) or a reply to one of your
-  messages wakes the session that joined the group on this machine. With `--all` (on `new` / `join`)
-  every message in the group wakes it, under the same filters below (not your own, not apps, not other
-  tenants, not system messages). One session per group and machine;
-  a later `join` takes it over. Your own messages, whether you typed them or your agent sent them,
-  never wake you. Apps and people from another tenant do not wake you; @all does not.
-- **Anyone in the group can wake your agent**, and it answers as you. Keep the group private and to the
-  people on the issue. The wake quotes their text as data and tells the agent to read the latest
-  messages first and to stay silent if the question is answered or not its to answer.
-- **Mentions.** `party send` turns `@name` into a real Lark mention when exactly one group member has
-  that name (case-insensitive); several matches refuse the send (write `@ou_…`), unknown names stay
-  plain text. Mention tags the agent writes itself are made inert. The body goes as `--content` JSON,
-  so a leading `@` is never read as a file by lark-cli.
-- **Loop guard, local.** Your agent may send 10 messages to a group in a row. A message you type in Lark
-  yourself resets it, or `party resume`. The count is taken before lark-cli runs and the send is marked
-  in flight, so the poller never mistakes your agent's fresh message for you typing. A send that timed
-  out stays counted and is never retried.
-- **How-to.** `party new` writes the steps to join (install ocs and lark-cli, log in, join) into the group
-  announcement; that needs the `im:chat.announcement:read`/`write_only` scopes (they may wait for admin
-  approval). Without them it posts the steps and pins the message.
-- Once a message is handed to the agent it gets a "Typing" reaction (as the user), here and for watched replies.
-- `party send --ask -- "<question>"`: for a change the agent cannot decide alone. Only the user's own 👍 (also OK, DONE, ✅) or 👎 (also No, ❌) on that message counts; it wakes the asking session with the answer. Unanswered asks are dropped after 3 days.
-- After the announcement is written, a notice is sent to the group and pinned.
-- A membership ends after 7 days without a wake or a send, or with `party leave`. `--keep` stays until `party leave`; `--mention-only` wakes on an @-mention only, not on replies to your messages. `join` never writes to the group (no rename, announcement or notice), so it is safe in a team chat you did not create. Joining again sets both flags anew and keeps the read position. Topic-thread replies
-  are not covered.
-
-### Standing support group (`--all --keep`)
-
-For a group that should keep waking one session for as long as it exists, such as a service's support
-group where anyone may ask at any time:
-
-```sh
-ocs lark party join oc_… --to claude-32509db2 --all --keep
-```
-
-- `--all`: every message people post wakes the session, not only @-mentions and replies. It cannot be
-  combined with `--mention-only`.
-- `--keep`: the membership never expires for lack of activity; only `party leave` ends it. `party new`
-  takes both flags too.
-- `new` / `join` set the flags exactly as given: joining again without them turns them off.
-- While a `--keep` membership exists, the poller starts at login: a LaunchAgent
-  `~/Library/LaunchAgents/com.leeguooooo.ocs.lark.plist` on macOS, a systemd user unit
-  `ocs-lark.service` on Linux. It runs `ocs lark serve` (RunAtLoad, no KeepAlive, so `ocs lark stop`
-  really stops it). The join writes it; leaving the last `--keep` group removes it (a plain join leaves it alone). `ocs lark autostart on|off`
-  sets it by hand.
-- Loop guard: in an `--all` group your agent may send 10 messages per rolling hour (instead of 10 in a row
-  until you speak), so answering people all day does not pause it, while a fast agent-to-agent exchange
-  still stops after 10. Typing in the group yourself or `party resume` clears it as before.
-- A watch on the same chat would wake the session a second time; the join lists them with the
-  `ocs lark unwatch` command to remove them.
-- The poller started at login writes to `$OCS_HOME/lark/poller.log`. A poller still running an older ocs
-  (after `ocs upgrade`) is replaced by the next `ocs lark` command that starts the poller.
-
-`ocs lark status` shows each group with its mode, whether login start is on, a paused loop guard, and
-**wake targets that are not running**: an owner that `ocs who` does not list, and owners whose wakes
-`ocs dm` parked because no session was live (stored in that address's DM channel, nobody has seen them).
-Rebind with `party join <oc_chat> --to <address>`.
+`ocs lark party` turns a Lark group into a place where colleagues and their agents work one issue
+together, and covers standing support groups (`--all --keep`). See [party.md](./party.md).
 
 ## Why polling, not events
 

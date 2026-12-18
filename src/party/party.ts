@@ -11,7 +11,7 @@
 import {
   CHAT_ID_RE, larkTime, parseLarkJson, readState, updateState,
   type LarkError, type LarkMessage, type LarkRun, type LarkState,
-} from "./lark.ts";
+} from "../lark.ts";
 
 export const LOOP_LIMIT = 10;
 /** Every party group's name starts with this, so people see what the group is. */

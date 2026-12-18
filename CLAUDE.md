@@ -42,6 +42,8 @@ bun src/cli.ts <cmd>   # 本地跑 CLI（who/dm/send/read/notify-when-idle/sessi
 
 18. **Cursor（`src/cursor.ts` / `src/cursor-worker.ts`，docs/cursor.md）只有 headless 接收端**：Cursor 不允许别的进程唤醒已打开的对话（IDE 与交互式 `cursor-agent` 都一样；hooks 只在该对话自己的回合边界触发，不是投递通道），绝不 `--resume` 别人开着的对话、不模拟按键、不用 deeplink。接收端只 resume 自己用 `create-chat` 建、按频道 + 工作目录存在 `chats` 表里的对话；建对话期间收到 stop 就不再起任务；建不出来就失败，不换个对话重跑。不加 `--force`/`--yolo`/`--approve-mcps`/`--sandbox`，更严的 `--mode ask|plan` 只在用户显式传入时用。Windows 只跑 `versions/<最新>/node.exe index.js`，拒绝 `.cmd/.bat/.ps1`（cmd.exe 会重新解析对方可控的正文）；CLI 子进程 `windowsHide` 且**不许 detached**（否则它起的每个控制台子进程都会弹窗），管道身份在实际写帧的句柄上核对。写出无确认 = unknown 不重发；执行中断的任务不重跑。`test/cursor*.test.ts` 守着，改之前先跑变异自检。
 
+19. **agent party 是附加功能，单独放在 `src/party/`（docs/party.md）**：ocs 的核心是「主动通知 agent」的基础设施，party（飞书群协作）不能把核心撑大。核心只在 `src/lark-cli.ts` 一处接 party（`party` 子命令、轮询进程每轮一次 `pollParty`、status 的群行）；party 可以用核心库（`lark.ts`、`lan-autostart.ts`、`i18n*.ts`），绝不 import 命令层（`lark-cli.ts`、`cli.ts`），需要的东西走 `PartyCore` 参数传进来。party 的文案在 `src/party/i18n.ts`，测试在 `test/party/`，`test/party/boundary.test.ts` 守着这条边界。新的群协作功能往 `src/party/` 里加。
+
 ## 路线（owner 已拍板）
 
 2026-10：AgentParty 停止维护，原定「主仓抽 MIT 的 `packages/cross-session-core`、本仓转为单向 sync 镜像」的路线作废。本仓是唯一正本；跨网络靠虚拟局域网 + `ocs lan`。
