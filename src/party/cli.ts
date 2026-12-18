@@ -15,7 +15,7 @@ import {
 } from "../lark.ts";
 import { partyMessages, type PartyMessages } from "./i18n.ts";
 import {
-  LOOP_LIMIT, beginSend, endSend, joinParty, leaveParty, party, partyGroupName, partyTitle, resumeParty, sendCount, withMentions,
+  ASK_PENDING, LOOP_LIMIT, beginSend, commitmentHits, selfNameHits, endSend, joinParty, leaveParty, party, partyGroupName, partyTitle, resumeParty, sendCount, withMentions,
   type GroupUser, type PartyMember, type PartyNoteText,
 } from "./party.ts";
 
@@ -184,12 +184,22 @@ export async function partyCommand(rest: string[], parsed: Parsed, lang: Lang, e
   const words = rest.slice(2);
   const body = words.length === 1 && words[0] === "-" ? readFileSync(0, "utf8").replace(/\n+$/, "") : words.join(" ");
   if (body.trim() === "") throw new Error(L.usage);
-  const converted = withMentions(body, await groupUsers(run, chat, L));
+  const users = await groupUsers(run, chat, L);
+  const converted = withMentions(body, users);
   if (!converted.ok) throw new Error(L.partyAmbiguous(converted.name, converted.candidates.map((u) => u.name + " " + u.id).join(", ")));
   if (converted.unknown.length > 0) console.error(L.partyUnknownNames(converted.unknown.join(", ")));
   if (!parsed.flags.has("as-is")) {
+    // Every check at once, so the agent rewrites once instead of being bounced per check.
+    const refusals: string[] = [];
     const slop = await slopHits(body, env);
-    if (slop !== null && slop.length > 0) { console.error(L.partySlop(slop.join("\n"))); process.exitCode = 4; return; }
+    if (slop !== null && slop.length > 0) refusals.push(L.partySlop(slop.join("\n")));
+    const named = selfNameHits(body, await selfNames(run, me, users));
+    if (named.length > 0) refusals.push(L.partyThirdPerson(named.join(", ")));
+    if (!parsed.flags.has("ask")) {
+      const commits = commitmentHits(body);
+      if (commits.length > 0) refusals.push(L.partyCommit(commits.map((c) => "· " + c).join("\n")));
+    }
+    if (refusals.length > 0) { console.error(refusals.join("\n")); process.exitCode = 4; return; }
   }
   const budget = beginSend(chat, env);
   if (!budget.ok) { console.error(L.partyPaused(budget.count, LOOP_LIMIT, chat)); process.exitCode = 1; return; }
@@ -220,7 +230,10 @@ export async function partyCommand(rest: string[], parsed: Parsed, lang: Lang, e
       const owner = party(readState(env)).members.find((m) => m.chat === chat)?.owner;
       if (owner !== undefined) {
         updateState(env, (state) => { const p = party(state); p.asks = [...p.asks.filter((a) => a.id !== id), { chat, id, owner, at: Date.now(), text: body }].slice(-50); });
-        console.log(L.partyAsked(id));
+        // Show the group it waits for the user: a reaction in neither the yes nor the no set. Best effort, never retried.
+        const marked = MESSAGE_ID_RE.test(id) && parseLarkJson(await run(["im", "reactions", "create", "--as", "user", "--params", JSON.stringify({ message_id: id }),
+          "--data", JSON.stringify({ reaction_type: { emoji_type: ASK_PENDING } }), "--format", "json"])).ok;
+        console.log(L.partyAsked(id, marked));
       }
     }
     await core.reportPoller();
@@ -303,6 +316,23 @@ export async function slopHits(text: string, env: NodeJS.ProcessEnv): Promise<st
     return items.filter((i) => (i.level === "A" || i.level === "B") && (i.hits?.length ?? 0) > 0)
       .flatMap((i) => i.hits!.map((h) => "· " + String(i.name) + "：" + String(h.excerpt ?? "").replace(/\s+/g, " ")));
   } catch { return null; } finally { try { unlinkSync(path); } catch { /* gone */ } }
+}
+
+/** The user's own names, for the third-person check: their name in this group, plus their contact names when the
+ * lookup works (a failed lookup only narrows the check, it never blocks a send). */
+async function selfNames(run: LarkRun, me: string, users: ReadonlyArray<GroupUser>): Promise<string[]> {
+  const names = users.filter((u) => u.id === me).map((u) => u.name);
+  try {
+    const r = parseLarkJson(await run(["contact", "+get-user", "--as", "user", "--format", "json"]));
+    const u = r.ok ? (r.data.user as Record<string, unknown> | undefined) : undefined;
+    if (u !== undefined && u.open_id === me) {
+      for (const k of ["name", "en_name", "nickname"]) if (typeof u[k] === "string") names.push(u[k] as string);
+      const mail = typeof u.enterprise_email === "string" ? u.enterprise_email : typeof u.email === "string" ? u.email : "";
+      const local = mail.split("@")[0] ?? "";
+      if (/^[A-Za-z][A-Za-z0-9._-]{2,}$/.test(local)) names.push(local);
+    }
+  } catch { /* group name only */ }
+  return [...new Set(names.map((n) => n.trim()).filter((n) => n !== ""))];
 }
 
 function endSendRecordMine(id: string, chat: string, env: NodeJS.ProcessEnv): void {

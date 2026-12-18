@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { dmWake, larkChildEnv, noteWake, pollOnce, readState, updateState, type LarkMessage, type LarkRun } from "../../src/lark.ts";
 import {
-  verdict, partyBatchNote, partyNote, ALL_WINDOW_MS, ASK_TTL_MS, sendCount, PARTY_MARK, partyGroupName, partyTitle, LOOP_LIMIT, PARTY_IDLE_MS, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, wakesUs, withMentions,
+  verdict, partyBatchNote, commitmentHits, selfNameHits, ASK_PENDING, partyNote, ALL_WINDOW_MS, ASK_TTL_MS, sendCount, PARTY_MARK, partyGroupName, partyTitle, LOOP_LIMIT, PARTY_IDLE_MS, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, wakesUs, withMentions,
   type PartyMember, type PartyPollDeps,
 } from "../../src/party/party.ts";
 import { chmodSync, writeFileSync } from "node:fs";
@@ -434,4 +434,71 @@ test("lark-cli runs with its own directory on PATH (launchd gives a bare PATH an
   expect(path.slice(0, 3)).toEqual(["/usr/bin", "/bin", join("/Users/x", ".nvm", "bin")]);
   expect(path).toContain("/opt/homebrew/bin");
   expect(new Set(path).size).toBe(path.length);
+});
+
+
+test("party send: wording that commits the user is caught, facts pass (#129)", () => {
+  for (const s of ["行 服务端来改，今天给你时间", "我来改", "可以，做", "今天合进 test，最快明天上正式服", "没问题，安排上", "就按你说的来", "I'll fix it by tomorrow"]) {
+    expect(commitmentHits(s).length).toBeGreaterThan(0);
+  }
+  for (const s of ["可以，做法是先查日志", "看了日志，是 token 过期", "今天上午看了日志，报错在 auth 模块", "后端会处理空值", "这个接口之前改过", "I'll check the log first"]) {
+    expect(commitmentHits(s)).toEqual([]);
+  }
+});
+
+test("party send: the user's own name outside an @-mention is caught (#130)", () => {
+  expect(selfNameHits("今天合进 test，最快明天上正式服，leo 确认后开工", ["leo"])).toEqual(["leo"]);
+  expect(selfNameHits("Leo said so", ["leo"])).toEqual(["leo"]);
+  expect(selfNameHits("等郭立确认", ["郭立"])).toEqual(["郭立"]);
+  expect(selfNameHits("@leo 看下", ["leo"])).toEqual([]);
+  expect(selfNameHits("leopard 和 cleo", ["leo"])).toEqual([]);
+  expect(selfNameHits("用户反馈登录失败", ["leo", "用户"].slice(0, 1))).toEqual([]);
+  expect(selfNameHits("我来看", ["我"])).toEqual([]);
+});
+
+test("party ask: the waiting marker alone is no answer", () => {
+  expect(verdict([{ emoji: ASK_PENDING, by: LEO }], LEO)).toBeNull();
+  expect(verdict([{ emoji: ASK_PENDING, by: LEO }, { emoji: "THUMBSUP", by: LEO }], LEO)).toBe("yes");
+});
+
+test("party wake notes tell the agent to speak as the user and to --ask, and stay under 4096 bytes", async () => {
+  const { partyNoteText } = await import("../../src/party/cli.ts");
+  const big = (n: number) => "测".repeat(n);
+  for (const lang of ["zh", "en"] as const) {
+    const T = partyNoteText(lang);
+    const m = member({ title: big(60) });
+    const msg = (i: number) => say("om_big" + String(i).padStart(6, "0"), i, KARL, big(5000), at(LEO));
+    const single = partyNote(msg(1), m, "mention", T);
+    const batch = partyBatchNote([1, 2, 3, 4, 5].map((i) => ({ message: msg(i), kind: "mention" as const })), m, T);
+    const small = partyBatchNote([1, 2, 3, 4, 5, 6, 7, 8].map((i) => ({ message: say("om_sml" + String(i).padStart(6, "0"), i, KARL, big(300), at(LEO)), kind: "mention" as const })), m, T);
+    for (const note of [single, batch, small]) {
+      expect(Buffer.byteLength(note)).toBeLessThan(4096);
+      expect(note).toContain("--ask");
+    }
+  }
+});
+
+test("party ask: a decision takes the waiting marker off", async () => {
+  const env = { OCS_HOME: tempDir("ocs-party-") };
+  const calls: string[][] = [];
+  const run: LarkRun = async (args) => {
+    calls.push([...args]);
+    const out = args[1] === "reactions" && args[2] === "list"
+      ? { ok: true, data: { items: [
+        { reaction_id: "r_wait", reaction_type: { emoji_type: ASK_PENDING }, operator: { operator_id: LEO } },
+        { reaction_id: "r_karl", reaction_type: { emoji_type: ASK_PENDING }, operator: { operator_id: KARL } },
+        { reaction_id: "r_yes", reaction_type: { emoji_type: "THUMBSUP" }, operator: { operator_id: LEO } },
+      ] } }
+      : { ok: true, data: { messages: [] } };
+    return { code: 0, stdout: JSON.stringify(out), stderr: "" };
+  };
+  const deps: PartyPollDeps = {
+    env, run, now: () => 1_000_000, log: () => {}, selfUser: LEO,
+    text: { ...text, decided: (yes, chat, id) => (yes ? "YES " : "NO ") + chat + " " + id },
+    deliver: async () => 0,
+  };
+  updateStateForTest(env, [{ chat: CHAT, id: "om_ask000001", owner: "claude-a", at: 1_000_000, text: "q" }]);
+  await pollParty(deps);
+  const deletes = calls.filter((a) => a[1] === "reactions" && a[2] === "delete").map((a) => JSON.parse(a[a.indexOf("--params") + 1]!));
+  expect(deletes).toEqual([{ message_id: "om_ask000001", reaction_id: "r_wait" }]);
 });

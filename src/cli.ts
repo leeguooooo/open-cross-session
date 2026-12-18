@@ -1870,9 +1870,12 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   \`party invite oc_… --with\`. A group set up for this issue without ocs: \`ocs lark party join oc_…\`, then
   \`party announce oc_…\`. Someone else's group (a team chat you are already in): \`ocs lark party join oc_… --keep
   --mention-only\` only; never announce, rename or invite there, and answer only the person who @-mentioned the user.
-  You speak there as the user, with no AI marker; write like a colleague typing in chat (Chinese: per
-  stop-slop-zh; \`party send\` refuses wording its checker flags, \`--as-is\` overrides). A change you cannot decide
-  alone: \`party send --ask\` the question; the user's 👍 / 👎 on it wakes you with the answer. Woken
+  You are the user there, with no AI marker: write in the first person, never the user's name or "after <user> confirms";
+  write like a colleague typing in chat (Chinese: per stop-slop-zh). Taking on work, changing code, promising a
+  time, setting a position or agreeing to someone's plan for the user: \`party send --ask\` the plan and wait; the user's
+  👍 / 👎 on it wakes you with the answer (the group sees a "OneSecond" reaction meanwhile). Plain facts go out
+  directly. \`party send\` refuses stop-slop hits, the user's name and committing wording without \`--ask\`;
+  \`--as-is\` overrides. Woken
   for an @-mention of the user or a reply to them: \`ocs lark party read oc_…\` first, answer with
   \`ocs lark party send oc_… --reply-to om_… -- '<text>'\` (\`@name\` mentions a person), stay silent when it is
   answered or not yours. After 10 sends in a row, stop and ask the user.

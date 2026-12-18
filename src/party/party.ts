@@ -66,6 +66,43 @@ export interface PartyAsk { chat: string; id: string; owner: string; at: number;
 export const ASK_TTL_MS = 3 * 86_400_000;
 const YES = new Set(["THUMBSUP", "OK", "DONE", "CheckMark"]);
 const NO = new Set(["ThumbsDown", "No", "CrossMark"]);
+/** Reaction ocs puts on a `party send --ask` message, as the user, so the group sees it waits for them. In neither
+ * YES nor NO: the user's own marker must never read as their answer. Taken off once they decide. */
+export const ASK_PENDING = "OneSecond";
+
+// Wording that commits the user (#129): taking on work, promising a time, agreeing to a plan. The user decides
+// that, through `party send --ask`. Narrow on purpose: a fact ("看了日志，是 token 过期") must pass.
+const COMMIT_PATTERNS: RegExp[] = [
+  /(?:我们这边|我这边|我们|咱们|这边|我)(?:来|会|去|就|马上)(?:改|做|修|弄|搞|处理|跟进|加|安排|上线|发版)/g,
+  /(?:服务端|后端|前端|客户端)来(?:改|做|修|弄|搞|处理|跟进|加)/g,
+  /(?:今天|今晚|明天|明早|后天|下午|晚上|马上|待会儿?|一会儿?|稍后|这周|本周|下周)(?:内|之前|前)?就?(?:给你|给到|发你|改好|修好|搞定|弄好|上线|上正式|上生产|合进|合到|提测|发版|交付)/g,
+  /(?:可以|行|好的?|没问题|OK|ok)[，,、 ]+(?:做|改|搞|弄|安排)(?![法式到成])/g,
+  /(?:同意|答应)(?:你们?)?的?(?:方案|做法|说的|这个)|就?按你们?(?:说的|的方案)(?:来|做|办|改)|包在我身上|交给我|安排上/g,
+  /\b(?:I|we)(?:'ll| will)\s+(?:fix|do|change|handle|ship|add|update|implement|deploy|merge|take care)\b/gi,
+  /\b(?:by|before)\s+(?:today|tonight|tomorrow|EOD|end of (?:day|the day|week)|this week|next week)\b/gi,
+  /\b(?:sounds good|agreed|deal)\b[,.! ]*(?:let's|I'll|we'll)/gi,
+];
+
+/** Excerpts of `text` that commit the user to work, a time or someone's plan. */
+export function commitmentHits(text: string): string[] {
+  const hits: string[] = [];
+  for (const re of COMMIT_PATTERNS) for (const m of text.matchAll(re)) hits.push(m[0]);
+  return [...new Set(hits)];
+}
+
+/** The user's own names that `text` uses, outside an @-mention (#130): the agent speaks as the user, so naming
+ * them reads as the user talking about themselves in the third person. ASCII names match as whole words, any case. */
+export function selfNameHits(text: string, names: ReadonlyArray<string>): string[] {
+  const hits = new Set<string>();
+  for (const raw of names) {
+    const name = raw.trim();
+    if ([...name].length < 2) continue;
+    const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = /^[\x00-\x7f]+$/.test(name) ? new RegExp("(?<![A-Za-z0-9_@])" + esc + "(?![A-Za-z0-9_])", "i") : new RegExp("(?<!@)" + esc);
+    if (re.test(text)) hits.add(name);
+  }
+  return [...hits];
+}
 
 /** The user's own reaction on an ask: yes, no, or null (none, or both kinds). Other people's reactions do not count. */
 export function verdict(reactions: Array<{ emoji?: string; by?: string }>, self: string): "yes" | "no" | null {
@@ -137,7 +174,7 @@ export interface PartyNoteText {
 }
 
 /** Room for quoted text in one batched note: the whole note has to stay under the 4096-byte inline limit. */
-const BATCH_BYTES = 3000;
+const BATCH_BYTES = 2600;
 const BATCH_ITEM_BYTES = 1200;
 
 function clip(text: string, bytes: number): string {
@@ -305,7 +342,7 @@ async function pollAsks(deps: PartyPollDeps, self: string, report: PartyReport):
   for (const ask of party(readState(env)).asks.slice(0, 20)) {
     const parsed = parseLarkJson(await deps.run(["im", "reactions", "list", "--as", "user", "--params", JSON.stringify({ message_id: ask.id, page_size: 50 }), "--format", "json"]));
     if (!parsed.ok) { report.errors.push(parsed.error.type + ": " + parsed.error.message); continue; }
-    const items = (parsed.data.items as Array<{ reaction_type?: { emoji_type?: string }; operator?: { operator_id?: string } }> | undefined) ?? [];
+    const items = (parsed.data.items as Array<{ reaction_id?: string; reaction_type?: { emoji_type?: string }; operator?: { operator_id?: string } }> | undefined) ?? [];
     const v = verdict(items.map((i) => ({ emoji: i.reaction_type?.emoji_type, by: i.operator?.operator_id })), self);
     if (v === null || deps.text.decided === undefined) continue;
     const note = [deps.text.decided(v === "yes", ask.chat, ask.id), "", deps.text.quoted, ...ask.text.split("\n").map((l) => "> " + l)].join("\n");
@@ -328,6 +365,13 @@ async function pollAsks(deps: PartyPollDeps, self: string, report: PartyReport):
       p.asks = p.asks.filter((a) => a.id !== ask.id);
       return true;
     });
+    if (done) {
+      // Decided: take the "waiting for me" marker off. Best effort.
+      for (const i of items) {
+        if (i.operator?.operator_id !== self || i.reaction_type?.emoji_type !== ASK_PENDING || typeof i.reaction_id !== "string") continue;
+        try { await deps.run(["im", "reactions", "delete", "--as", "user", "--params", JSON.stringify({ message_id: ask.id, reaction_id: i.reaction_id }), "--format", "json"]); } catch { /* stays */ }
+      }
+    }
     if (!retry) { report.delivered++; deps.log("party: woke " + ask.owner + " with your " + (v === "yes" ? "yes" : "no") + " on " + ask.id); }
     else { report.failed++; deps.log("party: " + (done ? "gave up on" : "will retry") + " decision " + ask.id); }
   }
