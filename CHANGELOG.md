@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `ocs lark party send`/`reply` to an external person or external group (which the Lark open API refuses — 230038 cross-tenant p2p, 230027 external group, 232033 external chat) now falls back to [lark-cli-ext](https://github.com/leeguooooo/lark-cli-ext), the external-send plugin: it resends the same text through the Lark web gateway using the local Chrome login. Install it (`curl -fsSL https://raw.githubusercontent.com/leeguooooo/lark-cli-ext/main/install.sh | sh`) and external party sends go out automatically; without it the send still fails with a one-line pointer. `$OCS_LARK_EXT` overrides the binary path. No change to in-tenant sends or to polling.
+- `ocs lark`: while the login item is on (a `--keep` party, or `ocs lark autostart on`), the poller is started by launchd (macOS) or systemd --user (Linux) from that item instead of as a child of the shell that ran the command, and a poller already running from a shell is handed over. Before, the join only wrote the item for the next login, so a poller started from an agent's tool shell or a terminal could go down with it and the group went unwatched until the next `ocs lark` command.
 
 ## 0.9.35
 

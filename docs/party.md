@@ -63,7 +63,9 @@ ocs lark party join oc_… --to claude-32509db2 --all --keep
   `~/Library/LaunchAgents/com.leeguooooo.ocs.lark.plist` on macOS, a systemd user unit
   `ocs-lark.service` on Linux. It runs `ocs lark serve` (RunAtLoad, no KeepAlive, so `ocs lark stop`
   really stops it). The join writes it; leaving the last `--keep` group removes it (a plain join leaves it alone). `ocs lark autostart on|off`
-  sets it by hand.
+  sets it by hand. While it exists, every `ocs lark` command that starts the poller has launchd / systemd
+  start it from the login item, and a poller started from a shell is replaced by one under the service manager.
+  A poller started from a terminal or an agent's tool shell otherwise belongs to that shell and can go down with it.
 - Loop guard: in an `--all` group your agent may send 10 messages per rolling hour (instead of 10 in a row
   until you speak), so answering people all day does not pause it, while a fast agent-to-agent exchange
   still stops after 10. Typing in the group yourself or `party resume` clears it as before.
