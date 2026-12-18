@@ -111,13 +111,15 @@ ocs lark party join oc_… --to claude-32509db2 --all --keep
 - While a `--keep` membership exists, the poller starts at login: a LaunchAgent
   `~/Library/LaunchAgents/com.leeguooooo.ocs.lark.plist` on macOS, a systemd user unit
   `ocs-lark.service` on Linux. It runs `ocs lark serve` (RunAtLoad, no KeepAlive, so `ocs lark stop`
-  really stops it). The join writes it; leaving the last `--keep` group removes it. `ocs lark autostart on|off`
+  really stops it). The join writes it; leaving the last `--keep` group removes it (a plain join leaves it alone). `ocs lark autostart on|off`
   sets it by hand.
-- Loop guard: in an `--all` group the count also resets after an hour without a send by your agent, so
-  answering people all day does not run into the limit, while a fast agent-to-agent exchange still stops
-  after 10 messages.
-- A `--wide` watch on the same chat would wake the session a second time for every message; the join
-  lists them with the `ocs lark unwatch` command to remove them.
+- Loop guard: in an `--all` group your agent may send 10 messages per rolling hour (instead of 10 in a row
+  until you speak), so answering people all day does not pause it, while a fast agent-to-agent exchange
+  still stops after 10. Typing in the group yourself or `party resume` clears it as before.
+- A watch on the same chat would wake the session a second time; the join lists them with the
+  `ocs lark unwatch` command to remove them.
+- The poller started at login writes to `$OCS_HOME/lark/poller.log`. A poller still running an older ocs
+  (after `ocs upgrade`) is replaced by the next `ocs lark` command that starts the poller.
 
 `ocs lark status` shows each group with its mode, whether login start is on, a paused loop guard, and
 **wake targets that are not running**: an owner that `ocs who` does not list, and owners whose wakes

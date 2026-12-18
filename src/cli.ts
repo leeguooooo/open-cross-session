@@ -1877,8 +1877,8 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   \`ocs lark party send oc_… --reply-to om_… -- '<text>'\` (\`@name\` mentions a person), stay silent when it is
   answered or not yours. After 10 sends in a row, stop and ask the user.
   A standing support group where every message should wake you: \`ocs lark party join oc_… --all --keep\`
-  (no 7-day expiry, the poller starts at login; \`party leave\` ends it). There the loop guard also resets
-  after an hour without your sends. \`ocs lark status\` flags a wake target that is not running.
+  (no 7-day expiry, the poller starts at login; \`party leave\` ends it). There the loop guard counts
+  10 sends per rolling hour. \`ocs lark status\` flags a wake target that is not running.
 - Grok Build sessions started with \`grok --leader\` appear in \`ocs who\` as
   \`grok-<full-session-uuid>\`. DM, @mentions, rename and paired LAN replies use
   the same address. Grok's \`GROK_SESSION_ID\` identifies replies automatically.

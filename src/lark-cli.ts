@@ -1,6 +1,6 @@
 // `ocs lark …`: command layer over src/lark.ts (docs/lark.md).
 import { spawn } from "node:child_process";
-import { openSync, readFileSync, writeFileSync, renameSync, unlinkSync, mkdirSync } from "node:fs";
+import { closeSync, openSync, readFileSync, statSync, writeFileSync, renameSync, unlinkSync, mkdirSync } from "node:fs";
 import { spawnDetached } from "./detach.ts";
 import { selfCommand } from "./idle.ts";
 import type { Lang } from "./i18n.ts";
@@ -16,7 +16,7 @@ import { acquireLock } from "./store.ts";
 import { installLarkHook, larkHookCommand, larkHookTargets, uninstallLarkHook } from "./lark-hooks.ts";
 import { autostartPlan, autostartState, disableAutostart, enableAutostart, type AutostartPlan, type AutostartService } from "./lan-autostart.ts";
 import { homedir } from "node:os";
-import { LOOP_LIMIT, partyGroupName, partyTitle, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, withMentions, type GroupUser, type PartyMember } from "./lark-party.ts";
+import { LOOP_LIMIT, partyGroupName, partyTitle, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, withMentions, sendCount, type GroupUser, type PartyMember } from "./lark-party.ts";
 
 export const LARK_SPEC = { value: ["to", "for", "as", "interval", "with", "reply-to", "limit"], bool: ["json", "wide", "once", "as-is", "ask", "keep", "mention-only", "all"], minPos: 1, maxPos: null } as const;
 const OWNER_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,200}$/;
@@ -176,7 +176,7 @@ async function partyCommand(rest: string[], parsed: Parsed, L: ReturnType<typeof
     const p = party(readState(env));
     if (parsed.flags.has("json")) { console.log(JSON.stringify({ members: p.members, sends: p.sends, limit: LOOP_LIMIT })); return; }
     if (p.members.length === 0) { console.log(L.partyNone); return; }
-    for (const m of p.members) console.log(memberLine(m, p.sends[m.chat] ?? 0, L));
+    for (const m of p.members) console.log(memberLine(m, sendCount(p, m), L));
     return;
   }
   const keep = parsed.flags.has("keep");
@@ -490,7 +490,12 @@ function listWatches(json: boolean, L: ReturnType<typeof larkMessages>, env: Nod
   }
 }
 
-interface PollerRecord { pid: number; interval: number; started: number; lastPoll?: number; lastError?: string }
+interface PollerRecord { pid: number; interval: number; started: number; lastPoll?: number; lastError?: string; code?: string }
+
+/** Which ocs build this process runs (path + mtime): a poller started before `ocs upgrade` is replaced on the next start. */
+function codeStamp(): string {
+  return selfCommand().map((p) => { try { return p + "@" + String(statSync(p).mtimeMs); } catch { return p; } }).join("|");
+}
 
 function readPoller(env: NodeJS.ProcessEnv): PollerRecord | null {
   try {
@@ -518,7 +523,8 @@ async function status(json: boolean, L: ReturnType<typeof larkMessages>, env: No
   const autostart = plan === null ? null : autostartState(plan);
   const owners = [...new Set([...live.map((w) => w.owner), ...p.members.map((m) => m.owner)])];
   const running = owners.length === 0 ? new Set<string>() : await liveAddresses(env);
-  const missing = owners.filter((o) => running !== null && !running.has(o.toLowerCase()));
+  // Only local session addresses: name@peer, the agy / cursor receivers are not in `ocs who`'s local list.
+  const missing = owners.filter((o) => running !== null && !o.includes("@") && !["agy", "cursor"].includes(o.toLowerCase()) && !running.has(o.toLowerCase()));
   const parked = state.parked ?? {};
   if (json) {
     console.log(JSON.stringify({ poller, watches: live.length, autostart, members: p.members, sends: p.sends, limit: LOOP_LIMIT,
@@ -529,7 +535,7 @@ async function status(json: boolean, L: ReturnType<typeof larkMessages>, env: No
   const kept = p.members.some((m) => m.keep === true);
   if (autostart !== null && (autostart !== "off" || kept)) console.log(L.statusAutostart(autostart, kept));
   console.log(live.length === 0 ? L.none : "ocs lark: " + live.length + " watched message(s)");
-  for (const m of p.members) console.log(memberLine(m, p.sends[m.chat] ?? 0, L));
+  for (const m of p.members) console.log(memberLine(m, sendCount(p, m), L));
   if (running === null && owners.length > 0) console.log(L.statusWhoFailed);
   for (const owner of owners) {
     const gone = missing.includes(owner);
@@ -539,21 +545,21 @@ async function status(json: boolean, L: ReturnType<typeof larkMessages>, env: No
   }
 }
 
-const LARK_SERVICE: AutostartService = {
-  label: "com.leeguooooo.ocs.lark",
-  args: ["lark", "serve"],
-  unit: "ocs-lark.service",
-  description: "ocs lark poller (open-cross-session)",
-  windows: null,
-};
-
 export function larkAutostartPlan(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, home = homedir()): AutostartPlan | null {
-  return autostartPlan(platform, selfCommand(), env, home, LARK_SERVICE);
+  const service: AutostartService = {
+    label: "com.leeguooooo.ocs.lark",
+    args: ["lark", "serve"],
+    unit: "ocs-lark.service",
+    description: "ocs lark poller (open-cross-session)",
+    windows: null,
+    log: pollerLogPath(env),
+  };
+  return autostartPlan(platform, selfCommand(), env, home, service);
 }
 
 function memberLine(m: PartyMember, sends: number, L: ReturnType<typeof larkMessages>): string {
   return [m.chat, m.title ?? "", "→ " + m.owner, m.all === true ? L.partyAllMode : m.mentionOnly === true ? L.partyMentionOnly : "", m.keep === true ? L.partyKeep : L.partyActive(new Date(m.active).toLocaleString()),
-    sends >= LOOP_LIMIT ? L.partyLoopPaused(LOOP_LIMIT) : L.partyLoop(sends, LOOP_LIMIT)].filter((s) => s !== "").join("  ");
+    sends >= LOOP_LIMIT ? L.partyLoopPaused(LOOP_LIMIT, m.all === true) : L.partyLoop(sends, LOOP_LIMIT)].filter((s) => s !== "").join("  ");
 }
 
 /** After party new/join: keep a --keep membership's poller alive across logins, flag duplicate watches. */
@@ -561,11 +567,15 @@ function afterJoin(member: PartyMember, L: ReturnType<typeof larkMessages>, env:
   if (member.keep === true) {
     const plan = larkAutostartPlan(env);
     if (plan === null) console.error(L.autostartUnsupported);
-    else if (autostartState(plan) !== "on") console.error(L.autostartOn(enableAutostart(plan)));
-  } else dropAutostartIfUnused(L, env);
+    else if (autostartState(plan) !== "on") {
+      mkdirSync(larkDir(env), { recursive: true, mode: 0o700 });
+      closeSync(openSync(pollerLogPath(env), "a", 0o600)); // launchd would create it world-readable
+      console.error(L.autostartOn(enableAutostart(plan)));
+    }
+  }
   if (member.all === true) {
-    // A --wide watch on the same chat would wake the session a second time for every message.
-    const dupes = readState(env).watches.filter((w) => w.chat === member.chat && w.chatWide && w.expires > Date.now()).map((w) => w.id);
+    // Any watch on the same chat would wake the session a second time (a --wide one for every message).
+    const dupes = readState(env).watches.filter((w) => w.chat === member.chat && w.expires > Date.now()).map((w) => w.id);
     if (dupes.length > 0) console.error(L.partyWideDupes(dupes));
   }
 }
@@ -619,7 +629,14 @@ async function reportPoller(L: ReturnType<typeof larkMessages>, env: NodeJS.Proc
 /** Start the detached poller unless one is running; returns its pid (null = not confirmed). */
 export async function ensurePoller(interval: number, env: NodeJS.ProcessEnv): Promise<number | null> {
   const running = readPoller(env);
-  if (running !== null) return running.pid;
+  if (running !== null && running.code === codeStamp()) return running.pid;
+  if (running !== null) {
+    // An older build (e.g. still running after ocs upgrade) would ignore what the new one stored: replace it.
+    try { process.kill(running.pid, "SIGTERM"); } catch { /* already gone */ }
+    const until = Date.now() + 15_000;
+    while (Date.now() < until && readPoller(env) !== null) await new Promise((r) => setTimeout(r, 100));
+    if (readPoller(env) !== null) return running.pid;
+  }
   mkdirSync(larkDir(env), { recursive: true, mode: 0o700 });
   const log = openSync(pollerLogPath(env), "a", 0o600);
   const [command, ...args] = selfCommand();
@@ -653,7 +670,7 @@ async function selfIds(run: LarkRun): Promise<Partial<Record<LarkIdentity, strin
 }
 
 /** `ocs dm --json`; a wake parked for lack of a live session is recorded for `ocs lark status` (exit 0 alone does not say it). */
-function runDm(owner: string, text: string, env: NodeJS.ProcessEnv): Promise<number | null | "timeout"> {
+function runDm(owner: string, text: string, env: NodeJS.ProcessEnv, onWake?: (wake: string | null) => void): Promise<number | null | "timeout"> {
   const [command, ...args] = selfCommand();
   return new Promise((resolve) => {
     let done = false;
@@ -670,6 +687,7 @@ function runDm(owner: string, text: string, env: NodeJS.ProcessEnv): Promise<num
       if (out.trim() !== "") stamp("dm " + owner + ": " + out.trim().split("\n").join(" | ").slice(0, 400));
       const wake = dmWake(out);
       try { noteWake(env, owner, wake, Date.now()); } catch { /* status only */ }
+      onWake?.(wake);
       if (wake === "parked") stamp("dm " + owner + ": no live session; the message is parked, not seen (ocs lark status)");
       resolve(code);
     });
@@ -690,7 +708,7 @@ async function serve(interval: number, once: boolean, lang: Lang, env: NodeJS.Pr
   }
   const clean = larkEnvironment(env);
   const run = larkCliRunner(bin, clean);
-  const record: PollerRecord = { pid: process.pid, interval, started: Date.now() };
+  const record: PollerRecord = { pid: process.pid, interval, started: Date.now(), code: codeStamp() };
   writePoller(record, env);
   let stopping = false;
   let wake: (() => void) | null = null;
@@ -700,8 +718,12 @@ async function serve(interval: number, once: boolean, lang: Lang, env: NodeJS.Pr
   stamp("poller started (pid " + process.pid + ", every " + interval + "s)");
   settleInflight(env, stamp);
   let ids = await selfIds(run);
-  // "Typing" on a message once its agent has it: the sender sees it is being looked at.
+  // "Typing" on a message once its agent has it: the sender sees it is being looked at. Not when the wake
+  // was parked (no live session): nobody is looking. Deliveries and reactions run one at a time.
+  let lastParked = false;
+  const deliver = (owner: string, text: string) => runDm(owner, text, clean, (wake) => { lastParked = wake === "parked"; });
   const react = async (messageId: string, as: LarkIdentity) => {
+    if (lastParked) return;
     const r = parseLarkJson(await run(["im", "reactions", "create", "--as", as, "--params", JSON.stringify({ message_id: messageId }),
       "--data", JSON.stringify({ reaction_type: { emoji_type: "Typing" } }), "--format", "json"]));
     if (!r.ok) stamp("reaction on " + messageId + " failed: " + (r.error.message || r.error.type));
@@ -715,7 +737,7 @@ async function serve(interval: number, once: boolean, lang: Lang, env: NodeJS.Pr
         const report = await pollOnce({
           env, run, now: Date.now, log: stamp, selfIds: ids,
           text: { replied: L.replied, replyHint: L.replyHint, quoted: L.quoted, onlyLark: L.onlyLark, stop: L.stop, ended: L.ended },
-          deliver: (owner, text) => runDm(owner, text, clean),
+          deliver,
           react,
           authFailed: async (owners, error) => {
             stamp("auth failure: " + error.type + " " + error.subtype + " " + error.message);
@@ -725,7 +747,7 @@ async function serve(interval: number, once: boolean, lang: Lang, env: NodeJS.Pr
         const partyReport = await pollParty({
           env, run, now: Date.now, log: stamp, selfUser: ids.user, react: (id) => react(id, "user"),
           text: { mentioned: L.partyMentioned, replied: L.partyReplied, wrote: L.partyWrote, readFirst: L.partyReadFirst, answer: L.partyAnswer, silent: L.partySilent, only: L.partyOnly, quoted: L.quoted, decided: L.partyDecided },
-          deliver: (owner, text) => runDm(owner, text, clean),
+          deliver,
           onError: async (error) => {
             if (!isAuthError(error)) return;
             const notify = updateState(env, (state) => {

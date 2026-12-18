@@ -30,6 +30,8 @@ export interface AutostartService {
   description: string;
   /** Windows Run 值与参数；null = 这个平台不支持。 */
   windows: { value: string; args: readonly string[] } | null;
+  /** macOS：stdout/stderr 追加到这个文件（launchd 默认丢弃）。 */
+  log?: string;
 }
 
 export const LAN_SERVICE: AutostartService = {
@@ -80,7 +82,7 @@ export function autostartPlan(
   <array>
 ${args.map((arg) => `    <string>${xmlEscape(arg)}</string>`).join("\n")}
   </array>
-${envBlock}  <key>RunAtLoad</key>
+${envBlock}${service.log === undefined ? "" : `  <key>StandardOutPath</key>\n  <string>${xmlEscape(service.log)}</string>\n  <key>StandardErrorPath</key>\n  <string>${xmlEscape(service.log)}</string>\n`}  <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
   <false/>

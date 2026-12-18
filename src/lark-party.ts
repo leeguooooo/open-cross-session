@@ -19,8 +19,8 @@ export const PARTY_MARK = "【Agent Party】";
 export const partyGroupName = (title: string) => (title.startsWith(PARTY_MARK) ? title : PARTY_MARK + title).slice(0, 60);
 export const partyTitle = (name: string) => name.replaceAll(PARTY_MARK, "").trim();
 export const PARTY_IDLE_MS = 7 * 86_400_000;
-/** In an --all group the loop guard also resets after this long without a send by our agent. */
-export const ALL_QUIET_MS = 3_600_000;
+/** In an --all group the loop guard counts the agent's sends in this rolling window. */
+export const ALL_WINDOW_MS = 3_600_000;
 const PENDING_MS = 5 * 60_000;
 const KEEP = 2000;
 const MAX_ATTEMPTS = 5;
@@ -58,8 +58,8 @@ export interface PartyState {
   mine: string[];
   /** Questions the agent left for the user to decide with a reaction (👍 yes, 👎 no). */
   asks: PartyAsk[];
-  /** chat → when our agent last started a send. In --all groups an hour without one resets the loop guard. */
-  lastSend: Record<string, number>;
+  /** chat → when our agent started each send in the last hour (--all groups: at most LOOP_LIMIT per rolling hour). */
+  times: Record<string, number[]>;
 }
 
 export interface PartyAsk { chat: string; id: string; owner: string; at: number; text: string }
@@ -76,7 +76,7 @@ export function verdict(reactions: Array<{ emoji?: string; by?: string }>, self:
 }
 
 export function emptyParty(): PartyState {
-  return { members: [], cursors: {}, polled: {}, sends: {}, pending: {}, sent: [], mine: [], asks: [], lastSend: {} };
+  return { members: [], cursors: {}, polled: {}, sends: {}, pending: {}, sent: [], mine: [], asks: [], times: {} };
 }
 
 export function party(state: LarkState): PartyState {
@@ -211,7 +211,7 @@ export async function pollParty(deps: PartyPollDeps): Promise<PartyReport> {
           if (!p.mine.includes(id)) p.mine = [...p.mine, id].slice(-KEEP);
           const pending = p.pending[chat];
           const inFlight = pending !== undefined && now() - pending < PENDING_MS;
-          if (!p.sent.includes(id) && !inFlight && (p.sends[chat] ?? 0) > 0) { p.sends[chat] = 0; deps.log("party: you spoke in " + chat + "; loop guard reset"); }
+          if (!p.sent.includes(id) && !inFlight && (p.sends[chat] ?? 0) > 0) { p.sends[chat] = 0; delete p.times[chat]; deps.log("party: you spoke in " + chat + "; loop guard reset"); }
         });
       } else {
         const state = party(readState(env));
@@ -307,7 +307,7 @@ async function deliverTo(deps: PartyPollDeps, message: LarkMessage, member: Part
 }
 
 function forgetChat(p: PartyState, chat: string): void {
-  delete p.cursors[chat]; delete p.polled[chat]; delete p.sends[chat]; delete p.pending[chat]; delete p.lastSend[chat];
+  delete p.cursors[chat]; delete p.polled[chat]; delete p.sends[chat]; delete p.pending[chat]; delete p.times[chat];
 }
 
 export interface JoinInput { chat: string; owner: string; cursor: number; tenant: string | null; title?: string; keep?: boolean; mentionOnly?: boolean; all?: boolean }
@@ -337,22 +337,33 @@ export function leaveParty(chat: string, env: NodeJS.ProcessEnv): PartyMember | 
 }
 
 export function resumeParty(chat: string, env: NodeJS.ProcessEnv): void {
-  updateState(env, (state) => { party(state).sends[chat] = 0; });
+  updateState(env, (state) => { const p = party(state); p.sends[chat] = 0; delete p.times[chat]; });
 }
 
 /** Take one send from the loop-guard budget before lark-cli runs; refused at LOOP_LIMIT. */
+/** Sends counted against the loop guard now (an --all group counts only the last hour). */
+export function sendCount(p: PartyState, member: PartyMember, now = Date.now()): number {
+  return member.all === true ? (p.times[member.chat] ?? []).filter((t) => now - t < ALL_WINDOW_MS).length : p.sends[member.chat] ?? 0;
+}
+
 export function beginSend(chat: string, env: NodeJS.ProcessEnv, now = Date.now()): { ok: true } | { ok: false; count: number } {
   return updateState(env, (state) => {
     const p = party(state);
     const member = p.members.find((m) => m.chat === chat);
-    const last = p.lastSend[chat];
-    // A standing support group answers people all day: an hour with no send by our agent ends any loop.
-    if (member?.all === true && last !== undefined && now - last > ALL_QUIET_MS) p.sends[chat] = 0;
+    if (member?.all === true) {
+      // A support group answers people all day: the limit is per rolling hour, not "in a row until the user speaks".
+      const recent = (p.times[chat] ?? []).filter((t) => now - t < ALL_WINDOW_MS);
+      p.times[chat] = recent;
+      if (recent.length >= LOOP_LIMIT) return { ok: false as const, count: recent.length };
+      p.times[chat] = [...recent, now];
+      p.sends[chat] = recent.length + 1;
+      p.pending[chat] = now;
+      return { ok: true as const };
+    }
     const count = p.sends[chat] ?? 0;
     if (count >= LOOP_LIMIT) return { ok: false as const, count };
     p.sends[chat] = count + 1;
     p.pending[chat] = now;
-    p.lastSend[chat] = now;
     return { ok: true as const };
   });
 }
@@ -363,7 +374,7 @@ export function endSend(chat: string, outcome: { id: string } | "failed" | "unkn
     const p = party(state);
     if (outcome === "unknown") return; // pending expires by itself; the count stays
     delete p.pending[chat];
-    if (outcome === "failed") { p.sends[chat] = Math.max(0, (p.sends[chat] ?? 1) - 1); return; }
+    if (outcome === "failed") { p.sends[chat] = Math.max(0, (p.sends[chat] ?? 1) - 1); p.times[chat]?.pop(); return; }
     p.sent = [...p.sent, outcome.id].slice(-KEEP);
     p.mine = [...p.mine, outcome.id].slice(-KEEP);
     const m = p.members.find((x) => x.chat === chat);

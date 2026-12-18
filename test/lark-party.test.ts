@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { dmWake, larkChildEnv, noteWake, pollOnce, readState, updateState, type LarkMessage, type LarkRun } from "../src/lark.ts";
 import {
-  verdict, ALL_QUIET_MS, ASK_TTL_MS, PARTY_MARK, partyGroupName, partyTitle, LOOP_LIMIT, PARTY_IDLE_MS, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, wakesUs, withMentions,
+  verdict, ALL_WINDOW_MS, ASK_TTL_MS, sendCount, PARTY_MARK, partyGroupName, partyTitle, LOOP_LIMIT, PARTY_IDLE_MS, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, wakesUs, withMentions,
   type PartyMember, type PartyPollDeps,
 } from "../src/lark-party.ts";
 import { chmodSync, writeFileSync } from "node:fs";
@@ -328,18 +328,27 @@ test("--keep --all membership never expires; a join sets --all exactly as given"
   expect((await pollParty(deps)).members).toBe(0);
 });
 
-test("loop guard in an --all group: an hour without an agent send resets it; a burst still stops at LOOP_LIMIT", () => {
+test("loop guard in an --all group: at most LOOP_LIMIT agent sends per rolling hour; without --all the old rule stays", () => {
   const env = { OCS_HOME: tempDir("ocs-party-") };
   joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1, all: true, keep: true }, env);
   const t0 = 5_000_000;
-  for (let i = 0; i < LOOP_LIMIT; i++) { expect(beginSend(CHAT, env, t0 + i).ok).toBe(true); endSend(CHAT, { id: "om_s" + String(i).padStart(6, "0") }, env, t0 + i); }
-  expect(beginSend(CHAT, env, t0 + ALL_QUIET_MS)).toEqual({ ok: false, count: LOOP_LIMIT });
-  expect(beginSend(CHAT, env, t0 + LOOP_LIMIT + ALL_QUIET_MS).ok).toBe(true);
+  // Steady answers every 10 minutes never pause: only the last hour counts.
+  for (let i = 0; i < 3 * LOOP_LIMIT; i++) { expect(beginSend(CHAT, env, t0 + i * 600_000).ok).toBe(true); endSend(CHAT, { id: "om_s" + String(i).padStart(6, "0") }, env, t0 + i * 600_000); }
+  // A burst stops at LOOP_LIMIT and opens again as the hour rolls on.
+  const t1 = t0 + 100 * ALL_WINDOW_MS;
+  for (let i = 0; i < LOOP_LIMIT; i++) expect(beginSend(CHAT, env, t1 + i).ok).toBe(true);
+  expect(beginSend(CHAT, env, t1 + LOOP_LIMIT)).toEqual({ ok: false, count: LOOP_LIMIT });
+  expect(sendCount(party(readState(env)), party(readState(env)).members[0]!, t1 + LOOP_LIMIT)).toBe(LOOP_LIMIT);
+  expect(beginSend(CHAT, env, t1 + ALL_WINDOW_MS).ok).toBe(true);
+  // A failed send gives its slot back; resume clears the window.
+  endSend(CHAT, "failed", env);
+  resumeParty(CHAT, env);
+  expect(party(readState(env)).times[CHAT]).toBeUndefined();
   // Without --all the hour changes nothing.
   const plain = { OCS_HOME: tempDir("ocs-party-") };
   joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1 }, plain);
-  for (let i = 0; i < LOOP_LIMIT; i++) beginSend(CHAT, plain, t0 + i);
-  expect(beginSend(CHAT, plain, t0 + 10 * ALL_QUIET_MS)).toEqual({ ok: false, count: LOOP_LIMIT });
+  for (let i = 0; i < LOOP_LIMIT; i++) beginSend(CHAT, plain, t0 + i * 600_000);
+  expect(beginSend(CHAT, plain, t0 + 10 * ALL_WINDOW_MS)).toEqual({ ok: false, count: LOOP_LIMIT });
 });
 
 test("a wake parked for lack of a live session is recorded for status; a real wake clears it", () => {
@@ -366,6 +375,7 @@ test("lark poller login item: its own label and unit running `ocs lark serve`; n
   expect(content).toContain("<string>com.leeguooooo.ocs.lark</string>");
   expect(content).toContain("<string>lark</string>\n    <string>serve</string>");
   expect(content).toContain("<key>OCS_HOME</key>");
+  expect(content).toContain("<key>StandardOutPath</key>\n  <string>" + join("/tmp/h", "lark", "poller.log") + "</string>");
   expect(content).toContain("<false/>"); // no KeepAlive: `ocs lark stop` stops it, a busy lock does not respawn-loop
   const linux = larkAutostartPlan({}, "linux", "/home/x")!;
   expect(linux).toMatchObject({ path: join("/home/x", ".config", "systemd", "user", "ocs-lark.service"), activate: ["systemctl", "--user", "enable", "ocs-lark.service"] });
