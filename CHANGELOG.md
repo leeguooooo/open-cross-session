@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ocs lark party send`/`reply` to an external person or external group (which the Lark open API refuses — 230038 cross-tenant p2p, 230027 external group, 232033 external chat) now falls back to [lark-cli-ext](https://github.com/leeguooooo/lark-cli-ext), the external-send plugin: it resends the same text through the Lark web gateway using the local Chrome login. Install it (`curl -fsSL https://raw.githubusercontent.com/leeguooooo/lark-cli-ext/main/install.sh | sh`) and external party sends go out automatically; without it the send still fails with a one-line pointer. `$OCS_LARK_EXT` overrides the binary path. No change to in-tenant sends or to polling.
+
 ## 0.9.35
 
 - Agent party moves into its own directory, `src/party/` (commands, state, strings), with tests in `test/party/` and docs in docs/party.md. Core ocs reaches it only through `ocs lark`'s command layer; a test keeps that boundary. No behaviour change.

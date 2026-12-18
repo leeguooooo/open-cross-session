@@ -10,6 +10,7 @@ import { larkMessages } from "../i18n-lark.ts";
 import { autostartState, disableAutostart, enableAutostart, type AutostartPlan } from "../lan-autostart.ts";
 import {
   CHAT_ID_RE, MESSAGE_ID_RE, larkCliPath, larkCliRunner, larkDir, parseLarkJson, pollerLogPath, readState, updateState,
+  isExternalChatError, larkExtRunner,
   type LarkMessage, type LarkRun,
 } from "../lark.ts";
 import { partyMessages, type PartyMessages } from "./i18n.ts";
@@ -196,11 +197,24 @@ export async function partyCommand(rest: string[], parsed: Parsed, lang: Lang, e
     ? ["im", "+messages-reply", "--as", "user", "--message-id", replyTo, "--msg-type", "text", "--content", content, "--format", "json"]
     : ["im", "+messages-send", "--as", "user", "--chat-id", chat, "--msg-type", "text", "--content", content, "--format", "json"];
   const raw = await run(args);
-  const result = parseLarkJson(raw);
-  const id = result.ok ? String(result.data.message_id ?? "") : "";
-  if (result.ok && MESSAGE_ID_RE.test(id)) {
+  let result = parseLarkJson(raw);
+  let id = result.ok ? String(result.data.message_id ?? "") : "";
+  let via = "";
+  // External person/group: the open API refuses it (230038/230027/232033). Fall back to lark-cli-ext
+  // (the external-send plugin: sends through the Lark web gateway using the local Chrome login). Resend
+  // the SAME text to the party chat — for a reply this drops threading but still lands in the right chat.
+  if (!result.ok && isExternalChatError(result)) {
+    const ext = larkExtRunner(env);
+    if (ext === null) console.error(L.partyExtMissing);
+    else {
+      const sent = parseLarkJson(await ext(["send-chat", "--chat", chat, "--text", converted.text, "--as", "user"]));
+      if (sent.ok) { result = sent; id = String(sent.data.message_id ?? "unknown"); via = " [lark-cli-ext]"; }
+      else console.error(L.partyExtFailed(sent.error.message || sent.error.type));
+    }
+  }
+  if (result.ok && (MESSAGE_ID_RE.test(id) || via !== "")) {
     endSend(chat, { id }, env);
-    console.log(L.partySent(id, converted.mentioned.map((u) => u.name).join(", ")));
+    console.log(L.partySent(id, converted.mentioned.map((u) => u.name).join(", ")) + via);
     if (parsed.flags.has("ask")) {
       const owner = party(readState(env)).members.find((m) => m.chat === chat)?.owner;
       if (owner !== undefined) {

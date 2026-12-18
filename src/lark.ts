@@ -85,7 +85,7 @@ export interface LarkMessage {
 
 export interface LarkResult { code: number | null; stdout: string; stderr: string }
 export type LarkRun = (args: readonly string[]) => Promise<LarkResult>;
-export interface LarkError { type: string; subtype: string; message: string; exit?: number | null }
+export interface LarkError { type: string; subtype: string; message: string; exit?: number | null; code?: number }
 export type LarkJson = { ok: true; data: Record<string, unknown>; identity?: string } | { ok: false; error: LarkError };
 
 export function larkDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -147,7 +147,7 @@ export function parseLarkJson(result: LarkResult): LarkJson {
       if (parsed.ok === true) return typeof parsed.identity === "string" ? { ok: true, data: parsed.data ?? {}, identity: parsed.identity } : { ok: true, data: parsed.data ?? {} };
       if (parsed.ok === false) {
         const e = parsed.error ?? {};
-        return { ok: false, error: { type: String(e.type ?? "unknown"), subtype: String(e.subtype ?? ""), message: String(e.message ?? ""), exit: result.code } };
+        return { ok: false, error: { type: String(e.type ?? "unknown"), subtype: String(e.subtype ?? ""), message: String(e.message ?? ""), exit: result.code, code: typeof (e as { code?: unknown }).code === "number" ? (e as { code: number }).code : undefined } };
       }
     } catch { /* not JSON; try the other stream */ }
   }
@@ -512,6 +512,30 @@ export function larkCliRunner(bin: string, env: NodeJS.ProcessEnv, timeoutMs = 6
     child.on("error", (error) => { stderr += String(error); finish(127); });
     child.on("close", (code) => finish(code));
   });
+}
+
+// Lark open-API codes that mean "refused because the target is an external person / external group":
+// 230038 cross-tenant p2p, 230027 external group send, 232033 create/manage external chat.
+export const EXTERNAL_CHAT_CODES = new Set([230038, 230027, 232033]);
+export function isExternalChatError(json: LarkJson): boolean {
+  return json.ok === false && json.error.code !== undefined && EXTERNAL_CHAT_CODES.has(json.error.code);
+}
+
+/** lark-cli-ext (the external-send plugin) path: $OCS_LARK_EXT, else PATH, else the usual install dirs. */
+export function larkExtPath(env: NodeJS.ProcessEnv = process.env): string | null {
+  const explicit = env.OCS_LARK_EXT;
+  if (typeof explicit === "string" && explicit !== "") return existsSync(explicit) ? explicit : null;
+  const dirs = [...(env.PATH ?? "").split(delimiter), join(homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
+  for (const dir of dirs) {
+    if (dir === "") continue;
+    const candidate = join(dir, "lark-cli-ext");
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+export function larkExtRunner(env: NodeJS.ProcessEnv = process.env, timeoutMs = 60_000): LarkRun | null {
+  const bin = larkExtPath(env);
+  return bin ? larkCliRunner(bin, env, timeoutMs) : null;
 }
 
 export interface HookText {

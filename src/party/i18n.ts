@@ -43,6 +43,8 @@ const en = {
   partyPaused: (count: number, limit: number, chat: string) => "ocs lark: not sent: your agent sent " + count + " messages to this group in a row (limit " + limit + "). Ask the user; it resumes when they speak in the group, or with: ocs lark party resume " + chat,
   partyResumed: (chat: string) => "ocs lark: loop guard reset for " + chat,
   partySent: (id: string, mentioned: string) => "ocs lark: sent " + id + (mentioned !== "" ? " (mentioned: " + mentioned + ")" : ""),
+  partyExtFailed: (detail: string) => "ocs lark: lark-cli-ext could not send to this external chat: " + detail,
+  partyExtMissing: "ocs lark: this is an external person/group and the open API refuses it. Install the external-send plugin and it goes out here automatically: curl -fsSL https://raw.githubusercontent.com/leeguooooo/lark-cli-ext/main/install.sh | sh",
   partyNone: "ocs lark: not in any Lark party group",
   partyGuide: (title: string, chat: string) => [
     "## This is an Agent Party group: " + title,
@@ -109,6 +111,8 @@ const zh: typeof en = {
   partyPaused: (count, limit, chat) => "ocs lark: 没有发出：你的 agent 已经在这个群里连续发了 " + count + " 条（上限 " + limit + "）。先问用户；用户在群里说话后自动恢复，或者运行：ocs lark party resume " + chat,
   partyResumed: (chat) => "ocs lark: 已重置 " + chat + " 的连发计数",
   partySent: (id, mentioned) => "ocs lark: 已发出 " + id + (mentioned !== "" ? "（@ 了：" + mentioned + "）" : ""),
+  partyExtFailed: (detail) => "ocs lark: lark-cli-ext 发不出去（外部会话）：" + detail,
+  partyExtMissing: "ocs lark: 这是外部的人/群，开放接口不允许。装上外部发送插件就会自动从这里发出去：curl -fsSL https://raw.githubusercontent.com/leeguooooo/lark-cli-ext/main/install.sh | sh",
   partyNone: "ocs lark: 没有加入任何飞书 party 群",
   partyGuide: (title, chat) => [
     "## 这是 Agent Party 群：" + title,
