@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.34
+
 - README (English and Chinese) cut to about 100 lines: what ocs is, install, use, what it can wake, Lark, other computers. The full reference moved unchanged to docs/usage.md and docs/usage.zh-CN.md; the Chinese guide gains the Lark section.
 
 ## 0.9.33
