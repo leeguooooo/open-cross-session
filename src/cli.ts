@@ -1164,6 +1164,7 @@ async function cmdWhoLocal(parsed: Parsed, peers?: Awaited<ReturnType<typeof lan
   if (roster.entries.length === 0 && !json) {
     console.log(M.whoEmpty);
     if (grok.reason !== undefined) console.log(M.doctorGrok(0, grok.reason));
+    printStalledSpawns();
     return;
   }
   const verbose = parsed.flags.has("verbose");
@@ -1321,12 +1322,8 @@ async function cmdWhoLocal(parsed: Parsed, peers?: Awaited<ReturnType<typeof lan
   if (roster.entries.some((e) => e.kind !== "cmux" && e.self && e.ocsName === undefined)) {
     console.log(M.whoRenameHint);
   }
+  printStalledSpawns();
   const now = Date.now();
-  const stalled = stalledSpawns(process.env, now);
-  if (stalled.length > 0) {
-    console.log(SP.whoSpawnHeader);
-    for (const s of stalled) console.log(SP.whoSpawnLine(s.host, s.dir, formatDuration(now - s.started)));
-  }
   const pending = pendingIdleSubscriptions(undefined, now);
   if (pending.length > 0) {
     console.log(M.whoIdleSubsHeader);
@@ -1410,7 +1407,7 @@ async function cmdSpawn(parsed: Parsed): Promise<void> {
     fail(SP.noDir(dirArg));
   }
   const prompt = words.length === 1 && words[0] === "-" ? readFileSync(0, "utf8").trim() : words.join(" ");
-  if (prompt.trim() === "") fail(SP.usage);
+  if (prompt.trim() === "" || prompt.includes("\0")) fail(SP.usage);
   const hostFlag = parsed.flags.get("host");
   const host = (typeof hostFlag === "string" ? hostFlag : "claude") as SpawnHost;
   if (host !== "claude" && host !== "codex") fail(SP.badHost(String(hostFlag)));
@@ -1454,16 +1451,17 @@ async function cmdSpawn(parsed: Parsed): Promise<void> {
   if (state?.error !== undefined) fail(SP.failedInPane(state.error));
   const address = spawnAddress(job, state);
   const screen = screenCommand(launcher, opened, label, insideTmux);
+  const started = state?.childPid !== undefined;
   if (parsed.flags.has("json")) {
     console.log(JSON.stringify({
-      id: job.id, host, dir, via: launcher, address, started: state?.childPid !== undefined, spawner,
+      id: job.id, host, dir, via: launcher, address, started, spawner,
       ...(screen === null ? {} : { screen }), ...(launcher === "headless" ? { log: spawnLogPath(job.id) } : {}),
       ...(launcher === "rex" && opened !== null ? { block: opened } : {}),
     }));
-    if (state === null) process.exitCode = 3;
+    if (!started) process.exitCode = 3;
     return;
   }
-  if (state === null) {
+  if (!started) {
     console.error(SP.notStarted(launcher));
     process.exitCode = 3;
   }
@@ -1476,6 +1474,15 @@ async function cmdSpawn(parsed: Parsed): Promise<void> {
     console.log(SP.log(spawnLogPath(job.id)));
   } else console.log(SP.trust);
   if (launcher !== "rex" && !onPath("rex")) console.log(SP.rexHint);
+}
+
+/** spawn 开了、但会话还没进入对话（多半停在启动提示上，要用户去处理）。 */
+function printStalledSpawns(): void {
+  const now = Date.now();
+  const stalled = stalledSpawns(process.env, now);
+  if (stalled.length === 0) return;
+  console.log(SP.whoSpawnHeader);
+  for (const s of stalled) console.log(SP.whoSpawnLine(s.host, s.dir, formatDuration(now - s.started)));
 }
 
 /** `ocs peek <session>`（#131）：看一个本机会话最近在做什么（读它自己的会话记录，不打扰它）。 */
@@ -2026,7 +2033,7 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   (\`--host codex\` for Codex). Don't hand-roll \`rex run … claude "<task>"\`: quoting the task into a
   shell is an injection. It opens in a visible Rex pane when Rex runs (else the current tmux, a
   terminal window, or headless), the task asks the new session to \`ocs dm\` you at each milestone, and
-  you get at most two notices, with its last reply and screen tail: one if it needs a person (stuck
+  you get at most two notices, with its last reply (and screen tail in Rex/tmux/headless): one if it needs a person (stuck
   before its conversation, or a permission prompt) and one when it finishes or exits. Stuck before the conversation is
   usually the "trust this folder" prompt: only the user may answer it, so tell them; never answer it
   or a permission prompt for the session (no \`rex send-key\`). Check progress with \`ocs peek <address>\`

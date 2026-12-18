@@ -550,6 +550,8 @@ export async function runSpawnRun(id: string, home: string | undefined, baseEnv:
   // 交互终端里 Ctrl-C 会发给整个前台进程组，关面板会发 SIGHUP：包装进程不能先死，否则通知就丢了。
   // 宿主自己照样收到这些信号并退出，包装进程看到它退出再发「退出了」。
   const ignore = () => {};
+  let forwardTerm: (() => void) | null = null;
+  // SIGINT / SIGHUP 按进程组发，宿主自己会收到；SIGTERM 常常只发给包装进程，宿主起来后转给它（见下）。
   const SIGNALS = process.platform === "win32" ? ["SIGINT"] as const : ["SIGINT", "SIGHUP", "SIGTERM"] as const;
   for (const sig of SIGNALS) process.on(sig, ignore);
   const child = spawn(argv[0]!, argv.slice(1), {
@@ -566,10 +568,15 @@ export async function runSpawnRun(id: string, home: string | undefined, baseEnv:
     console.error(M.failedInPane(started.message));
     await notify("failed", started.message);
     for (const sig of SIGNALS) process.off(sig, ignore);
+    if (forwardTerm !== null) process.off("SIGTERM", forwardTerm);
     return 1;
   }
   state.childPid = child.pid;
   saveSpawnState(state, childEnv);
+  if (process.platform !== "win32") {
+    process.off("SIGTERM", ignore);
+    process.on("SIGTERM", forwardTerm = () => { try { child.kill("SIGTERM"); } catch { /* already gone */ } });
+  }
   let exit: { code: number | null } | null = null;
   const exited = new Promise<void>((resolve) => child.once("exit", (code) => { exit = { code }; resolve(); }));
 
@@ -592,11 +599,14 @@ export async function runSpawnRun(id: string, home: string | undefined, baseEnv:
     }
   }
   const code = (exit as { code: number | null } | null)?.code ?? null;
+  // 退得太快、还没认出是哪份 Codex 记录：发通知前再认一次，通知里才有地址和最后的回复。
+  if (job.host === "codex" && state.threadId === undefined && deps.observe === undefined) observeCodex(job, state, known, childEnv);
   if (!fired) await notify("exited", M.exitCode(code));
   state.exited = true;
   state.exitCode = code;
   saveSpawnState(state, childEnv);
   for (const sig of SIGNALS) process.off(sig, ignore);
+  if (forwardTerm !== null) process.off("SIGTERM", forwardTerm);
   return code ?? 1;
 }
 

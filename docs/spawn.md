@@ -19,9 +19,9 @@
 - **The data directory is an argument.** Rex panes, tmux and Terminal windows do not inherit the spawner's environment, so a non-default `OCS_HOME` is passed explicitly (must be absolute).
 - **ocs never answers a prompt for the session.** No "trust this folder", no permission prompt, no Codex hook review, no keystrokes. No permission-bypass flags; `--mode` passes only a Claude permission mode the user chose.
 - **Binding.** Claude: ocs presets `--session-id`. Codex: the task ends with a `[ocs-spawn <job id>]` line, and only the single new rollout in that folder whose head contains it counts. Another Codex started in the same folder is never mistaken for ours.
-- **At most two notices.** One "needs a person" notice (stuck before the conversation, or a permission prompt open for 10 s) and one "finished" notice (idle after working, exited, failed to start). Each is sent with `ocs dm --as spawn`, quotes the session's last reply and screen tail as neutralised data, and stays under the wake size limit. `notify-when-idle` remains one-shot (iron rule 8); this is a separate bound.
+- **At most two notices.** One "needs a person" notice (stuck before the conversation, or a permission prompt open for 10 s) and one "finished" notice (idle after working, exited, failed to start). Each is sent with `ocs dm --as spawn`, quotes the session's last reply and, when available (Rex and tmux panes, the headless log), its screen tail as neutralised data, and stays under the wake size limit. `notify-when-idle` remains one-shot (iron rule 8); this is a separate bound.
 - **The screen in a notice is the one spawn opened.** `REX_BLOCK` / `TMUX_PANE` are read only for the launcher that set them; inherited values (from the spawner, or the pane that started the tmux server) are ignored, and headless strips them.
-- **The wrapper outlives Ctrl-C and a closed pane.** SIGINT / SIGHUP / SIGTERM are ignored by the wrapper; the host still gets them and exits, and the wrapper reports the exit.
+- **The wrapper outlives Ctrl-C and a closed pane.** On macOS and Linux the wrapper ignores SIGINT and SIGHUP (the host gets them through the process group) and forwards SIGTERM to the host; either way it reports the host's exit. On Windows it ignores only SIGINT.
 
 ## peek
 

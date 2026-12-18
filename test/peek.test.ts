@@ -51,6 +51,7 @@ test("peek: Codex record and its busy / idle state", () => {
   expect(codexTaskState(lines)).toBe("busy");
   expect(codexTaskState([...lines, J({ type: "event_msg", payload: { type: "task_complete" } })])).toBe("idle");
   expect(codexTaskState([])).toBeNull();
+  expect(codexTaskState([...lines, J({ type: "event_msg", payload: { type: "turn_aborted" } })])).toBe("idle");
 });
 
 test("peek: Pi record", () => {
@@ -66,6 +67,7 @@ test("peek: Pi record", () => {
 
 test("peek helpers keep one short line", () => {
   expect(oneLine("a\n\n  b", 10)).toBe("a b");
+  expect(oneLine("x\u001b]0;pwned\u0007\u001b[2Jy\u009bz")).toBe("x]0;pwned[2Jyz");
   expect(oneLine("x".repeat(20), 10)).toBe("x".repeat(9) + "…");
   expect(briefInput({ file_path: "/a", x: 1 })).toBe("/a");
   expect(briefInput("not json")).toBe("not json");

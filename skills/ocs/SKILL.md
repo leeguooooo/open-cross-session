@@ -150,7 +150,7 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   (`--host codex` for Codex). Don't hand-roll `rex run … claude "<task>"`: quoting the task into a
   shell is an injection. It opens in a visible Rex pane when Rex runs (else the current tmux, a
   terminal window, or headless), the task asks the new session to `ocs dm` you at each milestone, and
-  you get at most two notices, with its last reply and screen tail: one if it needs a person (stuck
+  you get at most two notices, with its last reply (and screen tail in Rex/tmux/headless): one if it needs a person (stuck
   before its conversation, or a permission prompt) and one when it finishes or exits. Stuck before the conversation is
   usually the "trust this folder" prompt: only the user may answer it, so tell them; never answer it
   or a permission prompt for the session (no `rex send-key`). Check progress with `ocs peek <address>`

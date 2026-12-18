@@ -29,7 +29,9 @@ function rec(value: unknown): Record<string, unknown> | null {
 
 /** 一行、去掉多余空白、截到 max 个字符。 */
 export function oneLine(text: string, max = 240): string {
-  const flat = text.replace(/\s+/g, " ").trim();
+  // 会话记录是对方可控的数据：终端控制字符（ESC 序列、C1 控制码）不许原样打到使用者的终端上。
+  // eslint-disable-next-line no-control-regex
+  const flat = text.replace(/\s+/g, " ").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
   return flat.length > max ? flat.slice(0, max - 1) + "…" : flat;
 }
 
@@ -150,11 +152,11 @@ export function lastAssistantText(kind: SeenSource["kind"], lines: readonly stri
 export function codexTaskState(lines: readonly string[]): "busy" | "idle" | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!;
-    if (!line.includes("task_")) continue;
+    if (!line.includes("task_") && !line.includes("turn_aborted")) continue;
     try {
       const p = rec(rec(JSON.parse(line))?.payload);
       if (p?.type === "task_started") return "busy";
-      if (p?.type === "task_complete") return "idle";
+      if (p?.type === "task_complete" || p?.type === "turn_aborted") return "idle";
     } catch { continue; }
   }
   return null;
