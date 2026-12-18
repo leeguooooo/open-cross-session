@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `ocs lark party`: the agent speaks as the user, so the wake now tells it to write in the first person (never the user's name or "after X confirms") and to `party send --ask` before taking on work, promising a time or agreeing to a plan for the user; plain facts still go out directly (#129, #130).
+- `party send` without `--as-is` refuses, with every reason at once: the user's own name outside an @-mention, and (without `--ask`) wording that commits the user ("我来改", "服务端来改", "今天给你", "I'll fix" …).
+- `party send --ask` puts a "OneSecond" reaction on the message (as the user) so the group sees it waits for the user; it comes off once they answer or the ask expires. One `--reply-to` an ask the user approved may commit them. Batched wake notes quote a little less to stay under the 4 KiB inline limit.
+
 ## 0.9.38
 
 - `ocs lark party`: everything one poll round finds for you in a group goes out as one wake (each message with sender and id) instead of one wake per message. Nothing is filtered or delayed; delivery and retry rules are unchanged, per batch. The wake no longer tells the agent to run `party read` first, only when it needs earlier messages.
