@@ -15,7 +15,7 @@ import {
 } from "../lark.ts";
 import { partyMessages, type PartyMessages } from "./i18n.ts";
 import {
-  ASK_PENDING, LOOP_LIMIT, beginSend, commitmentHits, selfNameHits, endSend, joinParty, leaveParty, party, partyGroupName, partyTitle, resumeParty, sendCount, withMentions,
+  ASK_PENDING, LOOP_LIMIT, unmarkDroppedAsk, beginSend, commitmentHits, selfNameHits, endSend, joinParty, leaveParty, party, partyGroupName, partyTitle, resumeParty, sendCount, withMentions,
   type GroupUser, type PartyMember, type PartyNoteText,
 } from "./party.ts";
 
@@ -188,9 +188,9 @@ export async function partyCommand(rest: string[], parsed: Parsed, lang: Lang, e
   const converted = withMentions(body, users);
   if (!converted.ok) throw new Error(L.partyAmbiguous(converted.name, converted.candidates.map((u) => u.name + " " + u.id).join(", ")));
   if (converted.unknown.length > 0) console.error(L.partyUnknownNames(converted.unknown.join(", ")));
+  const approvedReply = replyTo !== undefined && party(readState(env)).approved.includes(replyTo);
   if (!parsed.flags.has("as-is")) {
-    const approved = replyTo !== undefined && party(readState(env)).approved.includes(replyTo);
-    const refusals = sendRefusals(body, { ask: parsed.flags.has("ask"), approved, slop: await slopHits(body, env), names: await selfNames(run, me, users) }, L);
+    const refusals = sendRefusals(body, { ask: parsed.flags.has("ask"), approved: approvedReply, slop: await slopHits(body, env), names: await selfNames(run, me, users) }, L);
     if (refusals.length > 0) { console.error(refusals.join("\n")); process.exitCode = 4; return; }
   }
   const budget = beginSend(chat, env);
@@ -217,11 +217,19 @@ export async function partyCommand(rest: string[], parsed: Parsed, lang: Lang, e
   }
   if (result.ok && (MESSAGE_ID_RE.test(id) || via !== "")) {
     endSend(chat, { id }, env);
+    // An approval covers one reply that carries it out, not every later reply to the same message.
+    if (approvedReply) updateState(env, (state) => { const p = party(state); p.approved = p.approved.filter((x) => x !== replyTo); });
     console.log(L.partySent(id, converted.mentioned.map((u) => u.name).join(", ")) + via);
     if (parsed.flags.has("ask")) {
       const owner = party(readState(env)).members.find((m) => m.chat === chat)?.owner;
       if (owner !== undefined) {
-        updateState(env, (state) => { const p = party(state); p.asks = [...p.asks.filter((a) => a.id !== id), { chat, id, owner, at: Date.now(), text: body }].slice(-50); });
+        const evicted = updateState(env, (state) => {
+          const p = party(state);
+          const all = [...p.asks.filter((a) => a.id !== id), { chat, id, owner, at: Date.now(), text: body }];
+          p.asks = all.slice(-50);
+          return all.slice(0, -50);
+        });
+        for (const a of evicted) await unmarkDroppedAsk(run, me, a.id);
         // Show the group it waits for the user: a reaction in neither the yes nor the no set. Best effort, never retried.
         const marked = MESSAGE_ID_RE.test(id) && parseLarkJson(await run(["im", "reactions", "create", "--as", "user", "--params", JSON.stringify({ message_id: id }),
           "--data", JSON.stringify({ reaction_type: { emoji_type: ASK_PENDING } }), "--format", "json"])).ok;

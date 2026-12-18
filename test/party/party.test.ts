@@ -458,6 +458,7 @@ test("party send: the user's own name outside an @-mention is caught (#130)", ()
   expect(selfNameHits("这个要问 leo.", ["leo"])).toEqual(["leo"]);
   expect(selfNameHits("leo-zt 分支", ["leo"])).toEqual([]);
   expect(selfNameHits("目录 ~/work/leo 下，分支 zt8874-leo 也有", ["leo"])).toEqual([]);
+  expect(selfNameHits("分支 fix/task-郭立，站点 郭立.dev，邮件 郭立@corp.com，@郭立 看下", ["郭立"])).toEqual([]);
 });
 
 test("party ask: the waiting marker alone is no answer", () => {
@@ -499,10 +500,12 @@ test("party ask: a decision takes the waiting marker off", async () => {
   const deps: PartyPollDeps = {
     env, run, now: () => 1_000_000, log: () => {}, selfUser: LEO,
     text: { ...text, decided: (yes, chat, id) => (yes ? "YES " : "NO ") + chat + " " + id },
-    deliver: async () => 0,
+    deliver: async () => { approvedAtWake = party(readState(env)).approved; return 0; },
   };
+  let approvedAtWake: string[] = [];
   updateStateForTest(env, [{ chat: CHAT, id: "om_ask000001", owner: "claude-a", at: 1_000_000, text: "q" }]);
   await pollParty(deps);
+  expect(approvedAtWake).toEqual(["om_ask000001"]);
   const deletes = calls.filter((a) => a[1] === "reactions" && a[2] === "delete").map((a) => JSON.parse(a[a.indexOf("--params") + 1]!));
   expect(deletes).toEqual([{ message_id: "om_ask000001", reaction_id: "r_wait" }]);
   expect(party(readState(env)).approved).toEqual(["om_ask000001"]);

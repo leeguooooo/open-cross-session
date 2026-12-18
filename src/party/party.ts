@@ -103,7 +103,7 @@ export function selfNameHits(text: string, names: ReadonlyArray<string>): string
     // Not inside an identifier: a branch (fix/leo-zt1-x), a path (/Users/leo/), a mail (leo@…) or a host (leo.dev).
     const re = /^[\x00-\x7f]+$/.test(name)
       ? new RegExp("(?<![A-Za-z0-9_@/.\\-])" + esc + "(?![A-Za-z0-9_@/\\-]|\\.\\w)", "i")
-      : new RegExp("(?<![@/])" + esc);
+      : new RegExp("(?<![A-Za-z0-9_@/.\\-])" + esc + "(?![A-Za-z0-9_@/\\-]|\\.\\w)");
     if (re.test(text)) hits.add(name);
   }
   return [...hits];
@@ -360,6 +360,9 @@ async function pollAsks(deps: PartyPollDeps, self: string, report: PartyReport):
     const go = updateState(env, (state) => {
       if (state.handled.includes(key) || state.inflight.includes(key)) return false;
       state.inflight.push(key);
+      // Before the wake: the agent may reply to the approved ask the moment it is woken.
+      const p = party(state);
+      if (v === "yes") p.approved = [...p.approved.filter((x) => x !== ask.id), ask.id].slice(-50);
       return true;
     });
     if (!go) continue;
@@ -373,7 +376,6 @@ async function pollAsks(deps: PartyPollDeps, self: string, report: PartyReport):
       state.handled.push(key);
       const p = party(state);
       p.asks = p.asks.filter((a) => a.id !== ask.id);
-      if (v === "yes") p.approved = [...p.approved.filter((x) => x !== ask.id), ask.id].slice(-50);
       return true;
     });
     if (done) await unmarkAsk(deps, self, ask.id, items);
@@ -382,10 +384,18 @@ async function pollAsks(deps: PartyPollDeps, self: string, report: PartyReport):
   }
 }
 
+/** An ask no longer tracked (evicted past the last 50): look its marker up and take it off. Best effort. */
+export async function unmarkDroppedAsk(run: LarkRun, self: string, id: string): Promise<void> {
+  try {
+    const listed = parseLarkJson(await run(["im", "reactions", "list", "--as", "user", "--params", JSON.stringify({ message_id: id, page_size: 50 }), "--format", "json"]));
+    if (listed.ok) await unmarkAsk({ run }, self, id, (listed.data.items as ReactionItem[] | undefined) ?? []);
+  } catch { /* stays */ }
+}
+
 type ReactionItem = { reaction_id?: string; reaction_type?: { emoji_type?: string }; operator?: { operator_id?: string } };
 
 /** Decided or dropped: take the user's "waiting for me" marker off the ask. Best effort, never retried. */
-async function unmarkAsk(deps: PartyPollDeps, self: string, id: string, items: ReadonlyArray<ReactionItem>): Promise<void> {
+async function unmarkAsk(deps: Pick<PartyPollDeps, "run">, self: string, id: string, items: ReadonlyArray<ReactionItem>): Promise<void> {
   for (const i of items) {
     if (i.operator?.operator_id !== self || i.reaction_type?.emoji_type !== ASK_PENDING || typeof i.reaction_id !== "string") continue;
     try { await deps.run(["im", "reactions", "delete", "--as", "user", "--params", JSON.stringify({ message_id: id, reaction_id: i.reaction_id }), "--format", "json"]); } catch { /* stays */ }
