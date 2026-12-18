@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.35
+
 - Agent party moves into its own directory, `src/party/` (commands, state, strings), with tests in `test/party/` and docs in docs/party.md. Core ocs reaches it only through `ocs lark`'s command layer; a test keeps that boundary. No behaviour change.
 
 ## 0.9.34
