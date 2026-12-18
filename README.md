@@ -54,8 +54,8 @@ ocs spawn ~/wt/feature-42 --host codex -- "implement #42"
 ocs peek claude-1a2b3c4d                                            # its last turns, without disturbing it
 ```
 
-- **Where it opens.** A Rex pane when Rex is running. That's the recommended setup: you can watch the new session, take it over, and answer its prompts, and agents can read its screen with `rex capture`. Without Rex it opens in the current tmux, then a Terminal / iTerm window (macOS) or Windows Terminal, and headless (`claude -p` / `codex exec`, output in a log) only as a last resort. Pick one with `--via`.
-- **Being told.** The task asks the new session to `ocs dm` you at each milestone. You also get exactly one notice when it first goes idle after working, waits for a person (a permission prompt), never starts its conversation, exits, or fails to start. The notice carries its last reply and the tail of its screen. After that, use `ocs peek` or `ocs notify-when-idle <address>`.
+- **Where it opens.** A Rex pane when Rex is running. That's the recommended setup: you can watch the new session, take it over, and answer its prompts, and agents can read its screen with `rex capture`. Without Rex it opens in the current tmux, then a Terminal / iTerm window (macOS), and headless (`claude -p` / `codex exec`, output in a log) only as a last resort. Pick one with `--via` (`--via wt` for Windows Terminal).
+- **Being told.** The task asks the new session to `ocs dm` you at each milestone. You also get at most two notices: one if it needs a person (stuck at a startup prompt such as "trust this folder", or a permission prompt), and one when it finishes (idle after working, exited, or failed to start). Each carries its last reply and the tail of its screen. After that, use `ocs peek` or `ocs notify-when-idle <address>`.
 - **What only you can do.** The first time a session opens a folder, it stops at the "trust this folder" prompt. Answer it in that pane; ocs never does. Headless sessions can't answer prompts at all, so pass `--mode` yourself if they need one. `ocs who` marks sessions that are waiting for a person.
 
 ## What it can wake

@@ -30,16 +30,22 @@ test("peek: Claude record → inputs, replies, tool calls and results, oldest fi
 test("peek: Codex record and its busy / idle state", () => {
   const lines = [
     J({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "<environment_context>cwd</environment_context>" }] } }),
+    J({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "# AGENTS.md instructions for /w\n\n<INSTRUCTIONS>x</INSTRUCTIONS>" }] } }),
+    J({ type: "response_item", payload: { type: "message", role: "developer", content: [{ type: "input_text", text: "dev" }] } }),
     J({ type: "event_msg", payload: { type: "task_started" } }),
     J({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "add a test" }] } }),
     J({ type: "response_item", payload: { type: "function_call", name: "shell", arguments: J({ command: ["bun", "test"] }) } }),
     J({ type: "response_item", payload: { type: "function_call_output", output: "3 pass" } }),
+    J({ type: "response_item", payload: { type: "custom_tool_call", name: "apply_patch", input: "*** Begin Patch" } }),
+    J({ type: "response_item", payload: { type: "custom_tool_call_output", output: "Success" } }),
     J({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Added." }] } }),
   ];
   expect(peekEntries("codex", lines)).toEqual([
     { role: "user", text: "add a test" },
     { role: "tool", text: "shell bun test" },
     { role: "result", text: "3 pass" },
+    { role: "tool", text: "apply_patch *** Begin Patch" },
+    { role: "result", text: "Success" },
     { role: "assistant", text: "Added." },
   ]);
   expect(codexTaskState(lines)).toBe("busy");

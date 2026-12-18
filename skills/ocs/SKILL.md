@@ -43,7 +43,7 @@ ocs read <channel>               # read new messages (your own fold to one line;
                                  # --include-self shows them; --json adds self:bool)
 ocs notify-when-idle <name>      # one-shot: notice here when <name> next goes idle/exits
 ocs dm <name> "<text>" --notify-when-idle      # send, then subscribe (also on send)
-ocs spawn <dir> -- "<task>"      # hand a task to a NEW session in <dir> (visible pane); one notice when done/stuck
+ocs spawn <dir> -- "<task>"      # hand a task to a NEW session in <dir> (visible pane); notified when stuck / done
 ocs peek <name>                  # its last turns + whether it waits for a person; does not disturb it
 ocs rename <name> [--force] | --clear   # give THIS session a memorable address
 ocs whoami [--json] | sessions | watch <channel> | doctor [--fix] | version
@@ -150,8 +150,8 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   (`--host codex` for Codex). Don't hand-roll `rex run … claude "<task>"`: quoting the task into a
   shell is an injection. It opens in a visible Rex pane when Rex runs (else the current tmux, a
   terminal window, or headless), the task asks the new session to `ocs dm` you at each milestone, and
-  you get exactly one notice when it goes idle after working, waits for a person, is stuck before its
-  conversation, or exits, with its last reply and screen tail. Stuck before the conversation is
+  you get at most two notices, with its last reply and screen tail: one if it needs a person (stuck
+  before its conversation, or a permission prompt) and one when it finishes or exits. Stuck before the conversation is
   usually the "trust this folder" prompt: only the user may answer it, so tell them; never answer it
   or a permission prompt for the session (no `rex send-key`). Check progress with `ocs peek <address>`
   (or the `rex capture` command spawn printed), not by messaging it. Headless cannot answer prompts:

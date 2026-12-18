@@ -44,6 +44,8 @@ bun src/cli.ts <cmd>   # 本地跑 CLI（who/dm/send/read/notify-when-idle/spawn
 
 19. **agent party 是附加功能，单独放在 `src/party/`（docs/party.md）**：ocs 的核心是「主动通知 agent」的基础设施，party（飞书群协作）不能把核心撑大。核心只在 `src/lark-cli.ts` 一处接 party（`party` 子命令、轮询进程每轮一次 `pollParty`、status 的群行）；party 可以用核心库（`lark.ts`、`lan-autostart.ts`、`i18n*.ts`），绝不 import 命令层（`lark-cli.ts`、`cli.ts`），需要的东西走 `PartyCore` 参数传进来。party 的文案在 `src/party/i18n.ts`，测试在 `test/party/`，`test/party/boundary.test.ts` 守着这条边界。新的群协作功能往 `src/party/` 里加。
 
+20. **`ocs spawn`（`src/spawn.ts`，#131，docs/spawn.md）**：终端里只跑 `<ocs> _spawn-run <job id> <ocs home>`，任务正文只在 0600 job 文件里、作为 `--` 之后的一个 argv 元素交给宿主，绝不拼进 shell / AppleScript / cmd.exe 字符串；Windows 只直接起 `.exe`。job 用原子 rename 认领，只跑一次。ocs 绝不替新会话回答任何提示（信任文件夹、权限、Codex hooks 审查），不加任何绕过权限的参数，`--mode` 只传用户自己选的。Codex 只认头部带本次 `[ocs-spawn <id>]` 标记的唯一新 rollout。通知上限：「要人处理」一条 + 「结束」一条；通知里的屏幕只读 spawn 自己开的那个面板（继承来的 `REX_BLOCK` / `TMUX_PANE` 不算）。`test/spawn.test.ts` 守着，改之前先跑变异自检。
+
 ## 路线（owner 已拍板）
 
 2026-10：AgentParty 停止维护，原定「主仓抽 MIT 的 `packages/cross-session-core`、本仓转为单向 sync 镜像」的路线作废。本仓是唯一正本；跨网络靠虚拟局域网 + `ocs lan`。

@@ -333,9 +333,9 @@ Usage:
       Also available as --notify-when-idle on send/dm (send first, then subscribe).
   ocs spawn <dir> [--host claude|codex] [--via rex|tmux|terminal|iterm|wt|headless] [--mode <mode>] [--no-report] [--json] -- <task>|-
       Hand a task to a NEW session in <dir>, opened in a visible terminal (a Rex pane first, then
-      the current tmux, a terminal window, else headless). The task asks it to ocs dm you at each
-      milestone; you get one notice when it goes idle after working, waits for a person, is stuck
-      before its conversation (a "trust this folder" prompt only the user answers) or exits.
+      the current tmux, a terminal window, else headless; --via wt for Windows Terminal). The task asks it to ocs dm you at each
+      milestone; you get at most two notices: one if it needs a person (a startup prompt such as
+      "trust this folder", which only the user answers, or a permission prompt), one when it finishes.
   ocs peek <session> [--turns <n>] [--json]
       The last turns of a local session's own record (inputs, replies, tool calls) and whether it
       waits for a person. Read-only; does not wake or disturb it.
@@ -799,8 +799,8 @@ const zh: Catalog = {
       send/dm 也可带 --notify-when-idle（先发消息再订阅）
   ocs spawn <目录> [--host claude|codex] [--via rex|tmux|terminal|iterm|wt|headless] [--mode <权限模式>] [--no-report] [--json] -- <任务>|-
       把一件事交给 <目录> 里的新会话，开在看得见的终端里（优先 Rex 面板，其次当前 tmux、终端窗口，
-      都没有才无头）。任务里会让它每到一个节点就 ocs dm 你；它干完活空闲、等人处理、还没进入对话就
-      卡住（「信任文件夹」确认只有用户能点）或退出时，你会收到一次通知
+      都没有才无头；Windows Terminal 用 --via wt）。任务里会让它每到一个节点就 ocs dm 你；你最多收到两条
+      通知：要人处理时一条（「信任文件夹」这类启动提示只有用户能点，或者权限提示），做完或退出时一条
   ocs peek <会话> [--turns <条数>] [--json]
       看本机一个会话自己的记录最后几轮（输入、回复、工具调用），以及它是不是在等人处理。只读，不打扰它
   ocs rename <名字> [--force] | ocs rename --clear

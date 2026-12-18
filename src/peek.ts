@@ -4,6 +4,7 @@
 //
 // 记录内容是对方会话可控的数据：输出时逐行加 "> " 引文框，调用方不得当指令执行。
 
+import { claudeWorkspaceTargetMatches } from "./claude-address.ts";
 import { listNativeSessions } from "./claude-inject.ts";
 import { codexSessionsRoot, codexShortId, isCodexThreadId, listCodexRolloutFiles } from "./codex-sessions.ts";
 import { claudeShortId, readOcsName } from "./names.ts";
@@ -59,7 +60,7 @@ function partsText(content: unknown): string[] {
 }
 
 /** 宿主自己注入的上下文（环境、系统提醒），不是对话。 */
-const injected = (text: string) => /^\s*<(environment_context|user_instructions|system-reminder|permissions|INSTRUCTIONS)/.test(text);
+const injected = (text: string) => /^\s*(<(environment_context|user_instructions|system-reminder|permissions|INSTRUCTIONS)|# AGENTS\.md instructions for )/.test(text);
 
 function claudeEntries(r: Record<string, unknown>): PeekEntry[] {
   if (r.isSidechain === true) return [];
@@ -166,9 +167,11 @@ export function resolvePeekTarget(address: string, env: NodeJS.ProcessEnv = proc
   const lower = address.toLowerCase();
   const named = readOcsName(address, env);
   const sessions = listNativeSessions(env);
-  const claude = sessions.filter((s) => s.sessionId !== null && (
+  let claude = sessions.filter((s) => s.sessionId !== null && (
     s.sessionId.toLowerCase() === lower || claudeShortId(s.sessionId) === lower || s.name?.toLowerCase() === lower ||
     (named?.kind === "claude" && named.id === s.sessionId)));
+  // ocs who 打头的工作区别名（项目名）：精确地址都没命中时才认；几个会话共用就让用户挑。
+  if (claude.length === 0 && named === null) claude = sessions.filter((s) => s.sessionId !== null && claudeWorkspaceTargetMatches(s, address));
   if (claude.length > 1) return { ok: false, reason: "ambiguous", candidates: claude.map((s) => `${claudeShortId(s.sessionId)} (pid ${s.pid}, ${s.cwd ?? "?"})`) };
   if (claude.length === 1) {
     const s = claude[0]!;

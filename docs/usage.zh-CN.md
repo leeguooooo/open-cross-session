@@ -333,7 +333,7 @@ fail closed，IPC 结果未知时绝不降级。没有安全载体时，消息�
 | `ocs send <ch> <body>` | 追加消息，`@` 触发唤醒，`--reply-to <seq>` 同时唤醒那条的作者；`--as` 只用于覆盖自动身份。`--codex` 与 `--codex-source` 接受完整 thread ID，也接受 `ocs who` 给出的唯一 `codex-<8hex>` 短地址。另支持 `--no-wake`、`--notify-when-idle`。`send`/`dm` 支持 `--json`，见[脚本调用 send/dm](#脚本调用-senddm) |
 | `ocs read <ch>` | 从游标读新消息并推进。自己发的折叠成一行（`--include-self` 完整显示；`--json` 带 `self`）；`--as` 覆盖身份。另支持 `--since`、`--peek` |
 | `ocs notify-when-idle <名字>` | 一次性：那个 Claude 会话下次空闲或退出时，你的会话收到一条 `[跨会话空闲通知]`（已空闲则立即；6 小时后过期） |
-| `ocs spawn <目录> -- <任务>` | 把一件事交给 `<目录>` 里的新 Claude Code 会话（`--host codex` 用 Codex），开在看得见的终端里：优先 Rex 面板，其次当前 tmux、Terminal/iTerm 窗口或 Windows Terminal，都没有才无头（`--via` 可指定）。它干完活空闲、等人处理、一直没进入对话（信任文件夹确认）或退出时通知一次；任务里会让它每到一个节点就 `ocs dm` 你。`--mode` 传你选的 Claude 权限模式；`--no-report` 两样都不要；`--json` |
+| `ocs spawn <目录> -- <任务>` | 把一件事交给 `<目录>` 里的新 Claude Code 会话（`--host codex` 用 Codex），开在看得见的终端里：优先 Rex 面板，其次当前 tmux、Terminal/iTerm 窗口，都没有才无头（`--via` 可指定，Windows Terminal 用 `--via wt`）。最多通知两次：要人处理（启动提示、权限提示）时一次，做完或退出时一次；任务里会让它每到一个节点就 `ocs dm` 你。`--mode` 传你选的 Claude 权限模式；`--no-report` 两样都不要；`--json` |
 | `ocs peek <会话>` | 看本机会话自己的记录最后几轮（输入、回复、工具调用），以及是否在等人处理；只读。`--turns <条数>`、`--json` |
 | `ocs sessions` | 列活着的 Claude Code 会话 |
 | `ocs codex-sessions` | 列本机 Codex rollout 历史（`--limit <n>`）；不同于 `ocs who`，不代表 task 正在打开或可唤醒 |

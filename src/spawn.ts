@@ -11,8 +11,8 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, delimiter, join } from "node:path";
+import { accessSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, delimiter, isAbsolute, join } from "node:path";
 import { stripSessionEnv } from "./claude-channel.ts";
 import { resolveSessionSocketByPid } from "./claude-inject.ts";
 import { codexSessionsRoot, codexShortId, listCodexRolloutFiles, listCodexSessions } from "./codex-sessions.ts";
@@ -111,8 +111,15 @@ function isJob(value: unknown): value is SpawnJob {
     (j.lang === "en" || j.lang === "zh") && typeof j.ocsHome === "string";
 }
 
+/** Codex 没法预设会话 id：任务正文末尾带上这一行，按它认出我们开的那份记录。 */
+export const spawnMarker = (id: string) => `[ocs-spawn ${id}]`;
+
 export function createSpawnJob(input: Omit<SpawnJob, "v" | "id" | "created" | "sessionId">, env?: NodeJS.ProcessEnv): SpawnJob {
-  const job: SpawnJob = { v: 1, id: randomUUID(), created: Date.now(), sessionId: input.host === "claude" ? randomUUID() : null, ...input };
+  const id = randomUUID();
+  const job: SpawnJob = {
+    v: 1, id, created: Date.now(), sessionId: input.host === "claude" ? randomUUID() : null, ...input,
+    prompt: input.host === "codex" ? input.prompt + "\n\n" + spawnMarker(id) : input.prompt,
+  };
   mkdirSync(spawnDir(env), { recursive: true, mode: 0o700 });
   writePrivate(jobPath(job.id, env), job);
   return job;
@@ -131,6 +138,8 @@ export function claimSpawnJob(id: string, env?: NodeJS.ProcessEnv): SpawnJob | n
     return null;
   }
   try {
+    const st = lstatSync(runPath(id, env));
+    if (!st.isFile() || (typeof process.getuid === "function" && st.uid !== process.getuid())) return null;
     const job = JSON.parse(readFileSync(runPath(id, env), "utf8")) as unknown;
     return isJob(job) && job.id === id ? job : null;
   } catch {
@@ -152,6 +161,31 @@ export function pruneSpawnFiles(env?: NodeJS.ProcessEnv, now = Date.now()): void
       unlinkSync(path);
     } catch { /* gone */ }
   }
+}
+
+function fileHead(path: string, bytes: number): string {
+  try {
+    const fd = openSync(path, "r");
+    try {
+      const buf = Buffer.alloc(bytes);
+      const n = readSync(fd, buf, 0, bytes, 0);
+      return buf.subarray(0, n).toString("utf8");
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return "";
+  }
+}
+
+/** Windows：PATH 上的 <name>.exe 全路径；没有返回 null（不接受 .cmd / .bat）。 */
+export function findExe(name: string, env: NodeJS.ProcessEnv): string | null {
+  for (const dir of (env.PATH ?? env.Path ?? "").split(";")) {
+    if (dir === "") continue;
+    const path = join(dir, name + ".exe");
+    try { if (statSync(path).isFile()) return path; } catch { /* next */ }
+  }
+  return null;
 }
 
 export function pidAlive(pid: number): boolean {
@@ -208,7 +242,7 @@ export function pickLauncher(via: string | undefined, e: LauncherEnv): { ok: tru
   if (available("rex")) return { ok: true, launcher: "rex" };
   if (e.env.TMUX !== undefined && e.env.TMUX !== "" && e.has("tmux")) return { ok: true, launcher: "tmux" };
   if (e.platform === "darwin") return { ok: true, launcher: e.env.TERM_PROGRAM === "iTerm.app" && available("iterm") ? "iterm" : "terminal" };
-  if (available("wt")) return { ok: true, launcher: "wt" };
+  // Windows Terminal 还没在真机上验过：只在 --via wt 时用。
   if (e.has("tmux")) return { ok: true, launcher: "tmux" };
   return { ok: true, launcher: "headless" };
 }
@@ -226,8 +260,8 @@ const appleString = (s: string) => '"' + s.replace(/\\/g, "\\\\").replace(/"/g, 
  * 打开终端的命令。终端里只跑 `<ocs> _spawn-run <job id>`：任务正文不在这里出现。
  * 无头不走终端，返回 null。
  */
-export function launchCommand(launcher: Launcher, self: readonly string[], id: string, dir: string, label: string, insideTmux: boolean): { cmd: string; args: string[] } | null {
-  const run = [...self, SPAWN_RUN_COMMAND, id];
+export function launchCommand(launcher: Launcher, self: readonly string[], id: string, dir: string, label: string, insideTmux: boolean, home: string): { cmd: string; args: string[] } | null {
+  const run = [...self, SPAWN_RUN_COMMAND, id, home];
   switch (launcher) {
     case "rex":
       return { cmd: "rex", args: ["run", "--focus=false", "--json", "--cwd", dir, "--label", label, "--", ...run] };
@@ -291,7 +325,7 @@ export function startHeadless(id: string, dir: string, env: NodeJS.ProcessEnv): 
   const clean = spawnChildEnv(env, ocsHome(env));
   // 无头不在任何终端里：别带着发起方的终端身份。
   for (const key of Object.keys(clean)) if (/^(REX_|TMUX)/.test(key)) delete clean[key];
-  const child = spawnDetached(cmd!, [...args, SPAWN_RUN_COMMAND, id], { cwd: dir, stdio: "ignore", env: clean, windowsHide: true });
+  const child = spawnDetached(cmd!, [...args, SPAWN_RUN_COMMAND, id, ocsHome(env)], { cwd: dir, stdio: "ignore", env: clean, windowsHide: true });
   child.unref();
 }
 
@@ -332,6 +366,8 @@ export const NEVER_WORKED_MS = 90_000;
 export interface SpawnWatch {
   since: number;
   worked: boolean;
+  /** 第一次看到会话的时刻：「一直没干活」从这里算，不从起进程算（停在信任提示上的时间不算）。 */
+  seenSince?: number;
   busySince?: number;
   waitingSince?: number;
   idleSince?: number;
@@ -346,21 +382,23 @@ export type SpawnObs = { exited: true; code: number | null } | { exited: false; 
 export function spawnStep(w: SpawnWatch, obs: SpawnObs, now: number): { watch: SpawnWatch; fire: SpawnEventKind | null } {
   if (obs.exited) return { watch: w, fire: "exited" };
   const s = obs.session;
-  if (s === "none") return { watch: w, fire: now - w.since >= NO_SESSION_MS ? "no-session" : null };
-  if (s === "busy") return { watch: { since: w.since, worked: true, busySince: w.busySince ?? now }, fire: null };
+  if (s === "none") return { watch: w, fire: w.seenSince === undefined && now - w.since >= NO_SESSION_MS ? "no-session" : null };
+  const keep = { since: w.since, worked: w.worked, seenSince: w.seenSince ?? now, ...(w.busySince === undefined ? {} : { busySince: w.busySince }) };
+  if (s === "busy") return { watch: { ...keep, worked: true, busySince: w.busySince ?? now }, fire: null };
   if (s === "waiting") {
     const waitingSince = w.waitingSince ?? now;
-    const next = { since: w.since, worked: true, waitingSince, ...(w.busySince === undefined ? {} : { busySince: w.busySince }) };
-    return { watch: next, fire: now - waitingSince >= WAITING_MS ? "waiting" : null };
+    return { watch: { ...keep, worked: true, waitingSince }, fire: now - waitingSince >= WAITING_MS ? "waiting" : null };
   }
   if (s === "idle") {
-    const base = { since: w.since, worked: w.worked, ...(w.busySince === undefined ? {} : { busySince: w.busySince }) };
-    if (!w.worked) return { watch: base, fire: now - w.since >= NEVER_WORKED_MS ? "idle" : null };
+    if (!w.worked) return { watch: keep, fire: now - keep.seenSince >= NEVER_WORKED_MS ? "idle" : null };
     const idleSince = w.idleSince ?? now;
-    return { watch: { ...base, idleSince }, fire: now - idleSince >= IDLE_SETTLE_MS ? "idle" : null };
+    return { watch: { ...keep, idleSince }, fire: now - idleSince >= IDLE_SETTLE_MS ? "idle" : null };
   }
-  return { watch: { since: w.since, worked: w.worked, ...(w.busySince === undefined ? {} : { busySince: w.busySince }) }, fire: null };
+  return { watch: keep, fire: null };
 }
+
+/** 「要人处理」的通知（停在启动提示上 / 权限提示）最多一条；「结束」的通知（做完后空闲、退出、没起来）最多一条。 */
+export const PERSON_EVENTS: ReadonlySet<SpawnEventKind> = new Set(["no-session", "waiting"]);
 
 /** 屏幕尾巴：rex / tmux 能读就读，失败就没有。 */
 export function captureScreen(screen: SpawnScreen | undefined): string | null {
@@ -382,8 +420,10 @@ const quote = (text: string, bytes: number) => truncateUtf8(neutralizeWakeBody(t
 /** 发给发起方的那一条通知（≤4096B：唤醒正文逐字内联的上限）。 */
 export function spawnNotice(M: SpawnMessages, kind: SpawnEventKind, p: {
   host: SpawnHost; address: string | null; dir: string; detail: string; canWatch: boolean; reply: string | null; screen: string | null;
+  /** 会话已经登记（ocs peek 才找得到它）。 */
+  registered?: boolean;
 }): string {
-  const parts = [M.event(kind, p.host, p.address ?? M.noAddress, p.dir, p.detail), M.once(p.address, p.canWatch)];
+  const parts = [M.event(kind, p.host, p.address ?? M.noAddress, p.dir, p.detail), M.once(p.registered === false ? null : p.address, p.canWatch, PERSON_EVENTS.has(kind))];
   if (p.reply !== null && p.reply.trim() !== "") parts.push("", M.lastReply, quote(p.reply, 1200));
   if (p.screen !== null && p.screen.trim() !== "") parts.push("", M.lastScreen, quote(p.screen, 1200));
   return truncateUtf8(parts.join("\n"), 3900);
@@ -407,7 +447,10 @@ function observeClaude(job: SpawnJob, state: SpawnState, env: NodeJS.ProcessEnv)
 function observeCodex(job: SpawnJob, state: SpawnState, known: ReadonlySet<string>, env: NodeJS.ProcessEnv): "none" | "busy" | "idle" | "other" {
   if (state.threadId === undefined) {
     // 只认「包装进程起来之后新出现、工作目录就是这个目录」的唯一一份记录；两份以上不猜。
-    const fresh = listCodexSessions(codexSessionsRoot(env), { cwd: job.dir, limit: 50 }).filter((s) => !known.has(s.threadId));
+    // 只认任务正文里带着本次 job 标记的那份：同一目录里别人刚开的 Codex 不会被认成我们的。
+    const marker = spawnMarker(job.id);
+    const fresh = listCodexSessions(codexSessionsRoot(env), { cwd: job.dir, limit: 50 })
+      .filter((s) => !known.has(s.threadId) && fileHead(s.path, 512 * 1024).includes(marker));
     if (fresh.length !== 1) return "none";
     state.threadId = fresh[0]!.threadId;
     saveSpawnState(state, env);
@@ -443,7 +486,10 @@ function notifyByDm(spawner: string, body: string, env: NodeJS.ProcessEnv): Prom
 }
 
 /** `ocs _spawn-run <id>`：在终端里（或后台）跑宿主，盯它，通知一次，返回宿主的退出码。 */
-export async function runSpawnRun(id: string, env: NodeJS.ProcessEnv = process.env, deps: SpawnRunDeps = {}): Promise<number> {
+export async function runSpawnRun(id: string, home: string | undefined, baseEnv: NodeJS.ProcessEnv = process.env, deps: SpawnRunDeps = {}): Promise<number> {
+  // 终端（rex / tmux / Terminal）不继承发起方的环境：数据目录由 spawn 作为参数传进来。
+  if (home !== undefined && !isAbsolute(home)) return 2;
+  const env = home === undefined ? baseEnv : { ...baseEnv, OCS_HOME: home };
   const job = claimSpawnJob(id, env);
   if (job === null) {
     console.error(spawnMessages(env.OCS_LANG === "en" ? "en" : "zh").claimed);
@@ -460,17 +506,23 @@ export async function runSpawnRun(id: string, env: NodeJS.ProcessEnv = process.e
   const known = new Set(job.host === "codex" ? listCodexRolloutFiles(codexSessionsRoot(env)).map((f) => f.threadId) : []);
   saveSpawnState(state, childEnv);
 
+  let firedPerson = false;
   let fired = false;
   const notify = async (kind: SpawnEventKind, detail: string) => {
     if (fired) return;
-    fired = true;
+    if (PERSON_EVENTS.has(kind)) {
+      if (firedPerson) return;
+      firedPerson = true;
+    } else {
+      fired = true;
+    }
     state.notice = kind;
     saveSpawnState(state, childEnv);
     if (job.spawner === null) return;
     const screen = state.screen !== undefined ? captureScreen(state.screen)
       : state.log !== undefined ? (() => { try { return readFileSync(state.log, "utf8").slice(-8000); } catch { return null; } })() : null;
     const body = spawnNotice(M, kind, {
-      host: job.host, address: spawnAddress(job, state), dir: job.dir, detail,
+      host: job.host, address: spawnAddress(job, state), dir: job.dir, detail, registered: kind !== "no-session" && kind !== "failed",
       canWatch: job.spawnerIsClaude && job.host === "claude" && (kind === "idle" || kind === "waiting"),
       reply: kind === "failed" || kind === "no-session" ? null : lastReply(job, state, childEnv),
       screen: screen === null ? null : tailLines(screen),
@@ -480,11 +532,26 @@ export async function runSpawnRun(id: string, env: NodeJS.ProcessEnv = process.e
   };
 
   const argv = hostArgv(job);
+  if (process.platform === "win32") {
+    // 只直接起 .exe：.cmd / .bat 要过 cmd.exe，会重新解析任务正文（铁律 18 同一理由）。
+    const exe = findExe(argv[0]!, childEnv);
+    if (exe === null) {
+      const detail = spawnMessages(job.lang).winExeOnly(argv[0]!);
+      state.error = detail;
+      saveSpawnState(state, childEnv);
+      console.error(M.failedInPane(detail));
+      await notify("failed", detail);
+      return 1;
+    }
+    argv[0] = exe;
+  }
   let logFd: number | null = null;
   if (headless) logFd = openSync(state.log!, "a", 0o600);
-  // 交互终端里 Ctrl-C 会发给整个前台进程组：包装进程不能先死，否则通知就丢了。
+  // 交互终端里 Ctrl-C 会发给整个前台进程组，关面板会发 SIGHUP：包装进程不能先死，否则通知就丢了。
+  // 宿主自己照样收到这些信号并退出，包装进程看到它退出再发「退出了」。
   const ignore = () => {};
-  process.on("SIGINT", ignore);
+  const SIGNALS = process.platform === "win32" ? ["SIGINT"] as const : ["SIGINT", "SIGHUP", "SIGTERM"] as const;
+  for (const sig of SIGNALS) process.on(sig, ignore);
   const child = spawn(argv[0]!, argv.slice(1), {
     cwd: job.dir, env: childEnv, windowsHide: headless,
     stdio: logFd === null ? "inherit" : ["ignore", logFd, logFd],
@@ -498,7 +565,7 @@ export async function runSpawnRun(id: string, env: NodeJS.ProcessEnv = process.e
     saveSpawnState(state, childEnv);
     console.error(M.failedInPane(started.message));
     await notify("failed", started.message);
-    process.off("SIGINT", ignore);
+    for (const sig of SIGNALS) process.off(sig, ignore);
     return 1;
   }
   state.childPid = child.pid;
@@ -529,7 +596,7 @@ export async function runSpawnRun(id: string, env: NodeJS.ProcessEnv = process.e
   state.exited = true;
   state.exitCode = code;
   saveSpawnState(state, childEnv);
-  process.off("SIGINT", ignore);
+  for (const sig of SIGNALS) process.off(sig, ignore);
   return code ?? 1;
 }
 
