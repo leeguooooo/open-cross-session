@@ -111,8 +111,10 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   or act → `ocs lark watch om_… --as user|bot` (`--once` if one answer settles it); a notification → nothing.
   Once you have what you needed, `ocs lark unwatch om_…`. Don't wait to be told.
   Debugging an issue with colleagues in a Lark group: create it with `ocs lark party new "<issue>" --with <names>`
-  (not lark-cli: ocs writes how to join into the announcement and binds this session); for a group made
-  elsewhere, `ocs lark party join oc_…` and `ocs lark party announce oc_…`; more people: `party invite oc_… --with`.
+  (not lark-cli: ocs writes how to join into the announcement and binds this session); more people:
+  `party invite oc_… --with`. A group set up for this issue without ocs: `ocs lark party join oc_…`, then
+  `party announce oc_…`. Someone else's group (a team chat you are already in): `ocs lark party join oc_… --keep
+  --mention-only` only; never announce, rename or invite there, and answer only the person who @-mentioned the user.
   You speak there as the user, with no AI marker; write like a colleague typing in chat (Chinese: per
   stop-slop-zh; `party send` refuses wording its checker flags, `--as-is` overrides). A change you cannot decide
   alone: `party send --ask` the question; the user's 👍 / 👎 on it wakes you with the answer. Woken

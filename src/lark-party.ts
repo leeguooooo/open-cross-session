@@ -34,6 +34,10 @@ export interface PartyMember {
   /** Our tenant: people from other tenants do not wake us. Null = unknown, nobody filtered. */
   tenant: string | null;
   title?: string;
+  /** Stay until `party leave`: no 7-day idle exit (a big group where @-mentions are rare). */
+  keep?: boolean;
+  /** Only an @-mention wakes; replies to your messages do not (a busy group). */
+  mentionOnly?: boolean;
 }
 
 export interface PartyState {
@@ -96,6 +100,7 @@ export function wakesUs(message: LarkMessage, member: PartyMember, selfUser: str
   const tenant = tenantOf(message);
   if (member.tenant !== null && tenant !== undefined && tenant !== member.tenant) return null;
   if (mentionsOf(message).some((x) => x.id === selfUser)) return "mention";
+  if (member.mentionOnly === true) return null;
   const replyTo = message.reply_to ?? null;
   return replyTo !== null && mine.has(replyTo) ? "reply" : null;
 }
@@ -158,7 +163,7 @@ export async function pollParty(deps: PartyPollDeps): Promise<PartyReport> {
   const report: PartyReport = { delivered: 0, failed: 0, members: 0, errors: [] };
   const expired = updateState(env, (state) => {
     const p = party(state);
-    const gone = p.members.filter((m) => now() - m.active > PARTY_IDLE_MS);
+    const gone = p.members.filter((m) => m.keep !== true && now() - m.active > PARTY_IDLE_MS);
     p.members = p.members.filter((m) => !gone.includes(m));
     for (const m of gone) forgetChat(p, m.chat);
     return gone;
@@ -292,15 +297,16 @@ function forgetChat(p: PartyState, chat: string): void {
   delete p.cursors[chat]; delete p.polled[chat]; delete p.sends[chat]; delete p.pending[chat];
 }
 
-export interface JoinInput { chat: string; owner: string; cursor: number; tenant: string | null; title?: string }
+export interface JoinInput { chat: string; owner: string; cursor: number; tenant: string | null; title?: string; keep?: boolean; mentionOnly?: boolean }
 
-/** Bind this machine's session for the group (one per group; a later join takes it over). */
+/** Bind this machine's session for the group (one per group; a later join takes it over and sets keep / mention-only anew). */
 export function joinParty(input: JoinInput, env: NodeJS.ProcessEnv, now = Date.now()): { member: PartyMember; previous: string | null } {
   return updateState(env, (state) => {
     const p = party(state);
     const old = p.members.find((m) => m.chat === input.chat);
     const member: PartyMember = { chat: input.chat, owner: input.owner, joined: old?.joined ?? now, active: now, tenant: input.tenant ?? old?.tenant ?? null,
-      ...(input.title !== undefined ? { title: input.title } : old?.title !== undefined ? { title: old.title } : {}) };
+      ...(input.title !== undefined ? { title: input.title } : old?.title !== undefined ? { title: old.title } : {}),
+      ...(input.keep === true ? { keep: true } : {}), ...(input.mentionOnly === true ? { mentionOnly: true } : {}) };
     p.members = [...p.members.filter((m) => m !== old), member];
     if (p.cursors[input.chat] === undefined) p.cursors[input.chat] = input.cursor;
     return { member, previous: old !== undefined && old.owner !== input.owner ? old.owner : null };
