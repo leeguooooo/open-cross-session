@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.37
+
 - `ocs lark`: a `--wide` watch no longer drops a message that quote-replies to some other message; it falls through to the thread and chat-wide rules (#125).
 - `ocs lark`: in a one-to-one chat every later message from the other side wakes the owner, without `--wide`; the poller looks the chat type up once (#126). Messages in a watched chat that wake nobody are logged as `not routed`, and `ocs lark status` lists the watches.
 
