@@ -189,16 +189,8 @@ export async function partyCommand(rest: string[], parsed: Parsed, lang: Lang, e
   if (!converted.ok) throw new Error(L.partyAmbiguous(converted.name, converted.candidates.map((u) => u.name + " " + u.id).join(", ")));
   if (converted.unknown.length > 0) console.error(L.partyUnknownNames(converted.unknown.join(", ")));
   if (!parsed.flags.has("as-is")) {
-    // Every check at once, so the agent rewrites once instead of being bounced per check.
-    const refusals: string[] = [];
-    const slop = await slopHits(body, env);
-    if (slop !== null && slop.length > 0) refusals.push(L.partySlop(slop.join("\n")));
-    const named = selfNameHits(body, await selfNames(run, me, users));
-    if (named.length > 0) refusals.push(L.partyThirdPerson(named.join(", ")));
-    if (!parsed.flags.has("ask")) {
-      const commits = commitmentHits(body);
-      if (commits.length > 0) refusals.push(L.partyCommit(commits.map((c) => "· " + c).join("\n")));
-    }
+    const approved = replyTo !== undefined && party(readState(env)).approved.includes(replyTo);
+    const refusals = sendRefusals(body, { ask: parsed.flags.has("ask"), approved, slop: await slopHits(body, env), names: await selfNames(run, me, users) }, L);
     if (refusals.length > 0) { console.error(refusals.join("\n")); process.exitCode = 4; return; }
   }
   const budget = beginSend(chat, env);
@@ -316,6 +308,21 @@ export async function slopHits(text: string, env: NodeJS.ProcessEnv): Promise<st
     return items.filter((i) => (i.level === "A" || i.level === "B") && (i.hits?.length ?? 0) > 0)
       .flatMap((i) => i.hits!.map((h) => "· " + String(i.name) + "：" + String(h.excerpt ?? "").replace(/\s+/g, " ")));
   } catch { return null; } finally { try { unlinkSync(path); } catch { /* gone */ } }
+}
+
+/** Why `party send` (without --as-is) will not send `body`, every reason at once so the agent rewrites once: stop-slop
+ * hits, the user's own name (#130), and wording that commits the user (#129) unless it is an --ask or a reply to an
+ * ask the user approved. Empty: send. */
+export function sendRefusals(body: string, o: { ask: boolean; approved: boolean; slop: string[] | null; names: ReadonlyArray<string> }, L: PartyMessages): string[] {
+  const refusals: string[] = [];
+  if (o.slop !== null && o.slop.length > 0) refusals.push(L.partySlop(o.slop.join("\n")));
+  const named = selfNameHits(body, o.names);
+  if (named.length > 0) refusals.push(L.partyThirdPerson(named.join(", ")));
+  if (!o.ask && !o.approved) {
+    const commits = commitmentHits(body);
+    if (commits.length > 0) refusals.push(L.partyCommit(commits.map((c) => "· " + c).join("\n")));
+  }
+  return refusals;
 }
 
 /** The user's own names, for the third-person check: their name in this group, plus their contact names when the

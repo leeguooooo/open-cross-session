@@ -60,6 +60,8 @@ export interface PartyState {
   asks: PartyAsk[];
   /** chat → when our agent started each send in the last hour (--all groups: at most LOOP_LIMIT per rolling hour). */
   times: Record<string, number[]>;
+  /** Asks the user answered 👍: a reply to one carries out their decision, so it may commit them. */
+  approved: string[];
 }
 
 export interface PartyAsk { chat: string; id: string; owner: string; at: number; text: string }
@@ -73,9 +75,9 @@ export const ASK_PENDING = "OneSecond";
 // Wording that commits the user (#129): taking on work, promising a time, agreeing to a plan. The user decides
 // that, through `party send --ask`. Narrow on purpose: a fact ("看了日志，是 token 过期") must pass.
 const COMMIT_PATTERNS: RegExp[] = [
-  /(?:我们这边|我这边|我们|咱们|这边|我)(?:来|会|去|就|马上)(?:改|做|修|弄|搞|处理|跟进|加|安排|上线|发版)/g,
+  /(?:我们这边|我这边|我们|咱们|这边|我)(?:来|会|去|就|马上)(?:改|做|修|弄|搞|处理|跟进|加|安排|上线|发版)(?![了过])/g,
   /(?:服务端|后端|前端|客户端)来(?:改|做|修|弄|搞|处理|跟进|加)/g,
-  /(?:今天|今晚|明天|明早|后天|下午|晚上|马上|待会儿?|一会儿?|稍后|这周|本周|下周)(?:内|之前|前)?就?(?:给你|给到|发你|改好|修好|搞定|弄好|上线|上正式|上生产|合进|合到|提测|发版|交付)/g,
+  /(?:今天|今晚|明天|明早|后天|下午|晚上|马上|待会儿?|一会儿?|稍后|这周|本周|下周)(?:内|之前|前)?就?(?:给你|给到|发你|改好|修好|搞定|弄好|上线|上正式|上生产|合进|合到|提测|发版|交付)(?![的了过])/g,
   /(?:可以|行|好的?|没问题|OK|ok)[，,、 ]+(?:做|改|搞|弄|安排)(?![法式到成])/g,
   /(?:同意|答应)(?:你们?)?的?(?:方案|做法|说的|这个)|就?按你们?(?:说的|的方案)(?:来|做|办|改)|包在我身上|交给我|安排上/g,
   /\b(?:I|we)(?:'ll| will)\s+(?:fix|do|change|handle|ship|add|update|implement|deploy|merge|take care)\b/gi,
@@ -98,7 +100,10 @@ export function selfNameHits(text: string, names: ReadonlyArray<string>): string
     const name = raw.trim();
     if ([...name].length < 2) continue;
     const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re = /^[\x00-\x7f]+$/.test(name) ? new RegExp("(?<![A-Za-z0-9_@])" + esc + "(?![A-Za-z0-9_])", "i") : new RegExp("(?<!@)" + esc);
+    // Not inside an identifier: a branch (fix/leo-zt1-x), a path (/Users/leo/), a mail (leo@…) or a host (leo.dev).
+    const re = /^[\x00-\x7f]+$/.test(name)
+      ? new RegExp("(?<![A-Za-z0-9_@/.\\-])" + esc + "(?![A-Za-z0-9_@/\\-]|\\.\\w)", "i")
+      : new RegExp("(?<![@/])" + esc);
     if (re.test(text)) hits.add(name);
   }
   return [...hits];
@@ -113,7 +118,7 @@ export function verdict(reactions: Array<{ emoji?: string; by?: string }>, self:
 }
 
 export function emptyParty(): PartyState {
-  return { members: [], cursors: {}, polled: {}, sends: {}, pending: {}, sent: [], mine: [], asks: [], times: {} };
+  return { members: [], cursors: {}, polled: {}, sends: {}, pending: {}, sent: [], mine: [], asks: [], times: {}, approved: [] };
 }
 
 export function party(state: LarkState): PartyState {
@@ -123,6 +128,7 @@ export function party(state: LarkState): PartyState {
     typeof m.chat === "string" && CHAT_ID_RE.test(m.chat) && typeof m.owner === "string" && typeof m.active === "number");
   p.asks = (Array.isArray(p.asks) ? p.asks : []).filter((a) => typeof a === "object" && a !== null && typeof a.chat === "string" &&
     typeof a.id === "string" && typeof a.owner === "string" && typeof a.at === "number" && typeof a.text === "string");
+  p.approved = (Array.isArray(p.approved) ? p.approved : []).filter((x) => typeof x === "string").slice(-50);
   holder.party = p;
   return p;
 }
@@ -338,11 +344,15 @@ async function pollAsks(deps: PartyPollDeps, self: string, report: PartyReport):
     p.asks = p.asks.filter((a) => !gone.includes(a));
     return gone;
   });
-  for (const a of old) deps.log("party: no decision on " + a.id + " after 3 days; dropped");
+  for (const a of old) {
+    deps.log("party: no decision on " + a.id + " after 3 days; dropped");
+    const listed = parseLarkJson(await deps.run(["im", "reactions", "list", "--as", "user", "--params", JSON.stringify({ message_id: a.id, page_size: 50 }), "--format", "json"]));
+    if (listed.ok) await unmarkAsk(deps, self, a.id, (listed.data.items as ReactionItem[] | undefined) ?? []);
+  }
   for (const ask of party(readState(env)).asks.slice(0, 20)) {
     const parsed = parseLarkJson(await deps.run(["im", "reactions", "list", "--as", "user", "--params", JSON.stringify({ message_id: ask.id, page_size: 50 }), "--format", "json"]));
     if (!parsed.ok) { report.errors.push(parsed.error.type + ": " + parsed.error.message); continue; }
-    const items = (parsed.data.items as Array<{ reaction_id?: string; reaction_type?: { emoji_type?: string }; operator?: { operator_id?: string } }> | undefined) ?? [];
+    const items = (parsed.data.items as ReactionItem[] | undefined) ?? [];
     const v = verdict(items.map((i) => ({ emoji: i.reaction_type?.emoji_type, by: i.operator?.operator_id })), self);
     if (v === null || deps.text.decided === undefined) continue;
     const note = [deps.text.decided(v === "yes", ask.chat, ask.id), "", deps.text.quoted, ...ask.text.split("\n").map((l) => "> " + l)].join("\n");
@@ -363,17 +373,22 @@ async function pollAsks(deps: PartyPollDeps, self: string, report: PartyReport):
       state.handled.push(key);
       const p = party(state);
       p.asks = p.asks.filter((a) => a.id !== ask.id);
+      if (v === "yes") p.approved = [...p.approved.filter((x) => x !== ask.id), ask.id].slice(-50);
       return true;
     });
-    if (done) {
-      // Decided: take the "waiting for me" marker off. Best effort.
-      for (const i of items) {
-        if (i.operator?.operator_id !== self || i.reaction_type?.emoji_type !== ASK_PENDING || typeof i.reaction_id !== "string") continue;
-        try { await deps.run(["im", "reactions", "delete", "--as", "user", "--params", JSON.stringify({ message_id: ask.id, reaction_id: i.reaction_id }), "--format", "json"]); } catch { /* stays */ }
-      }
-    }
+    if (done) await unmarkAsk(deps, self, ask.id, items);
     if (!retry) { report.delivered++; deps.log("party: woke " + ask.owner + " with your " + (v === "yes" ? "yes" : "no") + " on " + ask.id); }
     else { report.failed++; deps.log("party: " + (done ? "gave up on" : "will retry") + " decision " + ask.id); }
+  }
+}
+
+type ReactionItem = { reaction_id?: string; reaction_type?: { emoji_type?: string }; operator?: { operator_id?: string } };
+
+/** Decided or dropped: take the user's "waiting for me" marker off the ask. Best effort, never retried. */
+async function unmarkAsk(deps: PartyPollDeps, self: string, id: string, items: ReadonlyArray<ReactionItem>): Promise<void> {
+  for (const i of items) {
+    if (i.operator?.operator_id !== self || i.reaction_type?.emoji_type !== ASK_PENDING || typeof i.reaction_id !== "string") continue;
+    try { await deps.run(["im", "reactions", "delete", "--as", "user", "--params", JSON.stringify({ message_id: id, reaction_id: i.reaction_id }), "--format", "json"]); } catch { /* stays */ }
   }
 }
 
