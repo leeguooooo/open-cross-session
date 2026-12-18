@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `ocs lark party`: everything one poll round finds for you in a group goes out as one wake (each message with sender and id) instead of one wake per message. Nothing is filtered or delayed; delivery and retry rules are unchanged, per batch. The wake no longer tells the agent to run `party read` first, only when it needs earlier messages.
+- `ocs lark status` shows each live Claude wake target's context size (read from its transcript) and suggests a fresh session for the group above 100k tokens. Read-only.
+
 ## 0.9.37
 
 - `ocs lark`: a `--wide` watch no longer drops a message that quote-replies to some other message; it falls through to the thread and chat-wide rules (#125).

@@ -128,6 +128,55 @@ export interface PartyNoteText {
   quoted: string;
   /** Header of the wake for a decided ask. */
   decided?: (yes: boolean, chat: string, id: string) => string;
+  /** Header when one round brought several messages for us in the same group (one wake for all of them). */
+  batch?: (count: number, group: string) => string;
+  /** One message inside a batched wake. */
+  item?: (speaker: string, kind: WakeKind, id: string) => string;
+  /** Messages of the batch left out of the note to keep it whole (a note over 4 KiB arrives as a 512-byte preview). */
+  more?: (count: number) => string;
+}
+
+/** Room for quoted text in one batched note: the whole note has to stay under the 4096-byte inline limit. */
+const BATCH_BYTES = 3000;
+const BATCH_ITEM_BYTES = 1200;
+
+function clip(text: string, bytes: number): string {
+  if (Buffer.byteLength(text) <= bytes) return text;
+  let s = text;
+  while (Buffer.byteLength(s) > bytes - 4) s = s.slice(0, Math.floor(s.length * 0.9));
+  return s + " …";
+}
+
+/** Several messages for us from one round in one group: one wake. Newest kept whole first; older ones beyond the
+ * budget are counted, never silently left out. A single message keeps the one-message note. */
+export function partyBatchNote(items: ReadonlyArray<{ message: LarkMessage; kind: WakeKind }>, member: PartyMember, T: PartyNoteText): string {
+  if (items.length === 1) return partyNote(items[0]!.message, member, items[0]!.kind, T);
+  const group = member.title !== undefined ? member.title + " (" + member.chat + ")" : member.chat;
+  const shown: string[][] = [];
+  let used = 0;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const { message, kind } = items[i]!;
+    const speaker = message.sender?.name || message.sender?.id || "?";
+    const head = T.item !== undefined ? T.item(speaker, kind, String(message.message_id)) : speaker + " (" + kind + ", " + String(message.message_id) + "):";
+    const body = clip(plainText(message), BATCH_ITEM_BYTES).split("\n").map((line) => "> " + line);
+    const size = Buffer.byteLength([head, ...body].join("\n")) + 1;
+    if (shown.length > 0 && used + size > BATCH_BYTES) break;
+    shown.unshift([head, ...body]);
+    used += size;
+  }
+  const left = items.length - shown.length;
+  const latest = String(items[items.length - 1]!.message.message_id);
+  return [
+    T.batch !== undefined ? T.batch(items.length, group) : "[lark party] " + items.length + " new messages for you in Lark group " + group + ":",
+    ...(left > 0 ? [T.more !== undefined ? T.more(left) : left + " earlier message(s) not shown:"] : []),
+    T.readFirst + " ocs lark party read " + member.chat,
+    T.answer + " ocs lark party send " + member.chat + " --reply-to " + latest + " -- '…'",
+    T.silent,
+    T.only,
+    "",
+    T.quoted,
+    ...shown.flatMap((lines) => ["", ...lines]),
+  ].join("\n");
 }
 
 /** Text with Lark mentions written back as @name. */
@@ -202,6 +251,10 @@ export async function pollParty(deps: PartyPollDeps): Promise<PartyReport> {
       .sort((a, b) => num(a.message_position)! - num(b.message_position)!);
     let reached = cursor;
     let complete = !partial || lastRead > 0;
+    // Everything for us in this round goes out as one wake; the cursor before the first of them is where a
+    // failed (retryable) wake starts again next round.
+    const batch: Array<{ message: LarkMessage; kind: WakeKind }> = [];
+    let beforeBatch = cursor;
     for (const m of messages) {
       const id = String(m.message_id);
       if (m.sender?.id === self && typeof m.message_id === "string") {
@@ -217,9 +270,17 @@ export async function pollParty(deps: PartyPollDeps): Promise<PartyReport> {
         const state = party(readState(env));
         const current = state.members.find((x) => x.chat === chat);
         const kind = current === undefined ? null : wakesUs(m, current, self, new Set(state.mine));
-        if (current !== undefined && kind !== null && (await deliverTo(deps, m, current, kind, report)) === "retry") { complete = false; break; }
+        if (current !== undefined && kind !== null) {
+          if (batch.length === 0) beforeBatch = reached;
+          batch.push({ message: m, kind });
+        }
       }
       reached = num(m.message_position)!;
+    }
+    const current = party(readState(env)).members.find((x) => x.chat === chat);
+    if (batch.length > 0 && current !== undefined && (await deliverTo(deps, batch, current, report)) === "retry") {
+      reached = beforeBatch;
+      complete = false;
     }
     updateState(env, (s) => {
       const p = party(s);
@@ -273,36 +334,39 @@ async function pollAsks(deps: PartyPollDeps, self: string, report: PartyReport):
 }
 
 /** Same rules as watches: in flight before the dm, only exit 1 / no spawn retried, never resent. */
-async function deliverTo(deps: PartyPollDeps, message: LarkMessage, member: PartyMember, kind: WakeKind, report: PartyReport): Promise<"done" | "retry"> {
-  const key = "p:" + String(message.message_id) + "@" + member.chat;
-  const go = updateState(deps.env, (state) => {
-    if (state.handled.includes(key) || state.inflight.includes(key)) return false;
-    state.inflight.push(key);
-    return true;
+async function deliverTo(deps: PartyPollDeps, all: ReadonlyArray<{ message: LarkMessage; kind: WakeKind }>, member: PartyMember, report: PartyReport): Promise<"done" | "retry"> {
+  const keyOf = (m: LarkMessage) => "p:" + String(m.message_id) + "@" + member.chat;
+  // Already handed over, or in flight (a crashed poller's unknown outcome): never again.
+  const items = updateState(deps.env, (state) => {
+    const fresh = all.filter((x) => !state.handled.includes(keyOf(x.message)) && !state.inflight.includes(keyOf(x.message)));
+    state.inflight.push(...fresh.map((x) => keyOf(x.message)));
+    return fresh;
   });
-  if (!go) return "done";
-  const code = await deps.deliver(member.owner, partyNote(message, member, kind, deps.text));
+  if (items.length === 0) return "done";
+  const keys = items.map((x) => keyOf(x.message));
+  const ids = items.map((x) => String(x.message.message_id)).join(", ");
+  const code = await deps.deliver(member.owner, partyBatchNote(items, member, deps.text));
   const retry = code === null || code === 1;
   const gaveUp = updateState(deps.env, (state) => {
-    state.inflight = state.inflight.filter((x) => x !== key);
+    state.inflight = state.inflight.filter((x) => !keys.includes(x));
     if (retry) {
-      const attempts = (state.attempts[key] ?? 0) + 1;
-      state.attempts[key] = attempts;
+      const attempts = Math.max(...keys.map((k) => (state.attempts[k] ?? 0) + 1));
+      for (const k of keys) state.attempts[k] = attempts;
       if (attempts < MAX_ATTEMPTS) return false;
     }
-    delete state.attempts[key];
-    state.handled.push(key);
+    for (const k of keys) delete state.attempts[k];
+    state.handled.push(...keys);
     if (!retry) { const m = party(state).members.find((x) => x.chat === member.chat); if (m !== undefined) m.active = deps.now(); }
     return retry;
   });
   if (!retry) {
     report.delivered++;
-    deps.log("party: woke " + member.owner + " for " + String(message.message_id) + " in " + member.chat + " (dm exit " + String(code) + ")");
-    await deps.react?.(String(message.message_id)).catch(() => {});
+    deps.log("party: woke " + member.owner + " for " + ids + " in " + member.chat + " (dm exit " + String(code) + ")");
+    for (const x of items) await deps.react?.(String(x.message.message_id)).catch(() => {});
     return "done";
   }
   report.failed++;
-  deps.log("party: " + (gaveUp ? "gave up on " : "will retry ") + String(message.message_id) + " → " + member.owner + " (dm exit " + String(code) + ")");
+  deps.log("party: " + (gaveUp ? "gave up on " : "will retry ") + ids + " → " + member.owner + " (dm exit " + String(code) + ")");
   return gaveUp ? "done" : "retry";
 }
 

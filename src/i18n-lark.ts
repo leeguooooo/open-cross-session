@@ -42,6 +42,8 @@ const en = {
   statusAutostart: (state: "on" | "stale" | "off", needed: boolean) => "ocs lark: start at login: " + (state === "on" ? "on" : state === "stale" ? "stale (points at another ocs install — run ocs lark autostart on)" : "off") +
     (state !== "on" && needed ? " — a --keep party needs it: ocs lark autostart on" : ""),
   statusWhoFailed: "ocs lark: could not check which wake targets are running (ocs who --json failed)",
+  statusContext: (owner: string, tokens: number, big: boolean) => "ocs lark: " + owner + " context ≈ " + Math.round(tokens / 1000) + "k tokens (every wake re-reads it" +
+    (big ? "; a fresh session for the group would cost much less per wake: ocs lark party join <oc_chat> --to <new session> with the same flags)" : ")"),
   statusOwnerGone: (owner: string, gone: boolean, held: { count: number; since: string } | null) => "ocs lark: WAKE TARGET " + owner + (gone ? " is not running" : "") +
     (held !== null ? (gone ? "; " : " ") + held.count + " message(s) since " + held.since + " were parked unseen" : "") +
     " — rebind with ocs lark party join <oc_chat> --to <address> (or watch again with --to)",
@@ -100,6 +102,8 @@ const zh: typeof en = {
   statusAutostart: (state, needed) => "ocs lark: 登录自启：" + (state === "on" ? "开" : state === "stale" ? "失效（指向别处的 ocs，重跑 ocs lark autostart on）" : "关") +
     (state !== "on" && needed ? "——有 --keep 的 party 需要它：ocs lark autostart on" : ""),
   statusWhoFailed: "ocs lark: 查不了唤醒目标是否在运行（ocs who --json 失败）",
+  statusContext: (owner, tokens, big) => "ocs lark: " + owner + " 上下文约 " + (tokens / 10000).toFixed(1).replace(/\.0$/, "") + " 万 token（每次唤醒都要读一遍" +
+    (big ? "；给这个群换一个干净会话，每次唤醒会便宜很多：ocs lark party join <oc_chat> --to <新会话>，其它参数照旧）" : "）"),
   statusOwnerGone: (owner, gone, held) => "ocs lark: 唤醒目标 " + owner + (gone ? " 不在运行" : "") +
     (held !== null ? (gone ? "；" : " ") + "自 " + held.since + " 起有 " + held.count + " 条消息停在收件箱里没人看" : "") +
     "——改绑：ocs lark party join <oc_chat> --to <地址>（或带 --to 重新 watch）",

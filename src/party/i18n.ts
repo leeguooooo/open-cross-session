@@ -3,7 +3,10 @@ import type { Lang } from "../i18n.ts";
 const en = {
   partyMentioned: (speaker: string, group: string) => "[lark party] " + speaker + " @-mentioned you in Lark group " + group + ":",
   partyReplied: (speaker: string, group: string) => "[lark party] " + speaker + " replied to your message in Lark group " + group + ":",
-  partyReadFirst: "Read the latest messages first:",
+  partyReadFirst: "Earlier messages, only if you need them:",
+  partyBatch: (count: number, group: string) => "[lark party] " + count + " new messages for you in Lark group " + group + " (oldest first, one wake for all):",
+  partyItem: (speaker: string, kind: "mention" | "reply" | "message", id: string) => speaker + (kind === "mention" ? " @-mentioned you" : kind === "reply" ? " replied to you" : " wrote") + " (" + id + "):",
+  partyMore: (count: number) => count + " earlier message(s) of this batch are not quoted below (to keep the note whole); read them with:",
   partyAnswer: "Answer in the group:",
   partySilent: "If someone (you included) already answered, or it is not yours to answer, stay silent. Write @name to mention a person. Write the way a colleague types in chat: short and plain, no headings or lists; for Chinese, follow the stop-slop-zh skill when you have it.",
   partyOnly: "You speak there as the user, with no AI marker; only ocs lark party send reaches the group, the ocs Reply line below does not.",
@@ -71,7 +74,10 @@ const en = {
 const zh: typeof en = {
   partyMentioned: (speaker, group) => "[lark party] " + speaker + " 在飞书群 " + group + " 里 @ 了你：",
   partyReplied: (speaker, group) => "[lark party] " + speaker + " 在飞书群 " + group + " 里回复了你的消息：",
-  partyReadFirst: "先看最近的群消息：",
+  partyReadFirst: "需要更早的群消息时再看：",
+  partyBatch: (count, group) => "[lark party] 飞书群 " + group + " 里有 " + count + " 条新消息给你（按时间先后，合成一次唤醒）：",
+  partyItem: (speaker, kind, id) => speaker + (kind === "mention" ? " @ 了你" : kind === "reply" ? " 回复了你" : " 说") + "（" + id + "）：",
+  partyMore: (count) => "这批里更早的 " + count + " 条没引在下面（保证通知完整），用这条命令看：",
   partyAnswer: "在群里回答：",
   partySilent: "如果已经有人（包括用户本人）回答了，或者不该由你回答，就不要说话。写 @名字 来 @ 人。像同事在群里打字那样写：短、直接，不加标题和列表；装了 stop-slop-zh skill 就照它写。",
   partyOnly: "你在群里以用户本人的身份说话，没有 AI 标记；只有 ocs lark party send 能发到群里，下面的 ocs Reply 行发不到飞书。",

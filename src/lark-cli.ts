@@ -17,6 +17,7 @@ import { installLarkHook, larkHookCommand, larkHookTargets, uninstallLarkHook } 
 import { autostartPlan, autostartState, disableAutostart, enableAutostart, type AutostartPlan, type AutostartService } from "./lan-autostart.ts";
 import { homedir } from "node:os";
 import { pollerService, type PollerService } from "./lark-service.ts";
+import { claudeContextTokens } from "./claude-context.ts";
 // Agent party (src/party/) hooks in at three points: the `party` subcommand, one pollParty per poller round, and status lines.
 import { LOOP_LIMIT, party, pollParty, sendCount } from "./party/party.ts";
 import { memberLine, partyCommand, partyNoteText } from "./party/cli.ts";
@@ -27,6 +28,8 @@ const OWNER_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,200}$/;
 const DURATION_RE = /^(\d{1,4})(m|h|d)$/;
 const UNIT = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
 const IDLE_EXIT_MS = 30 * 60_000;
+/** Above this, status suggests a fresh session for the group: every wake re-reads the whole context. */
+const CONTEXT_WARN_TOKENS = 100_000;
 
 /** Same list as the cursor receiver: the poller must not speak as the session that started it. */
 const SESSION_KEYS = ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET",
@@ -252,13 +255,21 @@ async function status(json: boolean, L: ReturnType<typeof larkMessages>, P: Retu
   const plan = larkAutostartPlan(env);
   const autostart = plan === null ? null : autostartState(plan);
   const owners = [...new Set([...live.map((w) => w.owner), ...p.members.map((m) => m.owner)])];
-  const running = owners.length === 0 ? new Set<string>() : await liveAddresses(env);
+  const running = owners.length === 0 ? new Map<string, string>() : await liveAddresses(env);
   // Only local session addresses: name@peer, the agy / cursor receivers are not in `ocs who`'s local list.
   const missing = owners.filter((o) => running !== null && !o.includes("@") && !["agy", "cursor"].includes(o.toLowerCase()) && !running.has(o.toLowerCase()));
   const parked = state.parked ?? {};
+  // How much each live Claude wake target re-reads on every wake (read-only; nothing when unknown).
+  const contexts: Record<string, number> = {};
+  for (const owner of owners) {
+    const id = running?.get(owner.toLowerCase()) ?? "";
+    const m = /^claude-([0-9a-f]{8})$/.exec(id);
+    const tokens = m === null ? null : claudeContextTokens(m[1]!, env);
+    if (tokens !== null) contexts[owner] = tokens;
+  }
   if (json) {
     console.log(JSON.stringify({ poller, watches: live.length, autostart, members: p.members, sends: p.sends, limit: LOOP_LIMIT,
-      notRunning: running === null ? null : missing, parked }));
+      notRunning: running === null ? null : missing, parked, contexts }));
     return;
   }
   console.log(poller === null ? L.pollerOff : L.pollerUp(poller.pid) + (poller.lastError ? " — " + poller.lastError : ""));
@@ -268,6 +279,7 @@ async function status(json: boolean, L: ReturnType<typeof larkMessages>, P: Retu
   for (const w of live) console.log(watchLine(w));
   for (const m of p.members) console.log(memberLine(m, sendCount(p, m), P));
   if (running === null && owners.length > 0) console.log(L.statusWhoFailed);
+  for (const [owner, tokens] of Object.entries(contexts)) console.log(L.statusContext(owner, tokens, tokens >= CONTEXT_WARN_TOKENS));
   for (const owner of owners) {
     const gone = missing.includes(owner);
     const held = parked[owner];
@@ -289,13 +301,13 @@ export function larkAutostartPlan(env: NodeJS.ProcessEnv, platform: NodeJS.Platf
 }
 
 /** Lower-cased addresses `ocs who` lists as live (ids, names, workspace aliases); null when it could not tell. */
-async function liveAddresses(env: NodeJS.ProcessEnv): Promise<Set<string> | null> {
+async function liveAddresses(env: NodeJS.ProcessEnv): Promise<Map<string, string> | null> {
   const [command, ...args] = selfCommand();
   return new Promise((resolve) => {
     let out = "";
     let done = false;
     const child = spawn(command!, [...args, "who", "--json"], { env: larkEnvironment(env), stdio: ["ignore", "pipe", "ignore"] });
-    const finish = (value: Set<string> | null) => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
+    const finish = (value: Map<string, string> | null) => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
     const timer = setTimeout(() => { child.kill("SIGTERM"); finish(null); }, 30_000);
     child.stdout.on("data", (c: Buffer) => { out += c.toString("utf8"); });
     child.on("error", () => finish(null));
@@ -303,9 +315,13 @@ async function liveAddresses(env: NodeJS.ProcessEnv): Promise<Set<string> | null
       if (code !== 0) return finish(null);
       try {
         const entries = (JSON.parse(out) as { entries?: Array<Record<string, unknown>> }).entries ?? [];
-        const set = new Set<string>();
-        for (const e of entries) for (const key of ["id", "name", "workspaceAlias", "address"]) if (typeof e[key] === "string") set.add((e[key] as string).toLowerCase());
-        finish(set);
+        // Every address a live session answers to → its id (claude-<8hex>, codex-<8hex>, …).
+        const map = new Map<string, string>();
+        for (const e of entries) {
+          const id = typeof e.id === "string" ? e.id : "";
+          for (const key of ["id", "name", "workspaceAlias", "address"]) if (typeof e[key] === "string") map.set((e[key] as string).toLowerCase(), id);
+        }
+        finish(map);
       } catch { finish(null); }
     });
   });
