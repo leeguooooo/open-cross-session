@@ -8,7 +8,7 @@ import { larkMessages } from "./i18n-lark.ts";
 import {
   CHAT_ID_RE, LARK_DEFAULT_INTERVAL_S, LARK_DEFAULT_TTL_MS, LARK_SENDER, MESSAGE_ID_RE, THREAD_ID_RE, larkCliPath, larkCliRunner,
   dmWake, isAuthError, larkDir, larkHookContext, noteWake, parseLarkJson, pollOnce, updateState, pollerLogPath, pollerPath, readState, registerWatch, removeWatch, settleInflight,
-  type LarkIdentity, type LarkMessage, type LarkRun,
+  type LarkIdentity, type LarkMessage, type LarkRun, type LarkWatch,
 } from "./lark.ts";
 import { claudeShortId, ownerShortId } from "./names.ts";
 import { selfNameOwner } from "./roster.ts";
@@ -212,10 +212,12 @@ function listWatches(json: boolean, L: ReturnType<typeof larkMessages>, env: Nod
   const watches = readState(env).watches.filter((w) => w.expires > Date.now());
   if (json) { console.log(JSON.stringify(watches)); return; }
   if (watches.length === 0) { console.log(L.none); return; }
-  for (const w of watches) {
-    console.log([w.id, w.as, w.chat, w.thread ?? "-", "→ " + w.owner, "until " + new Date(w.expires).toLocaleString(),
-      w.chatWide ? "wide" : "", w.replies.length > 0 ? w.replies.length + " repl." : ""].filter((s) => s !== "").join("  "));
-  }
+  for (const w of watches) console.log(watchLine(w));
+}
+
+function watchLine(w: LarkWatch): string {
+  return [w.id, w.as, w.chat, w.thread ?? "-", "→ " + w.owner, "until " + new Date(w.expires).toLocaleString(),
+    w.chatWide ? "wide" : w.p2p === true ? "p2p" : "", w.replies.length > 0 ? w.replies.length + " repl." : ""].filter((s) => s !== "").join("  ");
 }
 
 interface PollerRecord { pid: number; interval: number; started: number; lastPoll?: number; lastError?: string; code?: string }
@@ -263,6 +265,7 @@ async function status(json: boolean, L: ReturnType<typeof larkMessages>, P: Retu
   const kept = p.members.some((m) => m.keep === true);
   if (autostart !== null && (autostart !== "off" || kept)) console.log(L.statusAutostart(autostart, kept));
   console.log(live.length === 0 ? L.none : "ocs lark: " + live.length + " watched message(s)");
+  for (const w of live) console.log(watchLine(w));
   for (const m of p.members) console.log(memberLine(m, sendCount(p, m), P));
   if (running === null && owners.length > 0) console.log(L.statusWhoFailed);
   for (const owner of owners) {

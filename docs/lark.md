@@ -18,8 +18,10 @@ that `--as user` is added when no `--as` is given and `--format json` is always 
 
 - `--to <address>` wakes another ocs address instead of the sending session (needed from a plain shell).
 - `--for <30m|8h|7d>` how long to watch (default 24 h). Each reply extends it by 24 h, but never past 7 days after sending.
-- `--wide` also wakes on later messages in the chat that are not replies. Off by default, also for
-  `--user-id`: sent as the user, a direct chat is that person's whole conversation with them.
+- `--wide` also wakes on later messages in a group that are not replies. In a one-to-one chat (Lark
+  `chat_mode` p2p, looked up once by the poller) every later message from the other side wakes the owner
+  anyway: people answer a DM with plain messages, not quotes (#126). The watch lasts its `--for`, so end it
+  with `ocs lark unwatch` (or send with `--once`) once you have the answer.
 
 Needs [lark-cli](https://github.com/larksuite/cli) logged in (`lark-cli auth login`). macOS and Linux.
 Not on Windows yet: lark-cli is a `.cmd` shim there, and cmd.exe would re-parse the message text.
@@ -81,8 +83,10 @@ The price is latency: a reply arrives within one poll interval (20 s by default)
   pages than one round reads, the next round continues from the newest message read. It exits after 30 minutes
   without watched messages; the next `send` starts it again.
 - **Routing.** A message is delivered to the newest watch whose message (or an earlier reply routed
-  to it) it replies to; else to the watch of its thread; else, for `--wide` watches only, to the
-  newest one sent before it. Plain chatter in a group wakes nobody. Messages from the identity the
+  to it) it replies to; else to the watch of its thread; else, for `--wide` watches and watches in a
+  one-to-one chat, to the newest one sent before it, also when it quotes some other message (#125).
+  Plain chatter in a group wakes nobody; the poller log says `not routed: …` for each such message in a
+  watched chat, and `ocs lark status` lists the watches. Messages from the identity the
   watch sent with are skipped (with `--as user`, that is you; a bot of the same app answering is a
   real reply and is delivered).
 - **Delivery.** `ocs dm --as lark -- <owner> <note>`. The note starts with who answered and the

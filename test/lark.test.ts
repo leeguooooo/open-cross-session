@@ -27,7 +27,7 @@ const msg = (id: string, pos: number, over: Partial<LarkMessage> = {}): LarkMess
   ({ message_id: id, chat_id: CHAT, content: "text of " + id, message_position: String(pos), sender: { id: OTHER, name: "Alice" }, ...over });
 const ok = (data: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, data }), stderr: "" });
 
-interface Fake { chat: LarkMessage[]; thread: LarkMessage[]; mget: LarkMessage[]; calls: string[][]; fail?: { type: string } }
+interface Fake { chat: LarkMessage[]; thread: LarkMessage[]; mget: LarkMessage[]; calls: string[][]; fail?: { type: string }; mode?: string | null }
 function fakeRun(f: Fake): LarkRun {
   return async (args) => {
     f.calls.push([...args]);
@@ -35,6 +35,11 @@ function fakeRun(f: Fake): LarkRun {
     if (args[1] === "+messages-mget") return ok({ messages: f.mget });
     if (args[1] === "+chat-messages-list") return ok({ messages: f.chat });
     if (args[1] === "+threads-messages-list") return ok({ messages: f.thread });
+    if (args[1] === "chats" && args[2] === "get") {
+      if (f.mode === "auth") return { code: 3, stdout: JSON.stringify({ ok: false, error: { type: "auth", subtype: "token_expired", message: "expired" } }), stderr: "" };
+      return f.mode === null ? { code: 1, stdout: JSON.stringify({ ok: false, error: { type: "api_error", subtype: "", message: "no permission" } }), stderr: "" }
+        : ok({ chat_mode: f.mode ?? "group" });
+    }
     throw new Error("unexpected lark-cli call " + args.join(" "));
   };
 }
@@ -56,7 +61,14 @@ test("routing: replies, reply chains, threads and chat-wide watches", () => {
   const b = watch({ id: "om_origin0002", created: 5, position: 20, chatWide: true, replies: ["om_prev0001"], thread: "omt_thread0001" });
   expect(routeChatMessage([a, b], msg("om_x1", 21, { reply_to: ORIGIN }))).toBe(a);
   expect(routeChatMessage([a, b], msg("om_x2", 22, { reply_to: "om_prev0001" }))).toBe(b);
-  expect(routeChatMessage([a, b], msg("om_x3", 23, { reply_to: "om_unrelated01" }))).toBeNull();
+  // #125: quoting some other message still counts for a chat-wide watch; a group watch without --wide ignores it.
+  expect(routeChatMessage([a, b], msg("om_x3", 23, { reply_to: "om_unrelated01" }))).toBe(b);
+  expect(routeChatMessage([a], msg("om_x3b", 23, { reply_to: "om_unrelated01" }))).toBeNull();
+  expect(routeChatMessage([a, b], msg("om_x3c", 23, { thread_id: "omt_other00001" }))).toBe(b);
+  // #126: in a one-to-one chat any later message answers.
+  expect(routeChatMessage([watch({ p2p: true })], msg("om_x8", 30))).not.toBeNull();
+  expect(routeChatMessage([watch({ p2p: true })], msg("om_x9", 30, { reply_to: "om_unrelated01" }))).not.toBeNull();
+  expect(routeChatMessage([watch({ p2p: true })], msg("om_x10", 9))).toBeNull();
   expect(routeChatMessage([a, b], msg("om_x4", 24, { thread_id: "omt_thread0001" }))).toBe(b);
   expect(routeChatMessage([a, b], msg("om_x5", 25))).toBe(b); // only b is chat-wide
   expect(routeChatMessage([a, b], msg("om_x6", 15))).toBeNull(); // before b was sent
@@ -347,4 +359,41 @@ test("parseLarkJson keeps error.code, and isExternalChatError spots external-tar
   expect(isExternalChatError(other)).toBe(false);
   // a success is never an external error
   expect(isExternalChatError(parseLarkJson({ code: 0, stdout: JSON.stringify({ ok: true, data: { message_id: "om_x" } }), stderr: "" }))).toBe(false);
+});
+
+test("poll: in a one-to-one chat plain follow-ups wake the owner; the chat type is looked up once (#126)", async () => {
+  const { env, fake, woken, deps } = setup();
+  const logs: string[] = [];
+  deps.log = (l) => logs.push(l);
+  fake.mode = "p2p";
+  registerWatch({ id: ORIGIN, chat: CHAT, as: "user", owner: OWNER, ttlMs: 3_600_000, chatWide: false }, env, 1_000_000);
+  fake.mget = [msg(ORIGIN, 115, { sender: { id: ME } })];
+  fake.chat = [msg(ORIGIN, 115, { sender: { id: ME } }), msg("om_ans000001", 116), msg("om_ans000002", 117), msg("om_mine000001", 118, { sender: { id: ME } })];
+  await pollOnce(deps);
+  expect(woken.map((w) => w.text.includes("om_ans000001") || w.text.includes("text of om_ans000001"))).toEqual([true, false]);
+  expect(woken).toHaveLength(2);
+  expect(readState(env).watches[0]!.p2p).toBe(true);
+  await pollOnce(deps);
+  expect(fake.calls.filter((c) => c[1] === "chats")).toHaveLength(1);
+  expect(woken).toHaveLength(2);
+});
+
+test("poll: a group watch logs what it does not route; an unknown chat type waits, a refused lookup falls back to group", async () => {
+  const { env, fake, woken, deps } = setup();
+  const logs: string[] = [];
+  deps.log = (l) => logs.push(l);
+  registerWatch({ id: ORIGIN, chat: CHAT, as: "user", owner: OWNER, ttlMs: 3_600_000, chatWide: false }, env, 1_000_000);
+  fake.mget = [msg(ORIGIN, 10, { sender: { id: ME } })];
+  fake.chat = [msg(ORIGIN, 10, { sender: { id: ME } }), msg("om_chatter01", 11)];
+  // Auth failure on the lookup alone: the chat is not read, so nothing is skipped past.
+  fake.mode = "auth";
+  await pollOnce(deps);
+  expect(readState(env).watches[0]!.p2p).toBeUndefined();
+  expect(readState(env).chats["user:" + CHAT]).toBeUndefined();
+  fake.mode = null; // lookup refused for another reason
+  await pollOnce(deps);
+  expect(readState(env).watches[0]!.p2p).toBe(false);
+  expect(woken).toHaveLength(0);
+  expect(logs.some((l) => l.startsWith("not routed: om_chatter01"))).toBe(true);
+  expect(logs.some((l) => l.includes("treating it as a group"))).toBe(true);
 });

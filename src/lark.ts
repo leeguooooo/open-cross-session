@@ -44,6 +44,9 @@ export interface LarkWatch {
   thread: string | null;
   /** Wake on any later message in the chat, not only replies (direct chats). */
   chatWide: boolean;
+  /** A one-to-one chat (chat_mode p2p): every later message from the other side is an answer, as with chatWide.
+   * Looked up by the poller; undefined until then. */
+  p2p?: boolean;
   /** Messages already routed to this watch: a reply to one of them is a reply to this watch. */
   replies: string[];
   /** Stop watching after the first reply has been handed over (one answer settles it). */
@@ -193,14 +196,20 @@ const num = (value: unknown): number | null => {
 
 /** Which watch a message in the main chat stream belongs to, if any. */
 export function routeChatMessage(watches: readonly LarkWatch[], message: LarkMessage): LarkWatch | null {
+  // A quote of, or a thread under, a watched message goes to that watch. Anything else (including a quote of
+  // some other message, the usual way people answer in a group) still counts for a chat-wide or p2p watch.
   const replyTo = message.reply_to ?? null;
   if (replyTo !== null && replyTo !== "") {
-    return newest(watches.filter((w) => w.id === replyTo || w.replies.includes(replyTo)));
+    const hit = newest(watches.filter((w) => w.id === replyTo || w.replies.includes(replyTo)));
+    if (hit !== null) return hit;
   }
   const thread = message.thread_id ?? null;
-  if (thread !== null && thread !== "") return newest(watches.filter((w) => w.thread === thread));
+  if (thread !== null && thread !== "") {
+    const hit = newest(watches.filter((w) => w.thread === thread));
+    if (hit !== null) return hit;
+  }
   const position = num(message.message_position);
-  return newest(watches.filter((w) => w.chatWide && (position === null || w.position === null || position > w.position)));
+  return newest(watches.filter((w) => (w.chatWide || w.p2p === true) && (position === null || w.position === null || position > w.position)));
 }
 
 /** lark-cli prints create_time as local "YYYY-MM-DD HH:MM[:SS]". */
@@ -326,6 +335,16 @@ export async function pollOnce(deps: PollDeps): Promise<PollReport> {
       });
     }
   }
+  // 1b. Whether each watched chat is a one-to-one chat: there any later message is an answer.
+  const modes = new Map<string, LarkWatch>();
+  for (const w of snapshot.watches) if (w.p2p === undefined) modes.set(w.as + ":" + w.chat, w);
+  for (const [key, w] of modes) {
+    const parsed = parseLarkJson(await run(["im", "chats", "get", "--as", w.as, "--params", JSON.stringify({ chat_id: w.chat }), "--format", "json"]));
+    if (!parsed.ok && isAuthError(parsed.error)) { await authFailure(parsed.error); continue; } // ask again next round
+    const p2p = parsed.ok && parsed.data.chat_mode === "p2p";
+    if (!parsed.ok) deps.log("chat type of " + w.chat + " unknown (" + (parsed.error.message || parsed.error.type) + "); treating it as a group");
+    updateState(env, (state) => { for (const x of state.watches) if (x.as + ":" + x.chat === key) x.p2p = p2p; });
+  }
   snapshot = readState(env);
 
   const deliverOne = async (message: LarkMessage, watch: LarkWatch, inThread: boolean): Promise<"done" | "retry"> => {
@@ -379,6 +398,7 @@ export async function pollOnce(deps: PollDeps): Promise<PollReport> {
   for (const [key, watches] of groups) {
     const as = watches[0]!.as;
     const chat = watches[0]!.chat;
+    if (watches.some((w) => w.p2p === undefined)) continue; // chat type unknown yet; next round
     const known = watches.map((w) => w.position).filter((p): p is number => p !== null);
     const cursor = snapshot.chats[key] ?? (known.length === watches.length ? Math.min(...known) : null);
     if (cursor === null) continue; // positions unknown yet; next round
@@ -400,7 +420,8 @@ export async function pollOnce(deps: PollDeps): Promise<PollReport> {
     for (const m of messages) {
       if (!skip(m, watchIds, as)) {
         const watch = routeChatMessage(readState(env).watches.filter((w) => w.as + ":" + w.chat === key), m);
-        if (watch !== null && (await deliverOne(m, watch, false)) === "retry") { complete = false; break; }
+        if (watch === null) deps.log("not routed: " + String(m.message_id) + " in " + chat + " is not a reply to a watched message (watch with --wide for every message)");
+        else if ((await deliverOne(m, watch, false)) === "retry") { complete = false; break; }
       }
       reached = num(m.message_position)!;
     }
@@ -456,6 +477,7 @@ export function registerWatch(input: RegisterInput, env: NodeJS.ProcessEnv, now 
       id: input.id, chat: input.chat, as: input.as, owner: input.owner, created: existing?.created ?? now,
       expires: now + input.ttlMs, position: input.position ?? existing?.position ?? null,
       thread: input.thread ?? existing?.thread ?? null, chatWide: input.chatWide || existing?.chatWide === true,
+      ...(existing?.p2p !== undefined ? { p2p: existing.p2p } : {}),
       replies: existing?.replies ?? [],
       ...(input.once === true ? { once: true } : {}),
     };
