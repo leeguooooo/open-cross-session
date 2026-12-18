@@ -26,8 +26,15 @@ ocs lark party join oc_… --to claude-… --all --keep           # standing sup
   a later `join` takes it over. Your own messages, whether you typed them or your agent sent them,
   never wake you. Apps and people from another tenant do not wake you; @all does not.
 - **Anyone in the group can wake your agent**, and it answers as you. Keep the group private and to the
-  people on the issue. The wake quotes their text as data and tells the agent to read the latest
-  messages first and to stay silent if the question is answered or not its to answer.
+  people on the issue. The wake quotes their text as data, says how to read earlier messages if it
+  needs them, and tells the agent to stay silent if the question is answered or not its to answer.
+- **One wake per round.** Everything for you that one poll (every 20 s) finds in a group goes out as a single
+  wake, each message with its sender and `om_…` id, oldest first; nothing is filtered or held back for a
+  later round. Every wake re-reads the agent's whole context, so a burst of five lines costs one wake, not
+  five. The note stays under the 4 KiB inline limit: if a burst is longer, the newest messages are quoted
+  and the note says how many earlier ones it left out and how to read them. Handed-over and retry rules
+  are as before, per batch: exit 1 retries the whole batch (the cursor waits), anything else is never sent
+  again.
 - **Mentions.** `party send` turns `@name` into a real Lark mention when exactly one group member has
   that name (case-insensitive); several matches refuse the send (write `@ou_…`), unknown names stay
   plain text. Mention tags the agent writes itself are made inert. The body goes as `--content` JSON,
@@ -78,3 +85,7 @@ ocs lark party join oc_… --to claude-32509db2 --all --keep
 **wake targets that are not running**: an owner that `ocs who` does not list, and owners whose wakes
 `ocs dm` parked because no session was live (stored in that address's DM channel, nobody has seen them).
 Rebind with `party join <oc_chat> --to <address>`.
+
+For each live Claude wake target it also shows **how big its context is** (the last model call in its own
+transcript): every wake re-reads that much. Over 100k tokens it suggests binding the group to a fresh
+session. This is read-only: status never switches sessions or sends anything.

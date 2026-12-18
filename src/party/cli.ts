@@ -38,7 +38,8 @@ export interface PartyCore {
 export function partyNoteText(lang: Lang): PartyNoteText {
   const P = partyMessages(lang);
   return { mentioned: P.partyMentioned, replied: P.partyReplied, wrote: P.partyWrote, readFirst: P.partyReadFirst, answer: P.partyAnswer,
-    silent: P.partySilent, only: P.partyOnly, quoted: larkMessages(lang).quoted, decided: P.partyDecided };
+    silent: P.partySilent, only: P.partyOnly, quoted: larkMessages(lang).quoted, decided: P.partyDecided,
+    batch: P.partyBatch, item: P.partyItem, more: P.partyMore };
 }
 
 /** `ocs lark party …`: a Lark group to work through one issue, each person (and their agent) as themselves. */

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { dmWake, larkChildEnv, noteWake, pollOnce, readState, updateState, type LarkMessage, type LarkRun } from "../../src/lark.ts";
 import {
-  verdict, ALL_WINDOW_MS, ASK_TTL_MS, sendCount, PARTY_MARK, partyGroupName, partyTitle, LOOP_LIMIT, PARTY_IDLE_MS, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, wakesUs, withMentions,
+  verdict, partyBatchNote, partyNote, ALL_WINDOW_MS, ASK_TTL_MS, sendCount, PARTY_MARK, partyGroupName, partyTitle, LOOP_LIMIT, PARTY_IDLE_MS, beginSend, endSend, joinParty, leaveParty, party, pollParty, resumeParty, wakesUs, withMentions,
   type PartyMember, type PartyPollDeps,
 } from "../../src/party/party.ts";
 import { chmodSync, writeFileSync } from "node:fs";
@@ -132,17 +132,54 @@ test("loop guard resets when the person types in Lark, not on the agent's own me
   expect(sends()).toBe(0);
 });
 
-test("delivery: exit 1 is retried and the cursor waits; handed over is never resent", async () => {
+test("delivery: one wake per round per group; exit 1 is retried and the cursor waits; handed over is never resent", async () => {
   const chat: LarkMessage[] = [];
   const { env, woken, reacted, deps } = machine(LEO, chat, [1, 0]);
   joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1 }, env);
-  chat.push(say("om_req00001", 1, KARL, "@leo one", at(LEO)), say("om_req00002", 2, KARL, "@leo two", at(LEO)));
-  await pollParty(deps);
+  chat.push(say("om_req00001", 1, KARL, "@leo one", at(LEO)), say("om_chat0001", 2, KARL, "chatter"), say("om_req00002", 3, KARL, "@leo two", at(LEO)));
+  await pollParty(deps); // exit 1
   expect(party(readState(env)).cursors[CHAT]).toBe(0);
+  expect(reacted).toEqual([]);
+  await pollParty(deps); // handed over
   await pollParty(deps);
-  await pollParty(deps);
-  expect(woken.map((w) => w.text.includes("om_req00001") ? 1 : 2)).toEqual([1, 1, 2]);
+  expect(woken).toHaveLength(2);
+  for (const w of woken) { expect(w.text).toContain("om_req00001"); expect(w.text).toContain("om_req00002"); expect(w.text).not.toContain("om_chat0001"); }
+  expect(party(readState(env)).cursors[CHAT]).toBe(3);
   expect(reacted).toEqual(["om_req00001", "om_req00002"]); // once each, only after it was handed over
+  // A message arriving later is a new wake of its own; the handed-over ones are not repeated.
+  chat.push(say("om_req00003", 4, KARL, "@leo three", at(LEO)));
+  await pollParty(deps);
+  expect(woken).toHaveLength(3);
+  expect(woken[2]!.text).toContain("om_req00003");
+  expect(woken[2]!.text).not.toContain("om_req00001");
+});
+
+test("delivery: a message already handed over (or left in flight by a crashed poller) is left out of the batch", async () => {
+  const chat: LarkMessage[] = [];
+  const { env, woken, deps } = machine(LEO, chat);
+  joinParty({ chat: CHAT, owner: "claude-aaaa0001", cursor: 0, tenant: T1 }, env);
+  updateState(env, (s) => { s.handled.push("p:om_req00001@" + CHAT); s.inflight.push("p:om_req00002@" + CHAT); });
+  chat.push(say("om_req00001", 1, KARL, "@leo one", at(LEO)), say("om_req00002", 2, KARL, "@leo two", at(LEO)), say("om_req00003", 3, KARL, "@leo three", at(LEO)));
+  await pollParty(deps);
+  expect(woken).toHaveLength(1);
+  expect(woken[0]!.text).toContain("om_req00003");
+  expect(woken[0]!.text).not.toContain("om_req00001");
+  expect(woken[0]!.text).not.toContain("om_req00002");
+});
+
+test("batched note: newest quoted whole first, older ones beyond the budget counted with how to read them, under 4 KiB", () => {
+  const member = { chat: CHAT, owner: "claude-aaaa0001", joined: 0, active: 0, tenant: T1, all: true };
+  const items = Array.from({ length: 8 }, (_, i) => ({ message: say("om_big0000" + i, i + 1, KARL, String(i) + "x".repeat(900)), kind: "message" as const }));
+  const note = partyBatchNote(items, member, { ...text, more: (n: number) => "MORE " + n });
+  expect(Buffer.byteLength(note)).toBeLessThan(4096);
+  expect(note).toContain("om_big00007");
+  expect(note).not.toContain("om_big00000");
+  const shown = items.filter((x) => note.includes(String(x.message.message_id))).length;
+  expect(note).toContain("MORE " + (8 - shown));
+  expect(note).toContain("ocs lark party read " + CHAT);
+  expect(note).toContain("--reply-to om_big00007");
+  // One message: the single-message note, unchanged.
+  expect(partyBatchNote(items.slice(0, 1), member, text)).toBe(partyNote(items[0]!.message, member, "message", text));
 });
 
 test("membership: one session per group (a later join takes over), ends after 7 idle days, survives watch pruning", async () => {
@@ -310,8 +347,14 @@ test("--all group: every message wakes once with the group-message header; syste
   chat.push(say("om_q0000001", 1, KARL, "支付回调没到"), say("om_sys00001", 2, KARL, "karl 修改了群名", { msg_type: "system" }), say("om_q0000002", 3, KARL, "订单号 123"));
   await pollParty({ ...deps, text: { ...text, wrote: (s: string) => "WROTE " + s } });
   await pollParty({ ...deps, text: { ...text, wrote: (s: string) => "WROTE " + s } });
-  expect(woken.map((w) => w.text.split("\n")[0])).toEqual(["WROTE karl", "WROTE karl"]);
-  expect(woken[1]!.text).toContain("--reply-to om_q0000002");
+  // Both in one wake (same round), the system message in neither.
+  expect(woken).toHaveLength(1);
+  expect(woken[0]!.text).toContain("om_q0000001");
+  expect(woken[0]!.text).toContain("--reply-to om_q0000002");
+  expect(woken[0]!.text).not.toContain("om_sys00001");
+  chat.push(say("om_q0000003", 4, KARL, "还在吗"));
+  await pollParty({ ...deps, text: { ...text, wrote: (s: string) => "WROTE " + s } });
+  expect(woken[1]!.text.split("\n")[0]).toBe("WROTE karl");
 });
 
 test("--keep --all membership never expires; a join sets --all exactly as given", async () => {
