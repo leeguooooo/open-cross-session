@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- README (English and Chinese) cut to about 100 lines: what ocs is, install, use, what it can wake, Lark, other computers. The full reference moved unchanged to docs/usage.md and docs/usage.zh-CN.md; the Chinese guide gains the Lark section.
+
 ## 0.9.33
 
 - `ocs lark party new|join --all --keep` (#119): a standing group, such as a service's support group. `--all` wakes the session on every message people post in the group, not only @-mentions and replies (still not your own, apps, other tenants or system messages); it cannot be combined with `--mention-only`. `party new` takes `--keep` too. While a `--keep` membership exists the poller starts at login (LaunchAgent `com.leeguooooo.ocs.lark` / systemd user unit `ocs-lark.service`; `ocs lark autostart on|off` by hand); leaving the last one removes it. In an `--all` group the loop guard allows 10 agent sends per rolling hour instead of 10 in a row. A poller still running an older ocs (e.g. after `ocs upgrade`) is replaced when the next `ocs lark` command starts the poller; the login-started one logs to `$OCS_HOME/lark/poller.log`.
