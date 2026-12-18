@@ -16,6 +16,7 @@ import { acquireLock } from "./store.ts";
 import { installLarkHook, larkHookCommand, larkHookTargets, uninstallLarkHook } from "./lark-hooks.ts";
 import { autostartPlan, autostartState, disableAutostart, enableAutostart, type AutostartPlan, type AutostartService } from "./lan-autostart.ts";
 import { homedir } from "node:os";
+import { pollerService, type PollerService } from "./lark-service.ts";
 // Agent party (src/party/) hooks in at three points: the `party` subcommand, one pollParty per poller round, and status lines.
 import { LOOP_LIMIT, party, pollParty, sendCount } from "./party/party.ts";
 import { memberLine, partyCommand, partyNoteText } from "./party/cli.ts";
@@ -72,8 +73,10 @@ export async function cmdLark(parsed: Parsed, lang: Lang, env: NodeJS.ProcessEnv
       if (rest.length !== 1 || (arg !== "on" && arg !== "off")) throw new Error(L.usage);
       const plan = larkAutostartPlan(env);
       if (plan === null) throw new Error(L.autostartUnsupported);
-      if (arg === "on") console.log(L.autostartOn(enableAutostart(plan)));
-      else console.log(L.autostartOff(disableAutostart(plan)));
+      if (arg === "on") {
+        console.log(L.autostartOn(enableAutostart(plan)));
+        if (readPoller(env) !== null) await reportPoller(L, env); // hand the running poller to the service manager
+      } else console.log(L.autostartOff(disableAutostart(plan)));
       return;
     }
     case "stop": return stop(L, env);
@@ -218,7 +221,7 @@ function listWatches(json: boolean, L: ReturnType<typeof larkMessages>, env: Nod
 interface PollerRecord { pid: number; interval: number; started: number; lastPoll?: number; lastError?: string; code?: string }
 
 /** Which ocs build this process runs (path + mtime): a poller started before `ocs upgrade` is replaced on the next start. */
-function codeStamp(): string {
+export function codeStamp(): string {
   return selfCommand().map((p) => { try { return p + "@" + String(statSync(p).mtimeMs); } catch { return p; } }).join("|");
 }
 
@@ -321,15 +324,34 @@ async function reportPoller(L: ReturnType<typeof larkMessages>, env: NodeJS.Proc
 }
 
 /** Start the detached poller unless one is running; returns its pid (null = not confirmed). */
-export async function ensurePoller(interval: number, env: NodeJS.ProcessEnv): Promise<number | null> {
+/** The login service that should own the poller: only when the lark login item is on for this OCS_HOME. */
+function loginService(env: NodeJS.ProcessEnv): PollerService | null {
+  if (env.OCS_LARK_SERVICE === "off" || typeof process.getuid !== "function") return null;
+  const plan = larkAutostartPlan(env);
+  if (plan === null || autostartState(plan) !== "on") return null;
+  return pollerService(plan, process.platform, process.getuid());
+}
+
+export async function ensurePoller(interval: number, env: NodeJS.ProcessEnv, service: PollerService | null = loginService(env)): Promise<number | null> {
+  // The login item runs the default interval; a custom one stays a plain background process.
+  if (interval !== LARK_DEFAULT_INTERVAL_S) service = null;
   const running = readPoller(env);
-  if (running !== null && running.code === codeStamp()) return running.pid;
+  if (running !== null && running.code === codeStamp() && (service === null || service.pid() === running.pid)) return running.pid;
   if (running !== null) {
-    // An older build (e.g. still running after ocs upgrade) would ignore what the new one stored: replace it.
+    // An older build (e.g. still running after ocs upgrade) would ignore what the new one stored, and one started
+    // from a shell can die with that shell while the login item exists: replace it.
     try { process.kill(running.pid, "SIGTERM"); } catch { /* already gone */ }
     const until = Date.now() + 15_000;
     while (Date.now() < until && readPoller(env) !== null) await new Promise((r) => setTimeout(r, 100));
     if (readPoller(env) !== null) return running.pid;
+  }
+  if (service !== null && await service.start()) {
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      const record = readPoller(env);
+      if (record !== null) return record.pid;
+      await new Promise((r) => setTimeout(r, 100));
+    }
   }
   mkdirSync(larkDir(env), { recursive: true, mode: 0o700 });
   const log = openSync(pollerLogPath(env), "a", 0o600);

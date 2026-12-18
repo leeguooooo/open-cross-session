@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ocs lark`: while the login item is on (a `--keep` party, or `ocs lark autostart on`), the poller is started by launchd (macOS) or systemd --user (Linux) from that item instead of as a child of the shell that ran the command, and a poller already running from a shell is handed over. Before, the join only wrote the item for the next login, so a poller started from an agent's tool shell or a terminal could go down with it and the group went unwatched until the next `ocs lark` command.
+
 ## 0.9.35
 
 - Agent party moves into its own directory, `src/party/` (commands, state, strings), with tests in `test/party/` and docs in docs/party.md. Core ocs reaches it only through `ocs lark`'s command layer; a test keeps that boundary. No behaviour change.

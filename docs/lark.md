@@ -72,7 +72,8 @@ The price is latency: a reply arrives within one poll interval (20 s by default)
   (`claude-<8hex>`, `codex-<8hex>`, …), not its renameable name. The command then makes sure the
   poller is running.
 - **Poller.** One detached process per `OCS_HOME` (started at login only while a `--keep` party exists;
-  otherwise after a reboot watches wait until the next `ocs lark` command starts it) (`ocs lark serve`, log in
+  otherwise after a reboot watches wait until the next `ocs lark` command starts it; while the login item exists,
+  launchd / systemd runs it, so it does not depend on the shell that started it) (`ocs lark serve`, log in
   `$OCS_HOME/lark/poller.log`). Each round it looks up registered messages with `+messages-mget`
   (position and thread), lists each watched chat once with `+chat-messages-list` from the last seen
   `message_position`, and lists each thread with `+threads-messages-list`. Replies made "in thread"
