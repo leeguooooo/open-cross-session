@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.42
+
 - `ocs lark`: when the poller's login item has to be reloaded, `bootstrap` now keeps retrying for 20 s instead of 3 s. A poller in the middle of a round takes about 5 s to exit, and giving up earlier could leave the login item unloaded (found while verifying #134 on a real host).
 
 ## 0.9.41
