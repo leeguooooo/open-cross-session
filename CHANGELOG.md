@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ocs lark`: when the poller's login item has to be reloaded, `bootstrap` now keeps retrying for 20 s instead of 3 s. A poller in the middle of a round takes about 5 s to exit, and giving up earlier could leave the login item unloaded (found while verifying #134 on a real host).
+
 - `ocs lark`: the poller no longer stays down after a restart (#134). Several sessions sending at once used to race each other's stop-and-restart, and one could unload the launchd login item and never load it back, so asks and `--keep` groups went unanswered for hours. Restarts now take turns, a running login item is restarted in place (`launchctl kickstart -k`) instead of being unloaded, the login item restarts a crashed poller, and `ocs lark status` warns when the login item is not loaded. Existing login items are updated on the next `ocs lark` command.
 
 ## 0.9.40

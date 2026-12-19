@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { plistArguments, pollerService, type ServiceExec } from "../src/lark-service.ts";
+import { BOOTSTRAP_TRIES, plistArguments, pollerService, type ServiceExec } from "../src/lark-service.ts";
 import { autostartPlan } from "../src/lan-autostart.ts";
 import { codeStamp, ensurePoller, legacyContent } from "../src/lark-cli.ts";
 import { larkDir, pollerPath } from "../src/lark.ts";
@@ -54,6 +54,19 @@ test("launchd: not loaded → bootstrap; loaded with other arguments (or a reloa
     expect(calls.some((c) => c.includes("kickstart"))).toBe(false);
     expect(calls.filter((c) => c.includes("bootstrap"))).toEqual(Array(3).fill("launchctl bootstrap gui/501 " + realPlan.path));
   }
+});
+
+test("launchd: after a bootout, bootstrap keeps trying for well past launchd's 5 s exit timeout", async () => {
+  let waited = 0;
+  let tries = 0;
+  const exec: ServiceExec = (cmd, args) => {
+    if (args[0] === "print") return { status: 0, stdout: printed(["/opt/old/ocs", "lark", "serve"]) };
+    if (args[0] === "bootstrap") return { status: ++tries <= 12 ? 5 : 0, stdout: "" }; // the old poller takes ~6 s to exit
+    return { status: 0, stdout: "" };
+  };
+  expect(await pollerService(realPlan, "darwin", 501, exec, async (ms) => { waited += ms; })!.start()).toBe(true);
+  expect(waited).toBeGreaterThanOrEqual(6000);
+  expect(BOOTSTRAP_TRIES * 500).toBeGreaterThanOrEqual(15_000);
 });
 
 test("the lark login item restarts a crashed poller but not one that exited on its own", () => {
