@@ -41,6 +41,8 @@ function printedArguments(print: string): string[] | null {
 }
 
 export const LARK_SERVICE_LABEL = "com.leeguooooo.ocs.lark";
+/** bootstrap attempts after a bootout, 500 ms apart: 20 s, four times launchd's exit timeout. */
+export const BOOTSTRAP_TRIES = 40;
 
 export function pollerService(plan: AutostartPlan, platform: NodeJS.Platform, uid: number, exec: ServiceExec = realExec,
   pause: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): PollerService | null {
@@ -66,9 +68,12 @@ export function pollerService(plan: AutostartPlan, platform: NodeJS.Platform, ui
           // Loaded with other arguments (another ocs install): a loaded job keeps the arguments it was loaded with.
           exec("launchctl", ["bootout", target]);
         }
-        for (let i = 0; i < 10; i++) {
+        // bootout finishes asynchronously, and only once the poller has exited: launchd gives it 5 s ("exit
+        // timeout") before SIGKILL, and a poller in the middle of a round takes that long. Retry for well past it:
+        // giving up early is what leaves the login item unloaded (#134).
+        for (let i = 0; i < BOOTSTRAP_TRIES; i++) {
           if (exec("launchctl", ["bootstrap", domain, plan.path]).status === 0) return true; // RunAtLoad starts it
-          await pause(300); // bootout finishes asynchronously
+          await pause(500);
         }
         return false;
       },
