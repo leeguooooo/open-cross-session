@@ -16,8 +16,28 @@ const realExec: ServiceExec = (cmd, args) => {
 export interface PollerService {
   /** The pid the service manager runs the poller as; null when it does not run it. */
   pid(): number | null;
-  /** (Re)load the login item so the manager starts the poller from it. Call only with no poller running. */
-  start(): Promise<boolean>;
+  /**
+   * Have the manager (re)start the poller from the login item. A job that is loaded with the current program
+   * arguments is restarted in place (`kickstart -k`): one atomic launchd call, so a caller that dies halfway
+   * never leaves the login item unloaded (#134). Only a job loaded with other arguments is unloaded and reloaded.
+   * The manager stops the poller it runs itself; stop any other poller first (one poller per OCS_HOME).
+   */
+  start(reload?: boolean): Promise<boolean>;
+  /** Whether the login item is loaded at all (false: it will not start the poller until reloaded). */
+  loaded?(): boolean;
+}
+
+/** The program arguments a plist starts, unescaped. */
+export function plistArguments(content: string): string[] {
+  const block = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(content)?.[1] ?? "";
+  return [...block.matchAll(/<string>([\s\S]*?)<\/string>/g)].map((m) => m[1]!
+    .replace(/&quot;/g, "\"").replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&"));
+}
+
+/** The `arguments = { … }` block of `launchctl print`. */
+function printedArguments(print: string): string[] | null {
+  const block = /^\targuments = \{\n([\s\S]*?)^\t\}$/m.exec(print)?.[1];
+  return block === undefined ? null : block.split("\n").map((l) => l.trim()).filter((l) => l !== "");
 }
 
 export const LARK_SERVICE_LABEL = "com.leeguooooo.ocs.lark";
@@ -35,9 +55,17 @@ export function pollerService(plan: AutostartPlan, platform: NodeJS.Platform, ui
         const m = /^\tpid = (\d+)$/m.exec(r.stdout);
         return m === null ? null : Number(m[1]);
       },
-      start: async () => {
-        // bootout first: a job loaded earlier keeps the program arguments it was loaded with.
-        exec("launchctl", ["bootout", target]);
+      loaded: () => exec("launchctl", ["print", target]).status === 0,
+      start: async (reload = false) => {
+        const print = exec("launchctl", ["print", target]);
+        if (print.status === 0) {
+          const want = plistArguments(plan.content);
+          const have = printedArguments(print.stdout);
+          const same = have !== null && have.length === want.length && have.every((a, i) => a === want[i]);
+          if (same && !reload && exec("launchctl", ["kickstart", "-k", target]).status === 0) return true;
+          // Loaded with other arguments (another ocs install): a loaded job keeps the arguments it was loaded with.
+          exec("launchctl", ["bootout", target]);
+        }
         for (let i = 0; i < 10; i++) {
           if (exec("launchctl", ["bootstrap", domain, plan.path]).status === 0) return true; // RunAtLoad starts it
           await pause(300); // bootout finishes asynchronously
@@ -54,6 +82,7 @@ export function pollerService(plan: AutostartPlan, platform: NodeJS.Platform, ui
         const n = Number(r.stdout.trim());
         return r.status === 0 && Number.isInteger(n) && n > 0 ? n : null;
       },
+      loaded: () => exec("systemctl", ["--user", "is-enabled", unit]).status === 0,
       start: async () => {
         exec("systemctl", ["--user", "daemon-reload"]);
         return exec("systemctl", ["--user", "restart", unit]).status === 0;
