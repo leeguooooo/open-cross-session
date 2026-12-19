@@ -14,7 +14,6 @@ import { claudeShortId, ownerShortId } from "./names.ts";
 import { selfNameOwner } from "./roster.ts";
 import { acquireLock } from "./store.ts";
 import { installLarkHook, larkHookCommand, larkHookTargets, uninstallLarkHook } from "./lark-hooks.ts";
-import { plistArguments } from "./lark-service.ts";
 import { autostartPlan, autostartState, disableAutostart, enableAutostart, type AutostartPlan, type AutostartService } from "./lan-autostart.ts";
 import { homedir } from "node:os";
 import { pollerService, type PollerService } from "./lark-service.ts";
@@ -348,37 +347,48 @@ async function reportPoller(L: ReturnType<typeof larkMessages>, env: NodeJS.Proc
 
 /** Start the detached poller unless one is running; returns its pid (null = not confirmed). */
 /** The login service that should own the poller: only when the lark login item is on for this OCS_HOME. */
-function loginService(env: NodeJS.ProcessEnv): { service: PollerService; rewritten: boolean } | null {
+function loginService(env: NodeJS.ProcessEnv): { service: PollerService; plan: AutostartPlan & { kind: "file" } } | null {
   if (env.OCS_LARK_SERVICE === "off" || typeof process.getuid !== "function") return null;
   const plan = larkAutostartPlan(env);
-  if (plan === null) return null;
+  if (plan === null || plan.kind !== "file") return null;
   let state = autostartState(plan);
-  let rewritten = false;
-  // Written by an older ocs for this same install (same program arguments): bring it up to date, so the login item
-  // gets restart-on-crash (#134). One for another install stays as it is (status says "stale").
-  if (state === "stale" && plan.kind === "file" && sameProgram(plan)) {
+  // Written by an older ocs with exactly these settings (same program, OCS_HOME and log) but without
+  // restart-on-crash: bring it up to date (#134). Anything else (another install or home) stays "stale".
+  if (state === "stale" && isLegacyOf(plan)) {
     enableAutostart(plan);
     state = "on";
-    rewritten = true;
   }
   if (state !== "on") return null;
   const service = pollerService(plan, process.platform, process.getuid());
-  return service === null ? null : { service, rewritten };
+  return service === null ? null : { service, plan };
 }
 
-function sameProgram(plan: AutostartPlan & { kind: "file" }): boolean {
+/** The login item an ocs before #134 wrote for the same settings. */
+export function legacyContent(content: string): string {
+  return content
+    .replace(/<key>KeepAlive<\/key>\n  <dict>\n    <key>SuccessfulExit<\/key>\n    <false\/>\n  <\/dict>\n  <key>ThrottleInterval<\/key>\n  <integer>30<\/integer>/, "<key>KeepAlive</key>\n  <false/>")
+    .replace("Restart=on-failure\nRestartSec=30", "Restart=no");
+}
+
+function isLegacyOf(plan: AutostartPlan & { kind: "file" }): boolean {
   try {
-    const old = readFileSync(plan.path, "utf8");
-    if (plan.path.endsWith(".plist")) {
-      const a = plistArguments(old);
-      const b = plistArguments(plan.content);
-      return a.length > 0 && a.length === b.length && a.every((x, i) => x === b[i]);
-    }
-    const exec = (s: string) => /^ExecStart=(.*)$/m.exec(s)?.[1];
-    return exec(old) !== undefined && exec(old) === exec(plan.content);
+    return readFileSync(plan.path, "utf8") === legacyContent(plan.content) && legacyContent(plan.content) !== plan.content;
   } catch {
     return false;
   }
+}
+
+/**
+ * The manager keeps the login item it loaded; a rewritten file only counts once reloaded. We remember which version
+ * of the file the manager last loaded (its mtime) and reload until it is the current one.
+ */
+function loadedStampPath(env: NodeJS.ProcessEnv): string { return pollerPath(env) + ".loaded"; }
+function fileStamp(path: string): string { try { return String(statSync(path).mtimeMs); } catch { return ""; } }
+function needsReload(plan: { path: string }, env: NodeJS.ProcessEnv): boolean {
+  try { return readFileSync(loadedStampPath(env), "utf8") !== fileStamp(plan.path); } catch { return true; }
+}
+function markLoaded(plan: { path: string }, env: NodeJS.ProcessEnv): void {
+  try { writeFileSync(loadedStampPath(env), fileStamp(plan.path), { mode: 0o600 }); } catch { /* next time */ }
 }
 
 let ensureQueue: Promise<unknown> = Promise.resolve();
@@ -393,54 +403,58 @@ export function ensurePoller(interval: number, env: NodeJS.ProcessEnv, given?: P
 async function ensurePollerSerial(interval: number, env: NodeJS.ProcessEnv, given?: PollerService | null): Promise<number | null> {
   mkdirSync(larkDir(env), { recursive: true, mode: 0o700 });
   // Every party send / lark send runs this; several sessions at once raced each other's stop-and-restart and
-  // could leave nothing running (#134). One at a time; a dead holder's lock is broken by pid.
-  let unlock: () => void = () => {};
-  try { unlock = acquireLock(pollerPath(env) + ".ensure", { ...env, OCS_LOCK_TIMEOUT_MS: "40000" }); } catch { /* go on unserialised */ }
+  // could leave nothing running (#134). One at a time; a dead holder's lock is broken by pid. Without the lock we
+  // change nothing: whoever holds it is doing the work.
+  let unlock: () => void;
   try {
-    let service = given;
-    let reload = false;
-    if (service === undefined) {
+    unlock = acquireLock(pollerPath(env) + ".ensure", { ...env, OCS_LOCK_TIMEOUT_MS: "120000" });
+  } catch {
+    return readPoller(env)?.pid ?? null;
+  }
+  try {
+    let service: PollerService | null = given ?? null;
+    let plan: { path: string } | null = null;
+    if (given === undefined) {
       const login = loginService(env);
       service = login?.service ?? null;
-      reload = login?.rewritten === true;
+      plan = login?.plan ?? null;
     }
     // The login item runs the default interval; a custom one stays a plain background process.
     if (interval !== LARK_DEFAULT_INTERVAL_S) service = null;
-    // A rewritten login item only takes effect once reloaded: do it now, inside the lock.
-    if (service !== null && reload && (service.pid() !== null || readPoller(env) === null)) {
-      const before = readPoller(env)?.pid;
-      if (await service.start(true)) {
-        const deadline = Date.now() + 15_000;
-        while (Date.now() < deadline) {
-          const record = readPoller(env);
-          if (record !== null && record.pid !== before) break;
-          await new Promise((r) => setTimeout(r, 100));
-        }
-      }
-    }
-    return await ensurePollerLocked(interval, env, service);
+    const reload = service !== null && plan !== null && needsReload(plan, env);
+    const start = async (): Promise<boolean> => {
+      const ok = await service!.start(reload);
+      if (ok && reload) markLoaded(plan!, env);
+      return ok;
+    };
+    return await ensurePollerLocked(interval, env, service, reload, start);
   } finally {
     unlock();
   }
 }
 
-async function ensurePollerLocked(interval: number, env: NodeJS.ProcessEnv, service: PollerService | null): Promise<number | null> {
+async function waitForNewPoller(env: NodeJS.ProcessEnv, old: number | null, ms: number): Promise<number | null> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    const record = readPoller(env);
+    if (record !== null && record.pid !== old) return record.pid;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return null;
+}
+
+async function ensurePollerLocked(interval: number, env: NodeJS.ProcessEnv, service: PollerService | null, reload: boolean,
+  start: () => Promise<boolean>): Promise<number | null> {
   const running = readPoller(env);
   const owned = running !== null && service !== null && service.pid() === running.pid;
-  if (running !== null && running.code === codeStamp() && (service === null || owned)) return running.pid;
+  if (running !== null && running.code === codeStamp() && (service === null || owned) && !reload) return running.pid;
   if (running !== null && owned) {
-    // The manager's own poller on an older build: restart it in place. Never stop it first ourselves: if this
-    // process died between the stop and the start, nothing would bring it back.
-    if (await service!.start()) {
-      const deadline = Date.now() + 15_000;
-      while (Date.now() < deadline) {
-        const record = readPoller(env);
-        if (record !== null && record.pid !== running.pid) return record.pid;
-        await new Promise((r) => setTimeout(r, 100));
-      }
-    }
+    // The manager's own poller (older build, or its login item changed): the manager restarts it, in one step.
+    // Never stop it ourselves: a poller stopped by SIGTERM exits cleanly and the manager would not bring it back.
+    if (!(await start())) return running.pid;
+    return await waitForNewPoller(env, running.pid, 15_000) ?? running.pid;
   }
-  if (running !== null && readPoller(env)?.pid === running.pid) {
+  if (running !== null) {
     // An older build (e.g. still running after ocs upgrade) would ignore what the new one stored, and one started
     // from a shell can die with that shell while the login item exists: replace it.
     try { process.kill(running.pid, "SIGTERM"); } catch { /* already gone */ }
@@ -448,13 +462,9 @@ async function ensurePollerLocked(interval: number, env: NodeJS.ProcessEnv, serv
     while (Date.now() < until && readPoller(env) !== null) await new Promise((r) => setTimeout(r, 100));
     if (readPoller(env) !== null) return running.pid;
   }
-  if (service !== null && await service.start()) {
-    const deadline = Date.now() + 10_000;
-    while (Date.now() < deadline) {
-      const record = readPoller(env);
-      if (record !== null) return record.pid;
-      await new Promise((r) => setTimeout(r, 100));
-    }
+  if (service !== null && await start()) {
+    const pid = await waitForNewPoller(env, null, 10_000);
+    if (pid !== null) return pid;
   }
   mkdirSync(larkDir(env), { recursive: true, mode: 0o700 });
   const log = openSync(pollerLogPath(env), "a", 0o600);

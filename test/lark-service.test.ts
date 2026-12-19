@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { plistArguments, pollerService, type ServiceExec } from "../src/lark-service.ts";
 import { autostartPlan } from "../src/lan-autostart.ts";
-import { codeStamp, ensurePoller } from "../src/lark-cli.ts";
+import { codeStamp, ensurePoller, legacyContent } from "../src/lark-cli.ts";
 import { larkDir, pollerPath } from "../src/lark.ts";
 import { autoCleanupTempDirs, tempDir } from "./tmp";
 
@@ -121,6 +121,26 @@ test("the manager's own poller on an older build is restarted by the manager, ne
   };
   expect(await ensurePoller(20, env, service)).toBe(managed);
   expect(managed).not.toBe(old);
+});
+
+test("a manager restart that fails leaves the manager's poller alone (no SIGTERM: a clean exit is not restarted)", async () => {
+  const old = sleeper();
+  const env = homeWithPoller(old, "old-build");
+  expect(await ensurePoller(20, env, { pid: () => old, start: async () => false })).toBe(old);
+  expect(alive(old)).toBe(true);
+});
+
+test("only a login item written by an older ocs with the same settings is migrated", () => {
+  const legacy = legacyContent(realPlan.content);
+  expect(legacy).not.toBe(realPlan.content);
+  expect(legacy).toContain("<key>KeepAlive</key>\n  <false/>\n  <key>ProcessType</key>");
+  // Another OCS_HOME (environment block) or program: not the legacy form of this plan.
+  const other = autostartPlan("darwin", ["/Users/x/.local/bin/ocs"], { OCS_HOME: "/elsewhere" }, "/Users/x", {
+    label: "com.leeguooooo.ocs.lark", args: ["lark", "serve"], unit: "ocs-lark.service", description: "d", windows: null, restartOnFailure: true,
+  }) as { content: string };
+  expect(legacyContent(other.content)).not.toBe(legacy);
+  const unit = autostartPlan("linux", ["/b/ocs"], {}, "/h", { label: "l", args: ["lark", "serve"], unit: "u", description: "d", windows: null, restartOnFailure: true }) as { content: string };
+  expect(legacyContent(unit.content)).toContain("Restart=no\n");
 });
 
 test("concurrent ensurePoller calls take turns: one restart, not one per caller (#134)", async () => {
