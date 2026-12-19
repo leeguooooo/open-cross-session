@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ocs lark`: the poller no longer stays down after a restart (#134). Several sessions sending at once used to race each other's stop-and-restart, and one could unload the launchd login item and never load it back, so asks and `--keep` groups went unanswered for hours. Restarts now take turns, a running login item is restarted in place (`launchctl kickstart -k`) instead of being unloaded, the login item restarts a crashed poller, and `ocs lark status` warns when the login item is not loaded. Existing login items are updated on the next `ocs lark` command.
+
 - `ocs spawn <dir> -- <task>` (#131): hand a task to a new Claude Code (`--host codex`: Codex) session in another folder, opened in a visible terminal: a Rex pane when Rex runs, else the current tmux, a Terminal/iTerm window, else headless (`--via wt` for Windows Terminal). The task asks the new session to `ocs dm` you at each milestone, and you get at most two notices (last reply + screen tail): one if it needs a person (a startup prompt such as "trust this folder", which only the user answers, or a permission prompt) and one when it finishes or exits. Terminals only run `ocs _spawn-run <job>`; the task text never goes through a shell, AppleScript or cmd.exe, and a job runs once. See docs/spawn.md.
 - `ocs peek <session>`: the last turns of a local session's own record (inputs, replies, tool calls) and whether it waits for a person, without waking it.
 - `ocs who` shows Claude sessions waiting on a permission prompt as `waiting (needs a person)`, and spawned sessions that have not started their conversation. `ocs doctor` says whether Rex is installed.

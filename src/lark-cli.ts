@@ -14,6 +14,7 @@ import { claudeShortId, ownerShortId } from "./names.ts";
 import { selfNameOwner } from "./roster.ts";
 import { acquireLock } from "./store.ts";
 import { installLarkHook, larkHookCommand, larkHookTargets, uninstallLarkHook } from "./lark-hooks.ts";
+import { plistArguments } from "./lark-service.ts";
 import { autostartPlan, autostartState, disableAutostart, enableAutostart, type AutostartPlan, type AutostartService } from "./lan-autostart.ts";
 import { homedir } from "node:os";
 import { pollerService, type PollerService } from "./lark-service.ts";
@@ -275,6 +276,8 @@ async function status(json: boolean, L: ReturnType<typeof larkMessages>, P: Retu
   console.log(poller === null ? L.pollerOff : L.pollerUp(poller.pid) + (poller.lastError ? " — " + poller.lastError : ""));
   const kept = p.members.some((m) => m.keep === true);
   if (autostart !== null && (autostart !== "off" || kept)) console.log(L.statusAutostart(autostart, kept));
+  // The login item exists but the manager has it unloaded: it will not start the poller, not even at login (#134).
+  if (autostart === "on" && plan !== null && typeof process.getuid === "function" && pollerService(plan, process.platform, process.getuid())?.loaded?.() === false) console.log(L.statusNotLoaded);
   console.log(live.length === 0 ? L.none : "ocs lark: " + live.length + " watched message(s)");
   for (const w of live) console.log(watchLine(w));
   for (const m of p.members) console.log(memberLine(m, sendCount(p, m), P));
@@ -296,6 +299,7 @@ export function larkAutostartPlan(env: NodeJS.ProcessEnv, platform: NodeJS.Platf
     description: "ocs lark poller (open-cross-session)",
     windows: null,
     log: pollerLogPath(env),
+    restartOnFailure: true,
   };
   return autostartPlan(platform, selfCommand(), env, home, service);
 }
@@ -344,19 +348,99 @@ async function reportPoller(L: ReturnType<typeof larkMessages>, env: NodeJS.Proc
 
 /** Start the detached poller unless one is running; returns its pid (null = not confirmed). */
 /** The login service that should own the poller: only when the lark login item is on for this OCS_HOME. */
-function loginService(env: NodeJS.ProcessEnv): PollerService | null {
+function loginService(env: NodeJS.ProcessEnv): { service: PollerService; rewritten: boolean } | null {
   if (env.OCS_LARK_SERVICE === "off" || typeof process.getuid !== "function") return null;
   const plan = larkAutostartPlan(env);
-  if (plan === null || autostartState(plan) !== "on") return null;
-  return pollerService(plan, process.platform, process.getuid());
+  if (plan === null) return null;
+  let state = autostartState(plan);
+  let rewritten = false;
+  // Written by an older ocs for this same install (same program arguments): bring it up to date, so the login item
+  // gets restart-on-crash (#134). One for another install stays as it is (status says "stale").
+  if (state === "stale" && plan.kind === "file" && sameProgram(plan)) {
+    enableAutostart(plan);
+    state = "on";
+    rewritten = true;
+  }
+  if (state !== "on") return null;
+  const service = pollerService(plan, process.platform, process.getuid());
+  return service === null ? null : { service, rewritten };
 }
 
-export async function ensurePoller(interval: number, env: NodeJS.ProcessEnv, service: PollerService | null = loginService(env)): Promise<number | null> {
-  // The login item runs the default interval; a custom one stays a plain background process.
-  if (interval !== LARK_DEFAULT_INTERVAL_S) service = null;
+function sameProgram(plan: AutostartPlan & { kind: "file" }): boolean {
+  try {
+    const old = readFileSync(plan.path, "utf8");
+    if (plan.path.endsWith(".plist")) {
+      const a = plistArguments(old);
+      const b = plistArguments(plan.content);
+      return a.length > 0 && a.length === b.length && a.every((x, i) => x === b[i]);
+    }
+    const exec = (s: string) => /^ExecStart=(.*)$/m.exec(s)?.[1];
+    return exec(old) !== undefined && exec(old) === exec(plan.content);
+  } catch {
+    return false;
+  }
+}
+
+let ensureQueue: Promise<unknown> = Promise.resolve();
+
+export function ensurePoller(interval: number, env: NodeJS.ProcessEnv, given?: PollerService | null): Promise<number | null> {
+  // In one process the calls queue up here (the file lock below is per process and would spin on itself).
+  const run = ensureQueue.then(() => ensurePollerSerial(interval, env, given));
+  ensureQueue = run.catch(() => {});
+  return run;
+}
+
+async function ensurePollerSerial(interval: number, env: NodeJS.ProcessEnv, given?: PollerService | null): Promise<number | null> {
+  mkdirSync(larkDir(env), { recursive: true, mode: 0o700 });
+  // Every party send / lark send runs this; several sessions at once raced each other's stop-and-restart and
+  // could leave nothing running (#134). One at a time; a dead holder's lock is broken by pid.
+  let unlock: () => void = () => {};
+  try { unlock = acquireLock(pollerPath(env) + ".ensure", { ...env, OCS_LOCK_TIMEOUT_MS: "40000" }); } catch { /* go on unserialised */ }
+  try {
+    let service = given;
+    let reload = false;
+    if (service === undefined) {
+      const login = loginService(env);
+      service = login?.service ?? null;
+      reload = login?.rewritten === true;
+    }
+    // The login item runs the default interval; a custom one stays a plain background process.
+    if (interval !== LARK_DEFAULT_INTERVAL_S) service = null;
+    // A rewritten login item only takes effect once reloaded: do it now, inside the lock.
+    if (service !== null && reload && (service.pid() !== null || readPoller(env) === null)) {
+      const before = readPoller(env)?.pid;
+      if (await service.start(true)) {
+        const deadline = Date.now() + 15_000;
+        while (Date.now() < deadline) {
+          const record = readPoller(env);
+          if (record !== null && record.pid !== before) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+    }
+    return await ensurePollerLocked(interval, env, service);
+  } finally {
+    unlock();
+  }
+}
+
+async function ensurePollerLocked(interval: number, env: NodeJS.ProcessEnv, service: PollerService | null): Promise<number | null> {
   const running = readPoller(env);
-  if (running !== null && running.code === codeStamp() && (service === null || service.pid() === running.pid)) return running.pid;
-  if (running !== null) {
+  const owned = running !== null && service !== null && service.pid() === running.pid;
+  if (running !== null && running.code === codeStamp() && (service === null || owned)) return running.pid;
+  if (running !== null && owned) {
+    // The manager's own poller on an older build: restart it in place. Never stop it first ourselves: if this
+    // process died between the stop and the start, nothing would bring it back.
+    if (await service!.start()) {
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        const record = readPoller(env);
+        if (record !== null && record.pid !== running.pid) return record.pid;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+  }
+  if (running !== null && readPoller(env)?.pid === running.pid) {
     // An older build (e.g. still running after ocs upgrade) would ignore what the new one stored, and one started
     // from a shell can die with that shell while the login item exists: replace it.
     try { process.kill(running.pid, "SIGTERM"); } catch { /* already gone */ }

@@ -32,6 +32,8 @@ export interface AutostartService {
   windows: { value: string; args: readonly string[] } | null;
   /** macOS：stdout/stderr 追加到这个文件（launchd 默认丢弃）。 */
   log?: string;
+  /** 崩溃（非 0 退出、被信号杀）时由服务管理器拉起；正常退出（空闲退出、ocs lark stop）不拉。 */
+  restartOnFailure?: boolean;
 }
 
 export const LAN_SERVICE: AutostartService = {
@@ -85,7 +87,7 @@ ${args.map((arg) => `    <string>${xmlEscape(arg)}</string>`).join("\n")}
 ${envBlock}${service.log === undefined ? "" : `  <key>StandardOutPath</key>\n  <string>${xmlEscape(service.log)}</string>\n  <key>StandardErrorPath</key>\n  <string>${xmlEscape(service.log)}</string>\n`}  <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
-  <false/>
+${service.restartOnFailure === true ? "  <dict>\n    <key>SuccessfulExit</key>\n    <false/>\n  </dict>\n  <key>ThrottleInterval</key>\n  <integer>30</integer>" : "  <false/>"}
   <key>ProcessType</key>
   <string>Background</string>
 </dict>
@@ -112,7 +114,7 @@ Description=${service.description}
 
 [Service]
 ExecStart=${[...selfCommand, ...service.args].map(quoteSystemd).join(" ")}
-${envLine}Restart=no
+${envLine}Restart=${service.restartOnFailure === true ? "on-failure\nRestartSec=30" : "no"}
 
 [Install]
 WantedBy=default.target

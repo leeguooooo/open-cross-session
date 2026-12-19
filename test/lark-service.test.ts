@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { pollerService, type ServiceExec } from "../src/lark-service.ts";
+import { plistArguments, pollerService, type ServiceExec } from "../src/lark-service.ts";
+import { autostartPlan } from "../src/lan-autostart.ts";
 import { codeStamp, ensurePoller } from "../src/lark-cli.ts";
 import { larkDir, pollerPath } from "../src/lark.ts";
 import { autoCleanupTempDirs, tempDir } from "./tmp";
@@ -21,17 +22,47 @@ test("launchd: the job's own pid only, not a nested one; none when not loaded or
   expect(svc(113, "").pid()).toBeNull();
 });
 
-test("launchd: start unloads first, then bootstraps the plist (retrying while bootout settles)", async () => {
+const realPlan = autostartPlan("darwin", ["/Users/x/.local/bin/ocs"], {}, "/Users/x", {
+  label: "com.leeguooooo.ocs.lark", args: ["lark", "serve"], unit: "ocs-lark.service", description: "d", windows: null, restartOnFailure: true,
+}) as { kind: "file"; path: string; content: string };
+const printed = (args: string[]) => "gui/501/com.leeguooooo.ocs.lark = {\n\tstate = running\n\n\tprogram = " + args[0] +
+  "\n\targuments = {\n" + args.map((a) => "\t\t" + a + "\n").join("") + "\t}\n\n\tpid = 4242\n}\n";
+
+test("launchd: a loaded job with the same program is restarted in place, never unloaded (#134)", async () => {
   const calls: string[] = [];
-  let tries = 0;
   const exec: ServiceExec = (cmd, args) => {
     calls.push([cmd, ...args].join(" "));
-    if (args[0] === "bootstrap") return { status: ++tries < 3 ? 5 : 0, stdout: "" };
-    return { status: 0, stdout: "" };
+    return { status: 0, stdout: args[0] === "print" ? printed(["/Users/x/.local/bin/ocs", "lark", "serve"]) : "" };
   };
-  expect(await pollerService(plistPlan, "darwin", 501, exec, async () => {})!.start()).toBe(true);
-  expect(calls[0]).toBe("launchctl bootout gui/501/com.leeguooooo.ocs.lark");
-  expect(calls.slice(1)).toEqual(Array(3).fill("launchctl bootstrap gui/501 " + plistPlan.path));
+  expect(await pollerService(realPlan, "darwin", 501, exec, async () => {})!.start()).toBe(true);
+  expect(calls).toEqual(["launchctl print gui/501/com.leeguooooo.ocs.lark", "launchctl kickstart -k gui/501/com.leeguooooo.ocs.lark"]);
+  expect(calls.some((c) => c.includes("bootout"))).toBe(false);
+});
+
+test("launchd: not loaded → bootstrap; loaded with other arguments (or a reload) → unload, then bootstrap", async () => {
+  for (const [print, reload, wantBootout] of [[null, false, false], [["/opt/old/ocs", "lark", "serve"], false, true], [["/Users/x/.local/bin/ocs", "lark", "serve"], true, true]] as const) {
+    const calls: string[] = [];
+    let tries = 0;
+    const exec: ServiceExec = (cmd, args) => {
+      calls.push([cmd, ...args].join(" "));
+      if (args[0] === "print") return print === null ? { status: 113, stdout: "" } : { status: 0, stdout: printed([...print]) };
+      if (args[0] === "bootstrap") return { status: ++tries < 3 ? 5 : 0, stdout: "" };
+      return { status: 0, stdout: "" };
+    };
+    expect(await pollerService(realPlan, "darwin", 501, exec, async () => {})!.start(reload)).toBe(true);
+    expect(calls.includes("launchctl bootout gui/501/com.leeguooooo.ocs.lark")).toBe(wantBootout);
+    expect(calls.some((c) => c.includes("kickstart"))).toBe(false);
+    expect(calls.filter((c) => c.includes("bootstrap"))).toEqual(Array(3).fill("launchctl bootstrap gui/501 " + realPlan.path));
+  }
+});
+
+test("the lark login item restarts a crashed poller but not one that exited on its own", () => {
+  expect(realPlan.content).toContain("<key>KeepAlive</key>\n  <dict>\n    <key>SuccessfulExit</key>\n    <false/>");
+  expect(plistArguments(realPlan.content)).toEqual(["/Users/x/.local/bin/ocs", "lark", "serve"]);
+  const lan = autostartPlan("darwin", ["/b/ocs"], {}, "/Users/x") as { content: string };
+  expect(lan.content).toContain("<key>KeepAlive</key>\n  <false/>");
+  const unit = autostartPlan("linux", ["/b/ocs"], {}, "/h", { label: "l", args: ["lark", "serve"], unit: "u", description: "d", windows: null, restartOnFailure: true }) as { content: string };
+  expect(unit.content).toContain("Restart=on-failure");
 });
 
 test("systemd: MainPID 0 is not running; start restarts the unit", async () => {
@@ -72,6 +103,45 @@ test("a poller started from a shell is handed to the login service: stopped, the
   let restarted = false;
   expect(await ensurePoller(20, env, { pid: () => managed, start: async () => { restarted = true; return true; } })).toBe(managed);
   expect(restarted).toBe(false);
+});
+
+test("the manager's own poller on an older build is restarted by the manager, never stopped by us first (#134)", async () => {
+  const old = sleeper();
+  const env = homeWithPoller(old, "old-build");
+  let managed = old;
+  const service = {
+    pid: () => managed,
+    start: async () => {
+      expect(alive(old)).toBe(true); // we did not stop it: the manager restarts it in one step
+      process.kill(old, "SIGKILL");
+      managed = sleeper();
+      writeFileSync(pollerPath(env), JSON.stringify({ pid: managed, interval: 20, started: Date.now(), code: codeStamp() }));
+      return true;
+    },
+  };
+  expect(await ensurePoller(20, env, service)).toBe(managed);
+  expect(managed).not.toBe(old);
+});
+
+test("concurrent ensurePoller calls take turns: one restart, not one per caller (#134)", async () => {
+  const old = sleeper();
+  const env = homeWithPoller(old, "old-build");
+  let managed = old;
+  let starts = 0;
+  const service = {
+    pid: () => managed,
+    start: async () => {
+      starts++;
+      await new Promise((r) => setTimeout(r, 200));
+      try { process.kill(managed, "SIGKILL"); } catch { /* gone */ }
+      managed = sleeper();
+      writeFileSync(pollerPath(env), JSON.stringify({ pid: managed, interval: 20, started: Date.now(), code: codeStamp() }));
+      return true;
+    },
+  };
+  const pids = await Promise.all([ensurePoller(20, env, service), ensurePoller(20, env, service), ensurePoller(20, env, service)]);
+  expect(starts).toBe(1);
+  expect(new Set(pids)).toEqual(new Set([managed]));
 });
 
 test("no login item, or a custom interval: a running poller of the same code is left as it is", async () => {
