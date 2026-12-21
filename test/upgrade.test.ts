@@ -155,6 +155,7 @@ describe("checkUpgrade（本地假 GitHub）", () => {
       for (const [env, want] of [
         [{ GH_TOKEN: "gh-tok", GITHUB_TOKEN: "other" }, "Bearer gh-tok"],
         [{ GH_TOKEN: " ", GITHUB_TOKEN: "gha-tok" }, "Bearer gha-tok"],
+        [{ GH_TOKEN: "bad\ntoken", GITHUB_TOKEN: "gha-tok" }, "Bearer gha-tok"],
         [{}, null],
       ] as const) {
         seen.length = 0;
@@ -167,12 +168,13 @@ describe("checkUpgrade（本地假 GitHub）", () => {
         expect(await checkUpgrade(OCS_VERSION, { GH_TOKEN: "stale" })).toMatchObject({ status: "behind" });
         expect(seen.map((r) => r.auth)).toEqual(["Bearer stale", null]);
       }
-      // A custom endpoint never receives the token.
-      const gh = fakeGithub({ tag: `v${OCS_VERSION}` });
-      seen.length = 0;
+      // A custom endpoint never receives the token, even one on api.github.com.
       replies = [];
-      await checkUpgrade(OCS_VERSION, { GH_TOKEN: "secret", [OCS_UPGRADE_LATEST_URL_ENV]: gh.url });
-      expect(seen).toEqual([{ url: gh.url, auth: null }]);
+      for (const url of ["http://127.0.0.1:1/latest", "https://api.github.com/repos/someone/other/releases/latest"]) {
+        seen.length = 0;
+        await checkUpgrade(OCS_VERSION, { GH_TOKEN: "secret", [OCS_UPGRADE_LATEST_URL_ENV]: url });
+        expect(seen).toEqual([{ url, auth: null }]);
+      }
     } finally {
       globalThis.fetch = realFetch;
     }

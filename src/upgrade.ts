@@ -31,7 +31,6 @@ export const OCS_UPGRADE_INSTALLER_ENV = "OCS_UPGRADE_INSTALLER";
 export const OCS_UPGRADE_CHECK_ENV = "OCS_UPGRADE_CHECK";
 
 const LATEST_TIMEOUT_MS = 3000;
-const GITHUB_API_ORIGIN = "https://api.github.com";
 
 export type Version = readonly [number, number, number];
 
@@ -70,7 +69,8 @@ function fallbackReleaseUrl(env: NodeJS.ProcessEnv): string | null {
 function githubToken(env: NodeJS.ProcessEnv): string | null {
   for (const name of ["GH_TOKEN", "GITHUB_TOKEN"]) {
     const value = env[name]?.trim();
-    if (value) return value;
+    // Skip a value that is not a header-safe token so no error message can echo it.
+    if (value && /^[\x21-\x7e]+$/.test(value)) return value;
   }
   return null;
 }
@@ -112,14 +112,14 @@ export async function fetchLatestVersion(
   env: NodeJS.ProcessEnv = process.env,
   timeoutMs = LATEST_TIMEOUT_MS,
 ): Promise<{ tag: string } | { error: string }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let controller = new AbortController();
+  let timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const url = latestReleaseUrl(env);
     // GitHub API 无 UA 会 403。
     const headers = { "user-agent": "ocs-upgrade", accept: "application/vnd.github+json" };
     // The token only goes to the real GitHub API, never to an overridden endpoint.
-    const token = new URL(url).origin === GITHUB_API_ORIGIN ? githubToken(env) : null;
+    const token = url === OCS_LATEST_RELEASE_URL ? githubToken(env) : null;
     let response = await fetch(url, {
       signal: controller.signal,
       headers: token === null ? headers : { ...headers, authorization: `Bearer ${token}` },
@@ -127,6 +127,10 @@ export async function fetchLatestVersion(
     // A stale or under-scoped token must not break the check: retry once anonymously.
     if (token !== null && (response.status === 401 || response.status === 403)) {
       await response.body?.cancel();
+      // The anonymous retry gets its own full timeout.
+      clearTimeout(timer);
+      controller = new AbortController();
+      timer = setTimeout(() => controller.abort(), timeoutMs);
       response = await fetch(url, { signal: controller.signal, headers });
     }
     if (!response.ok) {
