@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.43
+
 - `ocs lark`: the reaction put on a Lark message once its agent has it can be changed (#138). `ocs lark config reaction Get` sets it for everything (`ocs lark config reaction` shows it, `… default` goes back to "Typing"), and `ocs lark party new` / `join --reaction <emoji_type>` sets one for a single group. It must be a Lark emoji_type (case matters; a near miss suggests the right spelling) and not one that already answers a `party send --ask` (THUMBSUP, OK, DONE, CheckMark, ThumbsDown, No, CrossMark, OneSecond). The poller picks a new setting up on its next round, and hand-off reactions in use are never read as the user's answer. The default is unchanged.
 - `ocs lark party send` to an external group (#139): with lark-cli-ext 0.2.0 or later, `@name` becomes a real mention and `--reply-to` stays a reply. The output lists only what lark-cli-ext confirms and says which mentions or reply target it did not confirm. With an older lark-cli-ext, mentions go out as plain `@name` text instead of raw `<at>` tags, and the output says nobody was notified and that the message is not threaded. It no longer prints "mentioned" for mentions that did not happen. A lark-cli-ext timeout or crash is now an unknown outcome (exit 3, never resent), not a failure.
 
