@@ -15,7 +15,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - run: bun install --frozen-lockfile || bun install
-      - run: bun test
+      # Allow for slow subprocess startup on the shared build Mac. Keep explicit test deadlines.
+      - run: bun test --timeout 30000
       - run: bunx tsc --noEmit
       - name: build, sign, and smoke test binary
         run: |

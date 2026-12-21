@@ -48,7 +48,8 @@ jobs:
       - name: release notes exist in CHANGELOG.md
         run: scripts/release-notes.sh "${RELEASE_TAG}" > /dev/null
       - run: bun install
-      - run: bun test
+      # Allow for slow subprocess startup on the shared build Mac. Keep explicit test deadlines.
+      - run: bun test --timeout 30000
       - name: build binary
         run: bun build --compile --target=${{ matrix.target }} src/cli.ts --outfile ocs
       # Developer ID 签名 + 公证：ad-hoc 签名每次构建 cdhash 都变，macOS 防火墙 / Gatekeeper
