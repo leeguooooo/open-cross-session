@@ -1,4 +1,5 @@
 // Durable headless runs. The caller never retries an ambiguous launch.
+import { controls, openView, rexPath, watchRun } from "./attend.ts";
 import { Database } from "bun:sqlite";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -72,17 +73,28 @@ async function worker(db: Database, r: Run) {
     "PI_SESSION_ID",
   ])
     delete env[key];
-  const child = spawnDetached(r.host, [...args, "--", r.prompt], {
-    cwd: r.cwd,
-    env,
-    stdio: ["ignore", "pipe", "ignore"],
-  });
+  const runner = process.env.OCS_MANAGED_RUNNER;
+  const child = spawnDetached(
+    runner || r.host,
+    [...(runner ? [r.host] : []), ...args, "--", r.prompt],
+    {
+      cwd: r.cwd,
+      env,
+      stdio: ["ignore", "pipe", "ignore"],
+    },
+  );
   const pid = child.pid;
   let output = "",
     overflow = false;
   child.stdout!.on("data", (chunk: Buffer) => {
     if (output.length > 8_000_000) overflow = true;
-    else output += chunk.toString();
+    else {
+      output += chunk.toString();
+      db.query("update controls set progress=? where id=?").run(
+        output.slice(-2048),
+        r.id,
+      );
+    }
   });
   child.stdout!.setEncoding("utf8");
   const closed = new Promise<number | null>((resolve) => {
@@ -97,7 +109,17 @@ async function worker(db: Database, r: Run) {
   let attempts = 0;
   const cancelled = () =>
     !!(db.query("SELECT cancel FROM runs WHERE id=?").get(r.id) as Run).cancel;
+  let held = false;
   const signal = () => {
+    const requested =
+      (db.query("select paused from controls where id=?").get(r.id) as any)
+        ?.paused === 1 && !cancelled();
+    if (pid && held !== requested) {
+      try {
+        process.kill(-pid, requested ? "SIGSTOP" : "SIGCONT");
+        held = requested;
+      } catch {}
+    }
     if (pid && cancelled() && group(pid)) {
       try {
         process.kill(-pid, ++attempts > 12 ? "SIGKILL" : "SIGTERM");
@@ -161,6 +183,9 @@ export async function managed(cmd: string, args: string[], self: string[]) {
           "result",
           "cancel",
           "capabilities",
+          "attend",
+          "background",
+          "watch-run",
           "_managed",
         ].includes(cmd)
   )
@@ -169,6 +194,7 @@ export async function managed(cmd: string, args: string[], self: string[]) {
     console.log(
       JSON.stringify({
         version: 1,
+        rex: !!rexPath(),
         managed: process.platform !== "win32",
         hosts: hosts.map((host) => ({
           host,
@@ -182,6 +208,7 @@ export async function managed(cmd: string, args: string[], self: string[]) {
   }
   if (process.platform === "win32")
     throw Error("Managed runs require POSIX process groups");
+  if (cmd === "watch-run" && args[2]) process.env.OCS_HOME = args[2];
   const home = join(ocsHome(), "managed");
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const db = new Database(join(home, "runs.sqlite"), { create: true });
@@ -189,6 +216,7 @@ export async function managed(cmd: string, args: string[], self: string[]) {
   db.run(`CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,host TEXT,cwd TEXT,prompt TEXT,digest TEXT,
     resumed TEXT UNIQUE,session TEXT,state TEXT DEFAULT 'queued',pid INTEGER,cancel INTEGER DEFAULT 0,
     reply TEXT,code INTEGER,reason TEXT)`);
+  controls(db);
   const get = (id: string) =>
     db.query("SELECT * FROM runs WHERE id=?").get(id) as Run | null;
   try {
@@ -198,7 +226,11 @@ export async function managed(cmd: string, args: string[], self: string[]) {
       while (flags.length) {
         const key = flags.shift()!,
           v = flags.shift();
-        if (!["--host", "--run-id"].includes(key) || !v || options[key])
+        if (
+          !["--host", "--run-id", "--via"].includes(key) ||
+          !v ||
+          options[key]
+        )
           throw Error("invalid managed option");
         options[key] = v;
       }
@@ -212,6 +244,9 @@ export async function managed(cmd: string, args: string[], self: string[]) {
         !prompt.trim()
       )
         throw Error("expected <target> --run-id <id> -- <task>");
+      const via = options["--via"] ?? "headless";
+      if (!["headless", "rex", "auto"].includes(via))
+        throw Error("expected rex, auto or headless");
       const prior = cmd === "resume" ? get(target) : null;
       if (
         cmd === "resume" &&
@@ -238,6 +273,7 @@ export async function managed(cmd: string, args: string[], self: string[]) {
           prior?.session ?? null,
         );
       if (get(id)!.digest !== digest) throw Error("run id conflict");
+      db.query("insert or ignore into controls(id) values(?)").run(id);
       if (inserted.changes) {
         const sub = spawnDetached(
           self[0]!,
@@ -246,13 +282,26 @@ export async function managed(cmd: string, args: string[], self: string[]) {
         );
         sub.on("error", () => {});
         sub.unref();
+        if (via === "rex" || (via === "auto" && rexPath())) {
+          try {
+            openView(db, id, self);
+          } catch {
+            console.error("Rex unavailable. Run continues in background.");
+          }
+        }
       }
       report(get(id)!);
     } else {
       const id = args[0]!,
         r = id && get(id);
       if (!r) throw Error("unknown run");
-      if (cmd === "_managed") await worker(db, r);
+      if (cmd === "watch-run") await watchRun(db, id, args[1]);
+      else if (cmd === "attend")
+        console.log(JSON.stringify({ id, rex: openView(db, id, self) }));
+      else if (cmd === "background") {
+        db.query("update controls set viewer=null,paused=0 where id=?").run(id);
+        report(r);
+      } else if (cmd === "_managed") await worker(db, r);
       else {
         if (cmd === "cancel") {
           db.query(

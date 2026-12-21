@@ -53,3 +53,17 @@ An unexpected worker exit can leave a launch unresolved. Reconcile it manually.
 Cancellation is handled by the original supervisor, which signals its child's process
 group and checks it has gone. A process which creates a new session escapes this check.
 Do not replay uncertain launches or treat a nonzero cancellation exit as success.
+
+### Switch attendance without relaunching the host
+
+Add `--via auto` to prefer a Rex window when Rex is installed, or choose
+`--via rex` or `--via headless`. A viewer failure leaves the original job intact.
+`ocs attend <id>` opens a Rex console for that run. `ocs watch-run <id>`
+uses the current terminal instead. Enter `pause`, `continue`, `detach`, or
+`cancel <id>`. `ocs background <id>` closes the viewer and resumes a held
+process group. The same worker and working directory stay in use.
+
+This console controls the process and shows recent host output. It cannot type
+into an interactive model prompt or answer a permission request. For a native
+interactive terminal, the original `ocs spawn <dir> --via rex -- <task>`
+remains available separately.
