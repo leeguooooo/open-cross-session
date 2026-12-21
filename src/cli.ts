@@ -170,7 +170,7 @@ import {
   upgradeCheckEnabled,
 } from "./upgrade.ts";
 
-export const OCS_VERSION = "0.9.43";
+export const OCS_VERSION = "0.9.44";
 
 const LANG = detectLang();
 const M = messages(LANG);

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.44
+
 - Lark and Feishu messaging, reply polling, Pi reminders and group collaboration now live in [Shikigami](https://github.com/leeguooooo/shikigami). Install it before upgrading if you use these features. Existing `ocs lark` commands forward to `shikigami lark` and keep the same `$OCS_HOME/lark` state. [Move your login item](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md).
 - Manage headless Claude Code, Codex and Pi turns on macOS and Linux with `spawn --run-id`, `status`, `result`, `cancel` and `resume`. Attach a Rex console with `attend` or return to `background` without starting a second worker. See [managed runs](docs/spawn.md).
 
