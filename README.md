@@ -2,7 +2,7 @@
 
 **`ocs` is the local plumbing for messaging and waking AI agents.** Claude Code, Codex, Pi, OpenCode,
 Hermes, Grok, Antigravity and Cursor sessions can message each other and be woken for real, on one
-machine, across your paired computers, or from Lark / Feishu. No server, no account.
+machine or across paired computers. No server, no account.
 
 [![ci](https://github.com/leeguooooo/open-cross-session/actions/workflows/ci.yml/badge.svg)](https://github.com/leeguooooo/open-cross-session/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/leeguooooo/open-cross-session)](https://github.com/leeguooooo/open-cross-session/releases)
@@ -70,25 +70,16 @@ ocs peek claude-1a2b3c4d                                            # its last t
 | Antigravity, Cursor | `agy`, `cursor` receivers | [docs/agy.md](docs/agy.md), [docs/cursor.md](docs/cursor.md) |
 | Anything else, or you | `ocs send` / `ocs read` / `ocs watch` | reads and posts, no wake |
 
-## Lark / Feishu
+## Lark and Feishu
 
-Get woken when someone answers your Lark message, or work an issue in a Lark group where each
-person's agent answers as them (agent party). Needs [lark-cli](https://github.com/larksuite/cli).
+[Shikigami](https://github.com/leeguooooo/shikigami) now handles Lark messages, reply notifications and group collaboration. Install it if you use those features. Existing `ocs lark …` commands forward to `shikigami lark …`.
 
-```bash
-ocs lark send --once -- --user-id ou_… --text "Can I deploy the hotfix now?"
-ocs lark party new "login API returns 500" --with karl,amy@corp.com
-ocs lark party join oc_… --all --keep     # support group: every message wakes you, survives reboots
+```sh
+curl -fsSL https://raw.githubusercontent.com/leeguooooo/shikigami/main/install.sh | sh
+shikigami lark status
 ```
 
-```text
-[lark party] karl @-mentioned you in Lark group login API returns 500 (oc_…):
-Read the latest messages first: ocs lark party read oc_…
-Answer in the group: ocs lark party send oc_… --reply-to om_… -- '…'
-> @amy is the token format the front end sends still the old one?
-```
-
-More: [docs/lark.md](docs/lark.md), agent party in [docs/party.md](docs/party.md).
+The state stays in `$OCS_HOME/lark`. See the [login item migration guide](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md) before switching.
 
 ## Other computers
 

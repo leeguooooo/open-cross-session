@@ -352,28 +352,6 @@ export default function ocsPiExtension(pi) {
       if (current !== null) await heal(current);
     });
   }
-  // ocs lark (docs/lark.md): after a successful lark-cli send through the bash tool, remind the agent
-  // that it can be woken by the reply. Nothing is registered here: the agent decides, and stops itself.
-  pi.on("tool_result", async (event) => {
-    try {
-      if (event.toolName !== "bash" || event.isError === true || !Array.isArray(event.content)) return;
-      const command = String((event.input && event.input.command) || "");
-      if (!command.includes("lark-cli") || !/\\+messages-(?:send|reply)\\b/.test(command) || /--dry-run\\b/.test(command)) return;
-      const text = event.content.filter((c) => c && c.type === "text").map((c) => String(c.text)).join("\\n");
-      if (!/"ok"\\s*:\\s*true/.test(text)) return;
-      const ids = [...new Set([...text.matchAll(/"message_id"\\s*:\\s*"(om_[A-Za-z0-9]{1,128})"/g)].map((m) => m[1]))];
-      if (ids.length === 0) return;
-      const as = /"identity"\\s*:\\s*"bot"/.test(text) ? "bot" : "user";
-      const note = [
-        "You just sent Lark message " + ids.join(", ") + " (as " + as + "). Decide whether you wait for an answer:",
-        "- A question, or asking someone to confirm, decide or do something: watch it and you are woken when they reply:",
-        ...ids.map((id) => "    ocs lark watch " + id + " --as " + as + "    (add --once if one answer settles it)"),
-        "- A notification or FYI: do nothing.",
-        "Once you have what you needed, stop watching: ocs lark unwatch <id>.",
-      ].join("\\n");
-      return { content: [...event.content, { type: "text", text: note }] };
-    } catch { return; }
-  });
   pi.on("session_shutdown", async (_event, ctx) => {
     // Only the session that started the inbox may take it down.
     const current = owned(pi);

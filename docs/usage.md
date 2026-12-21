@@ -267,27 +267,27 @@ and the final answer comes back automatically. Chats you have open in the Cursor
 interactive `cursor-agent` terminal cannot be reached, because nothing in Cursor lets another process wake an open chat.
 See [receiver setup, limits and delivery semantics](./cursor.md).
 
-## Lark / Feishu (`ocs lark`)
+## Lark / Feishu (`shikigami lark`)
 
 Get woken when someone answers your Lark message, or work an issue in a Lark group where colleagues'
 agents answer as them. Needs [lark-cli](https://github.com/larksuite/cli) logged in; macOS / Linux.
 
 ```console
-$ ocs lark send --once -- --user-id ou_… --text "Can I deploy the hotfix now?"
-$ ocs lark party new "login API returns 500" --with karl,amy@corp.com
-$ ocs lark party join oc_… --all --keep        # support group: every message wakes you, survives reboots
+$ shikigami lark send --once -- --user-id ou_… --text "Can I deploy the hotfix now?"
+$ shikigami lark party new "login API returns 500" --with karl,amy@corp.com
+$ shikigami lark party join oc_… --all --keep        # support group: every message wakes you, survives reboots
 ```
 
 What the woken agent sees when Karl @-mentions you in the group:
 
 ```text
 [lark party] karl @-mentioned you in Lark group login API returns 500 (oc_…):
-Read the latest messages first: ocs lark party read oc_…
-Answer in the group: ocs lark party send oc_… --reply-to om_… -- '…'
+Read the latest messages first: shikigami lark party read oc_…
+Answer in the group: shikigami lark party send oc_… --reply-to om_… -- '…'
 > @amy is the token format the front end sends still the old one?
 ```
 
-`ocs lark status` flags a group whose session is gone. More: [docs/lark.md](./lark.md).
+`shikigami lark status` flags a group whose session is gone. More: [docs/lark.md](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md).
 
 ## Who can be woken
 
@@ -379,7 +379,7 @@ message stays in the append-only log for recovery with `ocs inbox`.
 | `ocs doctor` | Health check for Claude, Codex, Pi, skills, and the data directory; `--fix` repairs safe local setup and re-checks it |
 | `ocs skill install` | Repair/update the bundled skill for Claude Code, Codex, and Pi, plus Pi's direct-wake extension |
 | `ocs upgrade` | Fetch and install the latest GitHub Release binary (`--check` only reports) |
-| `ocs lark send \| reply \| watch \| party new \| party join \| status` | Lark/Feishu: get woken by replies to your messages, and agent party groups where colleagues and their agents work an issue together (see [Lark / Feishu](#lark--feishu-ocs-lark)) |
+| `shikigami lark send \| reply \| watch \| party new \| party join \| status` | Lark/Feishu: get woken by replies to your messages, and agent party groups where colleagues and their agents work an issue together (see [Lark / Feishu](#lark--feishu-shikigami-lark)) |
 | `ocs lan up \| pair \| who \| status \| peers \| scan \| unpair \| down` | Opt-in LAN mode: pair machines, then `ocs dm <address>@<peer>` and `ocs who --lan` (see [Cross-machine](#cross-machine)) |
 | `ocs version` | Print the version |
 

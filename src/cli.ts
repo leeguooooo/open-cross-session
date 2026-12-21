@@ -35,9 +35,9 @@ import {
 import { findCursorWorker, stopCursorWorker } from "./cursor.ts";
 import { CURSOR_WORKER_COMMAND, cursorLaunch, parseCursorOptions, runCursorWorker, startCursorWorker } from "./cursor-worker.ts";
 import { cursorMessages } from "./i18n-cursor.ts";
-import { cmdLark, LARK_SPEC } from "./lark-cli.ts";
+import { managed } from "./managed.ts";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { formatWithOptions } from "node:util";
 import { listNativeSessions, type NativeClaudeSession } from "./claude-inject.ts";
 import { enableCrossSessionInbound, readCrossSessionInbound } from "./claude-settings.ts";
@@ -220,7 +220,7 @@ const COMMAND_SPECS: Record<string, CommandSpec> = {
   agy: { value: ["cwd", "model", "timeout"], bool: ["json"], minPos: 1, maxPos: 1 },
   [AGY_WORKER_COMMAND]: { value: ["cwd", "model", "timeout"], bool: [], minPos: 0, maxPos: 0 },
   cursor: { value: ["cwd", "model", "mode", "timeout"], bool: ["json"], minPos: 1, maxPos: 1 },
-  lark: LARK_SPEC,
+
   [CURSOR_WORKER_COMMAND]: { value: ["cwd", "model", "mode", "timeout"], bool: [], minPos: 0, maxPos: 0 },
   lan: {
     value: ["port", "bind", "name", "addr", "label", "for"],
@@ -1987,34 +1987,6 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
 - \`cursor\` is an opt-in headless Cursor agent receiver (\`ocs cursor start --cwd <workspace>\`):
   each DM runs \`cursor-agent -p\` in a chat the receiver created for that channel and the
   answer comes back automatically. Open Cursor IDE or cursor-agent chats cannot be reached.
-- Waiting for a human's answer on Lark/Feishu: send with \`ocs lark send -- --chat-id oc_… --text "…"\`
-  (or \`--user-id ou_…\`; any \`lark-cli im +messages-send\` flags, sent as the user by default) and
-  you are woken with the reply when someone answers, also inside a thread. Answer with
-  \`ocs lark reply -- --message-id om_… --text "…"\`; \`ocs lark list\` / \`ocs lark status\` show what
-  is watched. Polled every 20 s via lark-cli, no Lark app or event subscription needed. macOS/Linux.
-  Sent one with lark-cli / lark-im directly? Decide yourself: a question or a request to confirm, decide
-  or act → \`ocs lark watch om_… --as user|bot\` (\`--once\` if one answer settles it); a notification → nothing.
-  Once you have what you needed, \`ocs lark unwatch om_…\`. Don't wait to be told.
-  Debugging an issue with colleagues in a Lark group: create it with \`ocs lark party new "<issue>" --with <names>\`
-  (not lark-cli: ocs writes how to join into the announcement and binds this session); more people:
-  \`party invite oc_… --with\`. A group set up for this issue without ocs: \`ocs lark party join oc_…\`, then
-  \`party announce oc_…\`. Someone else's group (a team chat you are already in): \`ocs lark party join oc_… --keep
-  --mention-only\` only; never announce, rename or invite there, and answer only the person who @-mentioned the user.
-  You are the user there, with no AI marker: write in the first person, never the user's name or "after <user> confirms";
-  write like a colleague typing in chat (Chinese: per stop-slop-zh). Taking on work, changing code, promising a
-  time, setting a position or agreeing to someone's plan for the user: \`party send --ask\` the plan and wait; the user's
-  👍 / 👎 on it wakes you with the answer (the group sees a "OneSecond" reaction meanwhile). Plain facts go out
-  directly. In an external group the send goes through lark-cli-ext; the output says whether the @ and the reply
-  really went through (lark-cli-ext before 0.2.0: \`@name\` is plain text and nothing is threaded). The reaction put on a message handed to you ("Typing") is set
-  with \`ocs lark config reaction <emoji_type>\`, or per group with \`party join oc_… --reaction Get\`
-  (join sets every flag anew: repeat the group's \`--to\`, \`--keep\`, \`--all\` / \`--mention-only\`). \`party send\` refuses stop-slop hits, the user's name and committing wording without \`--ask\`;
-  \`--as-is\` overrides. Woken
-  for an @-mention of the user or a reply to them: \`ocs lark party read oc_…\` first, answer with
-  \`ocs lark party send oc_… --reply-to om_… -- '<text>'\` (\`@name\` mentions a person), stay silent when it is
-  answered or not yours. After 10 sends in a row, stop and ask the user.
-  A standing support group where every message should wake you: \`ocs lark party join oc_… --all --keep\`
-  (no 7-day expiry, the poller starts at login; \`party leave\` ends it). There the loop guard counts
-  10 sends per rolling hour. \`ocs lark status\` flags a wake target that is not running.
 - Grok Build sessions started with \`grok --leader\` appear in \`ocs who\` as
   \`grok-<full-session-uuid>\`. DM, @mentions, rename and paired LAN replies use
   the same address. Grok's \`GROK_SESSION_ID\` identifies replies automatically.
@@ -2372,6 +2344,21 @@ async function main(): Promise<void> {
   // 不把 --as 静默应用到 who/doctor 等不接受它的命令。
   const leadingAs = argv[0] === "--as" ? argv.splice(0, 2) : [];
   const [command, ...rest] = argv;
+  if (command === "lark") {
+    console.error("ocs lark → shikigami lark");
+    // Hooks and login items often run without the user's shell PATH.
+    const path = [process.env.PATH, dirname(process.execPath), join(homedir(), ".local", "bin")]
+      .filter(Boolean).join(delimiter);
+    const bin = Bun.which("shikigami", { PATH: path });
+    if (!bin) fail("Install Shikigami first: https://github.com/leeguooooo/shikigami#quick-start");
+    const child = spawnSync(bin!, ["lark", ...leadingAs, ...rest], {
+      env: { ...process.env, PATH: path }, stdio: "inherit",
+    });
+    if (child.error) fail(child.error.message);
+    process.exitCode = child.status ?? 1;
+    return;
+  }
+  if (command && await managed(command, rest, selfCommand())) return;
   // channel server 的 stdout 是 Claude 的 MCP 管道：任何人读文本都不许写到那里，最先分流。
   if (command === CLAUDE_CHANNEL_COMMAND && leadingAs.length === 0) {
     await runClaudeChannelCommand();
@@ -2449,13 +2436,6 @@ async function main(): Promise<void> {
       break;
     case "cursor":
       await cmdCursor(parsed);
-      break;
-    case "lark":
-      try {
-        await cmdLark(parsed, LANG);
-      } catch (error) {
-        fail(error instanceof Error ? error.message : String(error));
-      }
       break;
     case CURSOR_WORKER_COMMAND:
       await runCursorWorker(parseCursorOptions(parsed.flags));

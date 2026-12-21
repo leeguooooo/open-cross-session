@@ -350,9 +350,9 @@ Usage:
       Optional Antigravity CLI receiver; queues tasks and reports results through OCS.
   ocs cursor start|serve|status|stop [--cwd <workspace>] [--model <model>] [--mode ask|plan] [--timeout <seconds>]
       Optional Cursor agent CLI receiver; runs each task in its own per-channel chat and reports results.
-  ocs lark send|reply [--to <address>] [--for <30m|8h|7d>] [--once] -- <lark-cli im flags> | watch <om_id> | unwatch <om_id> | list | status | stop | hook install
-  ocs lark party new <issue> [--with <names>] | join <oc_chat> [--keep] [--mention-only | --all] | read <oc_chat> | send <oc_chat> -- <text> | leave <oc_chat>
-      Send a Lark message through lark-cli and get woken when someone answers it (polled, see docs/lark.md).
+  ocs lark … → shikigami lark …
+  ocs spawn <dir> --host codex --run-id <id> -- <task>
+  ocs status|cancel|result <id>  ·  ocs capabilities  ·  ocs resume <id> --run-id <id> -- <task>
   ocs sessions | codex-sessions [--limit <n>]
       Live Claude sessions or local Codex rollout history; ocs who shows renderer-open Codex tasks.
   ocs watch <channel> [--interval-ms <n>]
@@ -813,9 +813,9 @@ const zh: Catalog = {
       可选的 Antigravity CLI 接收端；排队执行任务并通过 OCS 回传结果。
   ocs cursor start|serve|status|stop [--cwd <工作目录>] [--model <模型>] [--mode ask|plan] [--timeout <秒>]
       可选的 Cursor agent CLI 接收端；每个频道一个专属对话，执行任务并回传结果。
-  ocs lark send|reply [--to <地址>] [--for <30m|8h|7d>] [--once] -- <lark-cli im 参数> | watch <om_id> | unwatch <om_id> | list | status | stop | hook install
-  ocs lark party new <问题> [--with <名字>] | join <oc_chat> [--keep] [--mention-only | --all] | read <oc_chat> | send <oc_chat> -- <正文> | leave <oc_chat>
-      用 lark-cli 发飞书消息，有人回复时唤醒发消息的会话（轮询，见 docs/lark.md）。
+  ocs lark … → shikigami lark …
+  ocs spawn <dir> --host codex --run-id <id> -- <task>
+  ocs status|cancel|result <id>  ·  ocs capabilities  ·  ocs resume <id> --run-id <id> -- <task>
   ocs sessions | codex-sessions [--limit <n>]
       活 Claude 会话或本地 Codex rollout 历史；ocs who 才显示 renderer 已打开的 Codex task
   ocs watch <channel> [--interval-ms <n>]

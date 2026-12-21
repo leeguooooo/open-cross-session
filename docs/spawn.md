@@ -28,3 +28,42 @@
 Reads the session's own record (Claude transcript, Codex rollout, Pi session file), oldest first. Host-injected context (system reminders, environment context, AGENTS.md) and subagent turns are skipped. Addresses: Claude short id / session id / name / workspace alias (live sessions only), `codex-<8hex>` or a full thread id, `pi-<uuid>`, and ocs names. Read-only: it never wakes the session.
 
 Tests: `test/spawn.test.ts`, `test/peek.test.ts`.
+
+## Managed headless runs on macOS and Linux
+
+```sh
+ocs capabilities
+ocs spawn /absolute/worktree --host codex --run-id example-1 -- "Inspect the failing check"
+ocs status example-1
+ocs result example-1
+ocs resume example-1 --run-id example-2 -- "Report the evidence"
+ocs cancel example-2
+```
+
+Use a caller-generated unique ID per turn. The first invocation claims that ID in
+`$OCS_HOME/managed/runs.sqlite`. Identical retries return the existing record.
+Changed inputs or a second successor for the same parent are rejected. Only an ended
+managed turn with a recorded session can be resumed. Hosts use their default permission
+mode. The caller supplies an isolated worktree and account.
+
+The JSON record includes id, host, cwd, session, state, pid, residual, reply, code and
+reason. States are queued, launching, running, ended, failed, cancelled or unknown.
+An ended process with a final reply still needs application-level verification.
+An unexpected worker exit can leave a launch unresolved. Reconcile it manually.
+Cancellation is handled by the original supervisor, which signals its child's process
+group and checks it has gone. A process which creates a new session escapes this check.
+Do not replay uncertain launches or treat a nonzero cancellation exit as success.
+
+### Switch attendance without relaunching the host
+
+Add `--via auto` to prefer a Rex window when Rex is installed, or choose
+`--via rex` or `--via headless`. A viewer failure leaves the original job intact.
+`ocs attend <id>` opens a Rex console for that run. `ocs watch-run <id>`
+uses the current terminal instead. Enter `pause`, `continue`, `detach`, or
+`cancel <id>`. `ocs background <id>` closes the viewer and resumes a held
+process group. The same worker and working directory stay in use.
+
+This console controls the process and shows recent host output. It cannot type
+into an interactive model prompt or answer a permission request. For a native
+interactive terminal, the original `ocs spawn <dir> --via rex -- <task>`
+remains available separately.

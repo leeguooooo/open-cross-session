@@ -1,0 +1,46 @@
+import { expect, test } from "bun:test";
+import { isReservedOcsName } from "../src/names.ts";
+test("lark is a reserved address", () => {
+  expect(isReservedOcsName("lark")).toBe(true);
+  expect(isReservedOcsName("Lark")).toBe(true);
+});
+
+import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { tempDir, autoCleanupTempDirs } from "./tmp";
+autoCleanupTempDirs();
+test.skipIf(process.platform === "win32")(
+  "legacy lark calls keep arguments, home, stdout and exit status with a minimal PATH",
+  () => {
+    const home = tempDir("shiki-forward-");
+    const dir = join(home, ".local", "bin");
+    require("node:fs").mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "shikigami"),
+      '#!/bin/sh\nprintf "%s\\n" "$OCS_HOME" "$@"\nexit 3\n',
+      { mode: 0o700 },
+    );
+    const args = [
+      "lark",
+      "party",
+      "send",
+      "oc_demo",
+      "--",
+      "--flag $(echo example) $HOME 'text'",
+    ];
+    const child = Bun.spawnSync(
+      [process.execPath, join(import.meta.dir, "../src/cli.ts"), ...args],
+      {
+        env: {
+          HOME: home,
+          OCS_HOME: home,
+          PATH: "/usr/bin:/bin",
+          OCS_NO_UPDATE_CHECK: "1",
+        },
+      },
+    );
+    expect(child.exitCode).toBe(3);
+    expect(child.stdout.toString()).toBe([home, ...args, ""].join("\n"));
+    expect(child.stderr.toString()).toContain("shikigami lark");
+  },
+);
