@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.46
+
 - Existing Lark users can run `ocs upgrade` to install Shikigami when needed and transfer the poller and login item. The installer preserves watches, groups and cursors in place. Other users skip the companion installation. Set `OCS_MIGRATE_LARK=0` for manual migration.
 
 ## 0.9.45
