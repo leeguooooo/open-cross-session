@@ -2,9 +2,13 @@ import type { Lang } from "./i18n.ts";
 const en = {
   usage: "usage: ocs lark send|reply [--to <address>] [--for <30m|8h|7d>] [--wide] [--once] -- <lark-cli im +messages-send|+messages-reply flags>\n" +
     "       ocs lark watch <om_id> [--to <address>] [--for <dur>] [--as user|bot] [--wide] [--once] | unwatch <om_id> | list [--json]\n" +
-    "       ocs lark start|serve [--interval <seconds>] [--once] | status [--json] | stop | autostart on|off | hook [install|uninstall]\n" +
-    "       ocs lark party new <title> [--with <name|mail|ou_id>,…] [--keep] [--all] | join <oc_chat> [--to <address>] [--keep] [--mention-only | --all] | invite <oc_chat> --with <names> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] [--ask] [--as-is] -- <text>|- | read <oc_chat> [--limit <n>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
+    "       ocs lark start|serve [--interval <seconds>] [--once] | status [--json] | stop | autostart on|off | hook [install|uninstall] | config reaction [<emoji_type>|default]\n" +
+    "       ocs lark party new <title> [--with <name|mail|ou_id>,…] [--keep] [--all] [--reaction <emoji_type>] | join <oc_chat> [--to <address>] [--keep] [--mention-only | --all] [--reaction <emoji_type>] | invite <oc_chat> --with <names> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] [--ask] [--as-is] -- <text>|- | read <oc_chat> [--limit <n>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
   windows: "ocs lark is not supported on Windows yet (lark-cli is a .cmd shim there and would re-parse message text)",
+  badReaction: (v: string, like: string | null) => "not a Lark reaction emoji_type (case matters): " + v + (like !== null ? " (did you mean " + like + "?)" : "") + ". The list: https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message-reaction/emojis-introduce",
+  answerReaction: (v: string) => v + " already means an answer on a party send --ask (yes, no, or waiting for the user); pick another one, e.g. Get or OnIt",
+  reactionShow: (v: string, isDefault: boolean) => "ocs lark: hand-off reaction " + v + (isDefault ? " (default)" : "") + "; per group: ocs lark party join <oc_chat> --reaction <emoji_type>",
+  reactionSet: (v: string) => "ocs lark: hand-off reaction set to " + v + " (the running poller uses it from its next round)",
   noCli: "lark-cli not found (set OCS_LARK_CLI or install it: npm i -g @larksuite/cli)",
   noOwner: "cannot tell which agent session this is; run inside an agent session or pass --to <address>",
   badOwner: (v: string) => "--to: not an ocs address: " + v,
@@ -63,9 +67,13 @@ const en = {
 const zh: typeof en = {
   usage: "用法: ocs lark send|reply [--to <地址>] [--for <30m|8h|7d>] [--wide] [--once] -- <lark-cli im +messages-send|+messages-reply 的参数>\n" +
     "      ocs lark watch <om_id> [--to <地址>] [--for <时长>] [--as user|bot] [--wide] [--once] | unwatch <om_id> | list [--json]\n" +
-    "      ocs lark start|serve [--interval <秒>] [--once] | status [--json] | stop | autostart on|off | hook [install|uninstall]\n" +
-    "      ocs lark party new <标题> [--with <名字|邮箱|ou_id>,…] [--keep] [--all] | join <oc_chat> [--to <地址>] [--keep] [--mention-only | --all] | invite <oc_chat> --with <名字> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] [--ask] [--as-is] -- <正文>|- | read <oc_chat> [--limit <条数>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
+    "      ocs lark start|serve [--interval <秒>] [--once] | status [--json] | stop | autostart on|off | hook [install|uninstall] | config reaction [<emoji_type>|default]\n" +
+    "      ocs lark party new <标题> [--with <名字|邮箱|ou_id>,…] [--keep] [--all] [--reaction <emoji_type>] | join <oc_chat> [--to <地址>] [--keep] [--mention-only | --all] [--reaction <emoji_type>] | invite <oc_chat> --with <名字> | announce <oc_chat> | send <oc_chat> [--reply-to <om_id>] [--ask] [--as-is] -- <正文>|- | read <oc_chat> [--limit <条数>] | resume <oc_chat> | leave <oc_chat> | list [--json]",
   windows: "ocs lark 暂不支持 Windows（那里的 lark-cli 是 .cmd 包装，会重新解析消息正文）",
+  badReaction: (v, like) => "飞书没有这个表情 emoji_type（区分大小写）：" + v + (like !== null ? "（是不是 " + like + "？）" : "") + "。完整列表：https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message-reaction/emojis-introduce",
+  answerReaction: (v) => v + " 在 party send --ask 上已经表示答复（同意、拒绝或等本人定），换一个，比如 Get 或 OnIt",
+  reactionShow: (v, isDefault) => "ocs lark: 交给 agent 时加的表情是 " + v + (isDefault ? "（默认）" : "") + "；按群单独设：ocs lark party join <oc_chat> --reaction <emoji_type>",
+  reactionSet: (v) => "ocs lark: 交给 agent 时加的表情改成了 " + v + "（正在跑的轮询进程下一轮就用）",
   noCli: "找不到 lark-cli（设置 OCS_LARK_CLI，或安装：npm i -g @larksuite/cli）",
   noOwner: "认不出当前是哪个 agent 会话；请在 agent 会话里运行，或用 --to <地址> 指定",
   badOwner: (v) => "--to 不是 ocs 地址：" + v,

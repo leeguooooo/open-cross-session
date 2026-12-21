@@ -48,6 +48,12 @@ const en = {
   partyPaused: (count: number, limit: number, chat: string) => "ocs lark: not sent: your agent sent " + count + " messages to this group in a row (limit " + limit + "). Ask the user; it resumes when they speak in the group, or with: ocs lark party resume " + chat,
   partyResumed: (chat: string) => "ocs lark: loop guard reset for " + chat,
   partySent: (id: string, mentioned: string) => "ocs lark: sent " + id + (mentioned !== "" ? " (mentioned: " + mentioned + ")" : ""),
+  partySentExt: (id: string, s: { mentioned: string[]; missed: string[]; plain: boolean; unthreaded?: string }) => "ocs lark: sent " + id + " through lark-cli-ext (external group, Lark web gateway)" +
+    (s.mentioned.length > 0 ? "; mentioned: " + s.mentioned.join(", ") : "") +
+    (s.missed.length === 0 ? "" : s.plain ? "; @" + s.missed.join(", @") + " went out as plain text, nobody was notified (lark-cli-ext before 0.2.0; upgrade it)"
+      : "; lark-cli-ext did not confirm the @ of " + s.missed.join(", ") + ", they may not have been notified") +
+    (s.unthreaded !== undefined ? "; not threaded under " + s.unthreaded + ", it is a new message in the group" : ""),
+  partyReaction: (emoji: string) => "reaction " + emoji,
   partyExtFailed: (detail: string) => "ocs lark: lark-cli-ext could not send to this external chat: " + detail,
   partyExtMissing: "ocs lark: this is an external person/group and the open API refuses it. Install the external-send plugin and it goes out here automatically: curl -fsSL https://raw.githubusercontent.com/leeguooooo/lark-cli-ext/main/install.sh | sh",
   partyNone: "ocs lark: not in any Lark party group",
@@ -64,7 +70,7 @@ const en = {
     "3. In the project to debug, open Claude Code / Codex / Pi and say: join the Lark party group " + chat + " (or run: ocs lark party join " + chat + ")",
     "4. Keep that session open and the computer awake: the agent can only be woken while its session runs.",
     "## What happens then",
-    "· An @-mention of you or a reply to you wakes your agent; it puts a \"Typing\" reaction on the message, reads the latest messages and answers.",
+    "· An @-mention of you or a reply to you wakes your agent; it puts a reaction on the message (\"Typing\" unless you set another with ocs lark config reaction), reads the latest messages and answers.",
     "· Your own messages never wake your agent; bots and @all do not either.",
     "· Loop guard: your agent sends at most 10 messages in a row in a group, then waits for you; anything you say in the group resumes it.",
     "· After 7 days with nobody asking, it leaves by itself. To leave earlier: ocs lark party leave " + chat,
@@ -121,6 +127,12 @@ const zh: typeof en = {
   partyPaused: (count, limit, chat) => "ocs lark: 没有发出：你的 agent 已经在这个群里连续发了 " + count + " 条（上限 " + limit + "）。先问用户；用户在群里说话后自动恢复，或者运行：ocs lark party resume " + chat,
   partyResumed: (chat) => "ocs lark: 已重置 " + chat + " 的连发计数",
   partySent: (id, mentioned) => "ocs lark: 已发出 " + id + (mentioned !== "" ? "（@ 了：" + mentioned + "）" : ""),
+  partySentExt: (id, s) => "ocs lark: 已经由 lark-cli-ext 发出 " + id + "（外部群，走飞书网页网关）" +
+    (s.mentioned.length > 0 ? "；@ 了：" + s.mentioned.join("、") : "") +
+    (s.missed.length === 0 ? "" : s.plain ? "；@" + s.missed.join("、@") + " 是纯文字，没有通知到人（lark-cli-ext 低于 0.2.0，升级一下）"
+      : "；lark-cli-ext 没确认 @ 到 " + s.missed.join("、") + "，可能没通知到") +
+    (s.unthreaded !== undefined ? "；没挂成 " + s.unthreaded + " 的回复，是群里的一条新消息" : ""),
+  partyReaction: (emoji) => "表情 " + emoji,
   partyExtFailed: (detail) => "ocs lark: lark-cli-ext 发不出去（外部会话）：" + detail,
   partyExtMissing: "ocs lark: 这是外部的人/群，开放接口不允许。装上外部发送插件就会自动从这里发出去：curl -fsSL https://raw.githubusercontent.com/leeguooooo/lark-cli-ext/main/install.sh | sh",
   partyNone: "ocs lark: 没有加入任何飞书 party 群",
@@ -138,7 +150,7 @@ const zh: typeof en = {
     "4. 在要联调的项目目录里打开 Claude Code、Codex 或 Pi，对它说「加入飞书联调群 " + chat + "」。也可以直接运行 ocs lark party join " + chat,
     "5. 会话保持开着，电脑别休眠。会话关了，agent 就叫不醒。",
     "## 接入以后",
-    "· 有人 @你 或回复你的消息，ocs 会在那条消息上加一个「Typing」表情，再叫醒你的 agent。",
+    "· 有人 @你 或回复你的消息，ocs 会在那条消息上加一个表情（默认「Typing」，可以用 ocs lark config reaction 换），再叫醒你的 agent。",
     "· 你自己发的消息、机器人消息和 @所有人 都不会叫醒它。",
     "· agent 在一个群里连发 10 条后会停下来，等你在群里说一句话再继续。",
     "· 7 天没人找它，它会自动退出这个群。想提前退出就运行 ocs lark party leave " + chat,

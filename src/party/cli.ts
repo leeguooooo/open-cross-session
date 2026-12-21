@@ -15,7 +15,7 @@ import {
 } from "../lark.ts";
 import { partyMessages, type PartyMessages } from "./i18n.ts";
 import {
-  ASK_PENDING, LOOP_LIMIT, unmarkDroppedAsk, beginSend, commitmentHits, selfNameHits, endSend, joinParty, leaveParty, party, partyGroupName, partyTitle, resumeParty, sendCount, withMentions,
+  ASK_PENDING, LOOP_LIMIT, reactionProblem, unmarkDroppedAsk, beginSend, commitmentHits, selfNameHits, endSend, joinParty, leaveParty, party, partyGroupName, partyTitle, resumeParty, sendCount, withMentions,
   type GroupUser, type PartyMember, type PartyNoteText,
 } from "./party.ts";
 
@@ -48,7 +48,7 @@ export async function partyCommand(rest: string[], parsed: Parsed, lang: Lang, e
   const action = rest[0];
   const flag = (name: string) => { const v = parsed.flags.get(name); return typeof v === "string" ? v : undefined; };
   const allowed: Record<string, string[]> = {
-    new: ["to", "with", "keep", "all"], join: ["to", "keep", "mention-only", "all"], announce: [], invite: ["with"], leave: [], send: ["reply-to", "as-is", "ask"], read: ["limit"], resume: [], list: ["json"],
+    new: ["to", "with", "keep", "all", "reaction"], join: ["to", "keep", "mention-only", "all", "reaction"], announce: [], invite: ["with"], leave: [], send: ["reply-to", "as-is", "ask"], read: ["limit"], resume: [], list: ["json"],
   };
   if (action === undefined || allowed[action] === undefined) throw new Error(L.usage);
   for (const key of parsed.flags.keys()) if (!allowed[action]!.includes(key)) throw new Error(L.usage);
@@ -63,6 +63,8 @@ export async function partyCommand(rest: string[], parsed: Parsed, lang: Lang, e
   const mentionOnly = parsed.flags.has("mention-only");
   const all = parsed.flags.has("all");
   if (all && mentionOnly) throw new Error(L.partyAllMentionOnly);
+  const reaction = flag("reaction");
+  if (reaction !== undefined) checkReaction(reaction, L);
   if (action !== "new") {
     const chat = rest[1];
     if (rest.length < 2 || chat === undefined || !CHAT_ID_RE.test(chat)) throw new Error(L.usage);
@@ -103,7 +105,7 @@ export async function partyCommand(rest: string[], parsed: Parsed, lang: Lang, e
     const chat = String(created.data.chat_id ?? "");
     if (!CHAT_ID_RE.test(chat)) throw new Error(L.partyCreateFailed("no chat_id"));
     const users = await groupUsers(run, chat, L);
-    const { member } = joinParty({ chat, owner, cursor: -1, tenant: users.find((u) => u.id === me)?.tenant ?? null, title, keep, all }, env);
+    const { member } = joinParty({ chat, owner, cursor: -1, tenant: users.find((u) => u.id === me)?.tenant ?? null, title, keep, all, reaction }, env);
     await writeGuide(run, chat, title, L, env);
     console.log(L.partyCreated(title, chat, invite.map((u) => u.name).join(", ") || "-", owner));
     if (typeof created.data.share_link === "string") console.log("  " + created.data.share_link);
@@ -120,7 +122,7 @@ export async function partyCommand(rest: string[], parsed: Parsed, lang: Lang, e
     const listed = parseLarkJson(await run(["im", "+chat-messages-list", "--chat-id", chat, "--as", "user", "--order", "desc", "--page-size", "1", "--no-reactions", "--format", "json"]));
     if (!listed.ok) throw new Error(L.lookupFailed(chat, listed.error.message || listed.error.type));
     const top = Number(((listed.data.messages as LarkMessage[] | undefined) ?? [])[0]?.message_position);
-    const { member, previous } = joinParty({ chat, owner, cursor: Number.isFinite(top) ? top : -1, tenant: users.find((u) => u.id === me)?.tenant ?? null, keep, mentionOnly, all }, env);
+    const { member, previous } = joinParty({ chat, owner, cursor: Number.isFinite(top) ? top : -1, tenant: users.find((u) => u.id === me)?.tenant ?? null, keep, mentionOnly, all, reaction }, env);
     if (previous !== null) console.error(L.partyTakenOver(previous));
     console.error(L.partyJoined(chat, member.owner, member.keep === true, member.mentionOnly === true, member.all === true));
     afterJoin(member, L, env, core);
@@ -202,24 +204,38 @@ export async function partyCommand(rest: string[], parsed: Parsed, lang: Lang, e
   const raw = await run(args);
   let result = parseLarkJson(raw);
   let id = result.ok ? String(result.data.message_id ?? "") : "";
-  let via = "";
+  let ext: ExtSent | null = null;
+  let extUnknown = false;
   // External person/group: the open API refuses it (230038/230027/232033). Fall back to lark-cli-ext
-  // (the external-send plugin: sends through the Lark web gateway using the local Chrome login). Resend
-  // the SAME text to the party chat — for a reply this drops threading but still lands in the right chat.
+  // (the external-send plugin: sends through the Lark web gateway using the local Chrome login). From 0.2.0
+  // it turns <at> tags into real mentions and threads --reply-to; an older one reads neither (#139), so it gets
+  // plain "@name" text and the output says nobody was notified / not threaded. The version is asked first
+  // (nothing is sent); a send is never retried with other flags.
   if (!result.ok && isExternalChatError(result)) {
-    const ext = larkExtRunner(env);
-    if (ext === null) console.error(L.partyExtMissing);
+    const runExt = larkExtRunner(env);
+    if (runExt === null) console.error(L.partyExtMissing);
     else {
-      const sent = parseLarkJson(await ext(["send-chat", "--chat", chat, "--text", converted.text, "--as", "user"]));
-      if (sent.ok) { result = sent; id = String(sent.data.message_id ?? "unknown"); via = " [lark-cli-ext]"; }
-      else console.error(L.partyExtFailed(sent.error.message || sent.error.type));
+      const rich = extSupportsMentions((await runExt(["--version"])).stdout);
+      const raw = await runExt(rich
+        ? ["send-chat", "--chat", chat, "--text", converted.text, ...(replyTo !== undefined ? ["--reply-to", replyTo] : []), "--as", "user"]
+        : ["send-chat", "--chat", chat, "--text", converted.plain, "--as", "user"]);
+      const sent = parseLarkJson(raw);
+      if (sent.ok) { result = sent; id = String(sent.data.message_id ?? "unknown"); ext = extOutcome(raw.stdout, rich, converted.mentioned, replyTo); }
+      else {
+        // Only an explicit {"ok":false} means it was not sent; a timeout or a crash may have sent it.
+        extUnknown = raw.code === null || !/"ok"\s*:\s*false/.test(raw.stdout);
+        const said = /"error"\s*:\s*"([^"]{1,300})"/.exec(raw.stdout)?.[1];
+        console.error(L.partyExtFailed(said ?? (sent.error.message || sent.error.type)));
+      }
     }
   }
-  if (result.ok && (MESSAGE_ID_RE.test(id) || via !== "")) {
+  const viaExt = ext !== null;
+  if (result.ok && (MESSAGE_ID_RE.test(id) || viaExt)) {
     endSend(chat, { id }, env);
     // An approval covers one reply that carries it out, not every later reply to the same message.
     if (approvedReply) updateState(env, (state) => { const p = party(state); p.approved = p.approved.filter((x) => x !== replyTo); });
-    console.log(L.partySent(id, converted.mentioned.map((u) => u.name).join(", ")) + via);
+    console.log(ext !== null ? L.partySentExt(id, ext)
+      : L.partySent(id, converted.mentioned.map((u) => u.name).join(", ")));
     if (parsed.flags.has("ask")) {
       const owner = party(readState(env)).members.find((m) => m.chat === chat)?.owner;
       if (owner !== undefined) {
@@ -240,9 +256,10 @@ export async function partyCommand(rest: string[], parsed: Parsed, lang: Lang, e
     return;
   }
   // Timed out or no id: it may have gone out. Keep the budget spent and never resend.
-  endSend(chat, raw.code === null || result.ok ? "unknown" : "failed", env);
+  const unknown = raw.code === null || result.ok || extUnknown;
+  endSend(chat, unknown ? "unknown" : "failed", env);
   console.error(L.sendFailed + " " + (result.ok ? "no message_id" : result.error.message || result.error.type));
-  process.exitCode = raw.code === null ? 3 : 1;
+  process.exitCode = unknown ? 3 : 1;
 }
 
 /** How to take part: the group announcement (one text block per line; the page block id is the chat id).
@@ -385,8 +402,48 @@ async function findUser(run: LarkRun, who: string, L: Text): Promise<GroupUser> 
 }
 
 /** One line per group for `party list` and `ocs lark status`. */
+/** What a lark-cli-ext send did about mentions and the reply target, as far as its output shows (#139). */
+export interface ExtSent {
+  /** Names lark-cli-ext reports as real mentions. */
+  mentioned: string[];
+  /** Names asked for but not reported: plain text (old lark-cli-ext) or unconfirmed. */
+  missed: string[];
+  /** The old lark-cli-ext: it reads no <at> tags, so the missed names are certainly plain text. */
+  plain: boolean;
+  /** --reply-to that is not shown as threaded. */
+  unthreaded?: string;
+}
+
+/** lark-cli-ext 0.2.0+ reads <at> tags and takes --reply-to; `--version` prints {"ok":true,"version":"x.y.z"}. Unknown = no. */
+export function extSupportsMentions(versionOutput: string): boolean {
+  const m = /"version"\s*:\s*"(\d+)\.(\d+)\./.exec(versionOutput);
+  return m !== null && (Number(m[1]) > 0 || Number(m[2]) >= 2);
+}
+
+/** Read a successful lark-cli-ext send: 0.2.0+ lists real mentions and the reply target at the top level. It refuses
+ * (sends nothing) when an <at> tag does not resolve, so a rich send that reports fewer mentions than asked names the
+ * missing ones as unconfirmed rather than claiming them. */
+export function extOutcome(stdout: string, rich: boolean, asked: ReadonlyArray<GroupUser>, replyTo: string | undefined): ExtSent {
+  let out: { mentions?: unknown; reply?: { parentId?: unknown } | null } = {};
+  try { out = JSON.parse(stdout.slice(Math.max(0, stdout.indexOf("{")))) as typeof out; } catch { /* nothing reported */ }
+  const names = [...new Set(asked.map((u) => u.name))];
+  const reported = rich && Array.isArray(out.mentions) ? (out.mentions as Array<{ name?: unknown }>).map((m) => String(m.name ?? "")) : [];
+  const all = rich && reported.length >= names.length;
+  const mentioned = names.filter((n) => all || reported.includes(n));
+  const threaded = rich && typeof out.reply === "object" && out.reply !== null && typeof out.reply.parentId === "string" && out.reply.parentId !== "";
+  return { mentioned, missed: names.filter((n) => !mentioned.includes(n)), plain: !rich, ...(replyTo !== undefined && !threaded ? { unthreaded: replyTo } : {}) };
+}
+
+/** Refuse a hand-off reaction Lark does not have, or one that already means an answer on an ask (#138). */
+export function checkReaction(emoji: string, L: Pick<Text, "badReaction" | "answerReaction">): void {
+  const problem = reactionProblem(emoji);
+  if (problem?.kind === "unknown") throw new Error(L.badReaction(emoji, problem.like));
+  if (problem?.kind === "answer") throw new Error(L.answerReaction(emoji));
+}
+
 export function memberLine(m: PartyMember, sends: number, L: PartyMessages): string {
-  return [m.chat, m.title ?? "", "→ " + m.owner, m.all === true ? L.partyAllMode : m.mentionOnly === true ? L.partyMentionOnly : "", m.keep === true ? L.partyKeep : L.partyActive(new Date(m.active).toLocaleString()),
+  return [m.chat, m.title ?? "", "→ " + m.owner, m.all === true ? L.partyAllMode : m.mentionOnly === true ? L.partyMentionOnly : "",
+    m.reaction !== undefined ? L.partyReaction(m.reaction) : "", m.keep === true ? L.partyKeep : L.partyActive(new Date(m.active).toLocaleString()),
     sends >= LOOP_LIMIT ? L.partyLoopPaused(LOOP_LIMIT, m.all === true) : L.partyLoop(sends, LOOP_LIMIT)].filter((s) => s !== "").join("  ");
 }
 
