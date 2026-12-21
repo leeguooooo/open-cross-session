@@ -225,7 +225,7 @@ export async function partyCommand(rest: string[], parsed: Parsed, lang: Lang, e
         // Only an explicit {"ok":false} means it was not sent; a timeout or a crash may have sent it.
         extUnknown = raw.code === null || !/"ok"\s*:\s*false/.test(raw.stdout);
         const said = /"error"\s*:\s*"([^"]{1,300})"/.exec(raw.stdout)?.[1];
-        console.error(L.partyExtFailed(said ?? (sent.error.message || sent.error.type)));
+        console.error(extUnknown ? L.partyExtUnknown(said ?? (sent.error.message || sent.error.type)) : L.partyExtFailed(said ?? (sent.error.message || sent.error.type)));
       }
     }
   }
@@ -258,7 +258,7 @@ export async function partyCommand(rest: string[], parsed: Parsed, lang: Lang, e
   // Timed out or no id: it may have gone out. Keep the budget spent and never resend.
   const unknown = raw.code === null || result.ok || extUnknown;
   endSend(chat, unknown ? "unknown" : "failed", env);
-  console.error(L.sendFailed + " " + (result.ok ? "no message_id" : result.error.message || result.error.type));
+  if (!extUnknown) console.error(L.sendFailed + " " + (result.ok ? "no message_id" : result.error.message || result.error.type));
   process.exitCode = unknown ? 3 : 1;
 }
 
@@ -421,15 +421,16 @@ export function extSupportsMentions(versionOutput: string): boolean {
 }
 
 /** Read a successful lark-cli-ext send: 0.2.0+ lists real mentions and the reply target at the top level. It refuses
- * (sends nothing) when an <at> tag does not resolve, so a rich send that reports fewer mentions than asked names the
- * missing ones as unconfirmed rather than claiming them. */
+ * (sends nothing) when an <at> tag does not resolve; still, a name it does not report back is called unconfirmed,
+ * never claimed. */
 export function extOutcome(stdout: string, rich: boolean, asked: ReadonlyArray<GroupUser>, replyTo: string | undefined): ExtSent {
   let out: { mentions?: unknown; reply?: { parentId?: unknown } | null } = {};
   try { out = JSON.parse(stdout.slice(Math.max(0, stdout.indexOf("{")))) as typeof out; } catch { /* nothing reported */ }
   const names = [...new Set(asked.map((u) => u.name))];
   const reported = rich && Array.isArray(out.mentions) ? (out.mentions as Array<{ name?: unknown }>).map((m) => String(m.name ?? "")) : [];
-  const all = rich && reported.length >= names.length;
-  const mentioned = names.filter((n) => all || reported.includes(n));
+  const lower = new Set(reported.map((n) => n.toLowerCase()));
+  // Per person: only a name lark-cli-ext reports back counts; anyone else is named as unconfirmed.
+  const mentioned = names.filter((n) => lower.has(n.toLowerCase()));
   const threaded = rich && typeof out.reply === "object" && out.reply !== null && typeof out.reply.parentId === "string" && out.reply.parentId !== "";
   return { mentioned, missed: names.filter((n) => !mentioned.includes(n)), plain: !rich, ...(replyTo !== undefined && !threaded ? { unthreaded: replyTo } : {}) };
 }

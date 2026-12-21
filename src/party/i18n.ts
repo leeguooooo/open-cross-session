@@ -52,7 +52,9 @@ const en = {
     (s.mentioned.length > 0 ? "; mentioned: " + s.mentioned.join(", ") : "") +
     (s.missed.length === 0 ? "" : s.plain ? "; @" + s.missed.join(", @") + " went out as plain text, nobody was notified (lark-cli-ext before 0.2.0; upgrade it)"
       : "; lark-cli-ext did not confirm the @ of " + s.missed.join(", ") + ", they may not have been notified") +
-    (s.unthreaded !== undefined ? "; not threaded under " + s.unthreaded + ", it is a new message in the group" : ""),
+    (s.unthreaded === undefined ? "" : s.plain ? "; not threaded under " + s.unthreaded + ", it is a new message in the group"
+      : "; lark-cli-ext did not confirm it is a reply to " + s.unthreaded),
+  partyExtUnknown: (detail: string) => "ocs lark: lark-cli-ext gave no clear answer (" + detail + "): the message may have gone out. Do not send it again; check the group (ocs lark party read).",
   partyReaction: (emoji: string) => "reaction " + emoji,
   partyExtFailed: (detail: string) => "ocs lark: lark-cli-ext could not send to this external chat: " + detail,
   partyExtMissing: "ocs lark: this is an external person/group and the open API refuses it. Install the external-send plugin and it goes out here automatically: curl -fsSL https://raw.githubusercontent.com/leeguooooo/lark-cli-ext/main/install.sh | sh",
@@ -131,7 +133,9 @@ const zh: typeof en = {
     (s.mentioned.length > 0 ? "；@ 了：" + s.mentioned.join("、") : "") +
     (s.missed.length === 0 ? "" : s.plain ? "；@" + s.missed.join("、@") + " 是纯文字，没有通知到人（lark-cli-ext 低于 0.2.0，升级一下）"
       : "；lark-cli-ext 没确认 @ 到 " + s.missed.join("、") + "，可能没通知到") +
-    (s.unthreaded !== undefined ? "；没挂成 " + s.unthreaded + " 的回复，是群里的一条新消息" : ""),
+    (s.unthreaded === undefined ? "" : s.plain ? "；没挂成 " + s.unthreaded + " 的回复，是群里的一条新消息"
+      : "；lark-cli-ext 没确认挂成 " + s.unthreaded + " 的回复"),
+  partyExtUnknown: (detail) => "ocs lark: lark-cli-ext 没给出明确结果（" + detail + "），消息可能已经发出去了。不要重发，去群里看一眼（ocs lark party read）。",
   partyReaction: (emoji) => "表情 " + emoji,
   partyExtFailed: (detail) => "ocs lark: lark-cli-ext 发不出去（外部会话）：" + detail,
   partyExtMissing: "ocs lark: 这是外部的人/群，开放接口不允许。装上外部发送插件就会自动从这里发出去：curl -fsSL https://raw.githubusercontent.com/leeguooooo/lark-cli-ext/main/install.sh | sh",

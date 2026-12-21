@@ -58,11 +58,12 @@ ocs lark party join oc_… --to claude-… --all --keep           # standing sup
   `party send` falls back to [lark-cli-ext](https://github.com/leeguooooo/lark-cli-ext), which posts through
   the Lark web gateway. ocs first asks `lark-cli-ext --version` (nothing is sent). From 0.2.0 the mention tags
   go through as real @-mentions and `--reply-to` is passed on, and the send output lists only the mentions and
-  the reply target lark-cli-ext reports back; anything it does not report is named as unconfirmed / "not
-  threaded". An older lark-cli-ext reads neither: the text goes out with `@name` as plain text, and the output
+  the reply target lark-cli-ext reports back; a name it does not report back is named as unconfirmed, and a
+  reply target it does not report is "not confirmed as a reply". An older lark-cli-ext reads neither: the text goes out with `@name` as plain text, and the output
   says nobody was notified and, for `--reply-to`, that it is a new message. lark-cli-ext refuses to send when a
   mention or the reply target does not resolve (exit 1, `ok:false`): that is a plain failure. A timeout or any
-  exit without an explicit `ok:false` is an unknown outcome (exit 3): it may have gone out and is never resent.
+  exit without an explicit `ok:false` is an unknown outcome (exit 3): it may have gone out, the output says so,
+  and it is never resent.
 - `party send --ask -- "<plan>"`: for anything the user decides: taking on work, changing code, promising a time, setting a position, agreeing to someone's plan. Only the user's own 👍 (also OK, DONE, ✅) or 👎 (also No, ❌) on that message counts; it wakes the asking session with the answer. While it waits, ocs puts a "OneSecond" reaction on it (as the user, best effort) so the group sees it waits for the user, and takes it off once they decide or the ask is dropped. Unanswered asks are dropped after 3 days. After a 👍, one `--reply-to` that ask may commit the user (it carries out their decision); the approval is recorded before the wake goes out.
 - **The agent is the user in the group.** The wake tells it to write in the first person, never the user's name or "after X confirms", and to `--ask` before committing the user. Without `--as-is`, `party send` refuses (exit 4, every reason at once): stop-slop hits on Chinese text; the user's own name outside an @-mention (their name in the group and, when `contact +get-user` works, name / en_name / nickname / mail prefix; ASCII names as whole words); and, without `--ask`, wording that commits the user ("我来改", "服务端来改", "今天给你", "可以，做", "I'll fix", "by tomorrow" …). The commitment list is narrow on purpose; plain facts pass. Names inside a branch, path, mail or host (`fix/leo-…`, `/Users/leo`, `leo@…`) do not count.
 - After the announcement is written, a notice is sent to the group and pinned.

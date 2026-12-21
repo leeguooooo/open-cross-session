@@ -180,7 +180,8 @@ test("lark-cli-ext 0.2.0 that reports no reply target or fewer mentions: say so,
   const { out } = await capture(() => partyCommand(["send", CHAT, "@Luis", "收到"], { positional: [], flags }, "en", env, core));
   expect(out).not.toContain("mentioned:");
   expect(out).toContain("did not confirm the @ of Luis");
-  expect(out).toContain("not threaded under om_parent0001");
+  expect(out).toContain("did not confirm it is a reply to om_parent0001");
+  expect(out).not.toContain("it is a new message");
 });
 
 test("lark-cli-ext refusing the send (unresolved @ or om_): reported as failed, sent once, never retried with other flags", async () => {
@@ -196,9 +197,19 @@ test("lark-cli-ext refusing the send (unresolved @ or om_): reported as failed, 
 test("lark-cli-ext dying without an explicit ok:false: outcome unknown (exit 3), budget kept, never resent", async () => {
   const { env, extLog } = fakeLark("0.2.0", "Segmentation fault");
   const flags = new Map<string, string | true>([["as-is", true]]);
-  await capture(() => partyCommand(["send", CHAT, "hi"], { positional: [], flags }, "en", env, core));
+  const { err } = await capture(() => partyCommand(["send", CHAT, "hi"], { positional: [], flags }, "en", env, core));
   expect(process.exitCode).toBe(3);
+  expect(err).toContain("may have gone out. Do not send it again");
+  expect(err).not.toContain("could not send");
   process.exitCode = 0;
   expect(readFileSync(extLog, "utf8").split("\n").filter((a) => a === "send-chat").length).toBe(1);
   expect(party(readState(env)).sends[CHAT]).toBe(1);
+});
+
+test("lark-cli-ext 0.2.0 reporting a different person: only names it reports back count", async () => {
+  const { env } = fakeLark("0.2.0", '{"ok":true,"data":{"message_id":"7400000000000000004"},"mentions":[{"userId":"7009","name":"Someone"}]}');
+  const flags = new Map<string, string | true>([["as-is", true]]);
+  const { out } = await capture(() => partyCommand(["send", CHAT, "@Luis", "hi"], { positional: [], flags }, "en", env, core));
+  expect(out).not.toContain("mentioned: Luis");
+  expect(out).toContain("did not confirm the @ of Luis");
 });
