@@ -44,3 +44,14 @@ test.skipIf(process.platform === "win32")(
     expect(child.stderr.toString()).toContain("shikigami lark");
   },
 );
+
+test("reject as-is before invoking even a legacy forwarding target", () => {
+  for (const flag of ["--as-is", "--as-is=true"]) {
+    const child = Bun.spawnSync(
+      [process.execPath, join(import.meta.dir, "../src/cli.ts"), "lark", "party", "send", "oc_demo", flag, "--", "example"],
+      {env: { HOME: tempDir("reject-as-is-"), PATH: "", OCS_NO_UPDATE_CHECK: "1" }},
+    );
+    expect(child.exitCode).toBe(4);
+    expect(child.stderr.toString()).toContain("--as-is is disabled");
+  }
+});

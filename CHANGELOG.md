@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject the `--as-is` override on legacy Lark commands before forwarding. Use Shikigami 0.1.1 or newer for the group history check.
+
 ## 0.9.44
 
 - Lark and Feishu messaging, reply polling, Pi reminders and group collaboration now live in [Shikigami](https://github.com/leeguooooo/shikigami). Install it before upgrading if you use these features. Existing `ocs lark` commands forward to `shikigami lark` and keep the same `$OCS_HOME/lark` state. [Move your login item](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md).

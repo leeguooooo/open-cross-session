@@ -2345,6 +2345,13 @@ async function main(): Promise<void> {
   const leadingAs = argv[0] === "--as" ? argv.splice(0, 2) : [];
   const [command, ...rest] = argv;
   if (command === "lark") {
+    const separator = rest.indexOf("--");
+    const options = separator < 0 ? rest : rest.slice(0, separator);
+    if (options.some((arg) => arg === "--as-is" || arg.startsWith("--as-is="))) {
+      console.error("ocs lark: --as-is is disabled. Revise the draft or ask the user.");
+      process.exitCode = 4;
+      return;
+    }
     console.error("ocs lark → shikigami lark");
     // Hooks and login items often run without the user's shell PATH.
     const path = [process.env.PATH, dirname(process.execPath), join(homedir(), ".local", "bin")]
