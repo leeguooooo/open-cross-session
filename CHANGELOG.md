@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.48
+
 - `ocs upgrade --check` and the daily new-version notice send `GH_TOKEN` or `GITHUB_TOKEN` to the GitHub API when one is set, so the check is no longer limited by the anonymous rate limit. If GitHub rejects the token (401 or 403), the check retries once without it.
 
 ## 0.9.47
