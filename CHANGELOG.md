@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.47
+
 - Show focused command usage with `ocs spawn --help` or `ocs help spawn` before starting a host. See [session roles](docs/session-roles.md) for long-running receivers.
 
 ## 0.9.46
