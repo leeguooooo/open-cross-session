@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.45
+
 - Reject the `--as-is` override on legacy Lark commands before forwarding. Use Shikigami 0.1.1 or newer for the group history check.
 
 ## 0.9.44
