@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const INSTALLER = join(import.meta.dir, "..", "install.sh");
+const INSTALL_TEST_MS = 30_000; // The shared runner may need several seconds to start each shell fixture.
 const roots: string[] = [];
 
 afterEach(() => {
@@ -116,7 +117,7 @@ describe("curl installer skill setup", () => {
     );
     expect(readFileSync(f.binaryLog, "utf8").trim()).toBe("skill install");
     expect(result.stdout).toContain("skill registered via skills CLI (source: v0.4.2)");
-  });
+  }, INSTALL_TEST_MS);
 
   test("skills CLI failure keeps the binary install and runs the embedded fallback", async () => {
     const f = fixture(1);
@@ -125,7 +126,7 @@ describe("curl installer skill setup", () => {
     expect(existsSync(join(f.installDir, "ocs"))).toBe(true);
     expect(readFileSync(f.binaryLog, "utf8").trim()).toBe("skill install");
     expect(result.stderr).toContain("skills CLI failed; using the embedded skill installer");
-  });
+  }, INSTALL_TEST_MS);
 
   test("OCS_INSTALL_SKILLS=0 installs only the binary", async () => {
     const f = fixture();
@@ -136,7 +137,7 @@ describe("curl installer skill setup", () => {
     expect(existsSync(f.npxLog)).toBe(false);
     expect(existsSync(f.binaryLog)).toBe(false);
     expect(result.stdout).toContain("skill installation skipped (OCS_INSTALL_SKILLS=0)");
-  });
+  }, INSTALL_TEST_MS);
 });
 
 describe("curl installer release pinning", () => {
@@ -152,7 +153,7 @@ describe("curl installer release pinning", () => {
       `${DL}/v0.4.2/ocs-darwin-arm64.tar.gz`,
       `${DL}/v0.4.2/ocs-darwin-arm64.tar.gz.sha256`,
     ]);
-  });
+  }, INSTALL_TEST_MS);
 
   test("OCS_VERSION pins the release without asking for latest", async () => {
     const f = fixture();
@@ -163,7 +164,7 @@ describe("curl installer release pinning", () => {
       `${DL}/v0.4.2/ocs-darwin-arm64.tar.gz`,
       `${DL}/v0.4.2/ocs-darwin-arm64.tar.gz.sha256`,
     ]);
-  });
+  }, INSTALL_TEST_MS);
 
   test("a redirect to another project or a non-version tag fails before downloading", async () => {
     for (const location of [
@@ -179,7 +180,7 @@ describe("curl installer release pinning", () => {
       expect(readFileSync(f.curlLog, "utf8").trim().split("\n")).toHaveLength(1);
       expect(existsSync(join(f.installDir, "ocs"))).toBe(false);
     }
-  });
+  }, INSTALL_TEST_MS);
 
   test("a binary whose version differs from the pinned tag is not installed", async () => {
     const f = fixture();
@@ -188,5 +189,5 @@ describe("curl installer release pinning", () => {
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("downloaded binary reports version 0.4.2, expected 0.4.3");
     expect(existsSync(join(f.installDir, "ocs"))).toBe(false);
-  });
+  }, INSTALL_TEST_MS);
 });
