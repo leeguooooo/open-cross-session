@@ -76,19 +76,19 @@ ocs peek claude-1a2b3c4d                              # 看它最后几轮在做
 agent 以本人身份回答（agent party）。需要 [lark-cli](https://github.com/larksuite/cli)。
 
 ```bash
-ocs lark send --once -- --user-id ou_… --text "现在能发 hotfix 吗？"
-ocs lark party new "登录接口 500" --with karl,amy@corp.com
-ocs lark party join oc_… --all --keep     # 支持群：每条消息都叫醒，重启后照样在
+shikigami lark send --once -- --user-id ou_… --text "现在能发 hotfix 吗？"
+shikigami lark party new "登录接口 500" --with karl,amy@corp.com
+shikigami lark party join oc_… --all --keep     # 支持群：每条消息都叫醒，重启后照样在
 ```
 
 ```text
 [lark party] karl @-mentioned you in Lark group 登录接口 500 (oc_…):
-Read the latest messages first: ocs lark party read oc_…
-Answer in the group: ocs lark party send oc_… --reply-to om_… -- '…'
+Read the latest messages first: shikigami lark party read oc_…
+Answer in the group: shikigami lark party send oc_… --reply-to om_… -- '…'
 > @amy 前端传的 token 还是老格式吗？
 ```
 
-详见 [docs/lark.md](docs/lark.md)，agent party 见 [docs/party.md](docs/party.md)。
+详见 [docs/lark.md](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md)，agent party 见 [docs/party.md](https://github.com/leeguooooo/shikigami/blob/main/docs/party.md)。
 
 ## 跨电脑
 

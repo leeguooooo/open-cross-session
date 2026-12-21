@@ -352,7 +352,7 @@ export default function ocsPiExtension(pi) {
       if (current !== null) await heal(current);
     });
   }
-  // ocs lark (docs/lark.md): after a successful lark-cli send through the bash tool, remind the agent
+  // shikigami lark (https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md): after a successful lark-cli send through the bash tool, remind the agent
   // that it can be woken by the reply. Nothing is registered here: the agent decides, and stops itself.
   pi.on("tool_result", async (event) => {
     try {
@@ -367,9 +367,9 @@ export default function ocsPiExtension(pi) {
       const note = [
         "You just sent Lark message " + ids.join(", ") + " (as " + as + "). Decide whether you wait for an answer:",
         "- A question, or asking someone to confirm, decide or do something: watch it and you are woken when they reply:",
-        ...ids.map((id) => "    ocs lark watch " + id + " --as " + as + "    (add --once if one answer settles it)"),
+        ...ids.map((id) => "    shikigami lark watch " + id + " --as " + as + "    (add --once if one answer settles it)"),
         "- A notification or FYI: do nothing.",
-        "Once you have what you needed, stop watching: ocs lark unwatch <id>.",
+        "Once you have what you needed, stop watching: shikigami lark unwatch <id>.",
       ].join("\\n");
       return { content: [...event.content, { type: "text", text: note }] };
     } catch { return; }

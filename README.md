@@ -76,19 +76,19 @@ Get woken when someone answers your Lark message, or work an issue in a Lark gro
 person's agent answers as them (agent party). Needs [lark-cli](https://github.com/larksuite/cli).
 
 ```bash
-ocs lark send --once -- --user-id ou_… --text "Can I deploy the hotfix now?"
-ocs lark party new "login API returns 500" --with karl,amy@corp.com
-ocs lark party join oc_… --all --keep     # support group: every message wakes you, survives reboots
+shikigami lark send --once -- --user-id ou_… --text "Can I deploy the hotfix now?"
+shikigami lark party new "login API returns 500" --with karl,amy@corp.com
+shikigami lark party join oc_… --all --keep     # support group: every message wakes you, survives reboots
 ```
 
 ```text
 [lark party] karl @-mentioned you in Lark group login API returns 500 (oc_…):
-Read the latest messages first: ocs lark party read oc_…
-Answer in the group: ocs lark party send oc_… --reply-to om_… -- '…'
+Read the latest messages first: shikigami lark party read oc_…
+Answer in the group: shikigami lark party send oc_… --reply-to om_… -- '…'
 > @amy is the token format the front end sends still the old one?
 ```
 
-More: [docs/lark.md](docs/lark.md), agent party in [docs/party.md](docs/party.md).
+More: [docs/lark.md](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md), agent party in [docs/party.md](https://github.com/leeguooooo/shikigami/blob/main/docs/party.md).
 
 ## Other computers
 
