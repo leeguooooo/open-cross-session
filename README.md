@@ -72,6 +72,8 @@ ocs peek claude-1a2b3c4d                                            # its last t
 
 ## Lark and Feishu
 
+For long-running support sessions, see [receiver and worker roles](docs/session-roles.md).
+
 [Shikigami](https://github.com/leeguooooo/shikigami) handles Lark replies and group collaboration. If you used `ocs lark`, run `ocs upgrade`. The installer detects legacy state, installs Shikigami if needed and moves a matching login item. It keeps the existing poll interval. Old commands forward to `shikigami lark`. Other installations skip the companion download.
 
 ```sh

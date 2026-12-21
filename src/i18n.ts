@@ -790,6 +790,8 @@ const zh: Catalog = {
       Codex 唤醒要求目标 task 已打开，并且同一 Desktop renderer 下另有一个已打开的 source task
       退出码 2 = 消息已落盘但唤醒失败、被接收端扣留或拒绝；退出码 3 = 已落盘且结果未知。
       两者都不要重发：已落盘的 #channel/seq 就是追查键
+  ocs stats [channel] [--json]
+      查看本机的消息投递结果和批处理统计。
   ocs read <channel> [--as <name>] [--since <seq>] [--json] [--peek] [--include-self]
       从上次游标读新消息并推进游标；--peek 只读不推进
       自己发的消息默认折叠成一行，--include-self 完整显示

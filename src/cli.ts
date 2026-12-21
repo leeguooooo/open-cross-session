@@ -2338,12 +2338,36 @@ const CODEX_SHORT_IN_TEXT_RE = /(?:^|[^0-9a-z-])codex-[0-9a-f]{8}(?![0-9a-f-])/i
 
 let selfAgyRegistration: ReturnType<typeof registerSelfAgyWindow> = null;
 
+/** Reuse the localized usage and its indented continuations, including both spawn forms. */
+export function commandHelp(help: string, topic: string): string {
+  const lines: string[] = [];
+  let include = false;
+  for (const line of help.split("\n")) {
+    if (line.startsWith("  ocs ")) {
+      const name = line.slice(6).split(/\s/)[0]!;
+      include = name.split("|").includes(topic) ||
+        (name === "sessions" && topic === "codex-sessions") ||
+        (name === "status|cancel|result" && ["capabilities", "resume"].includes(topic));
+    } else if (!line.startsWith("    ")) include = false;
+    if (include) lines.push(line);
+  }
+  return lines.join("\n").trim();
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   // 人在 shell 中常把身份覆盖写在子命令前；仍由目标命令的 schema 校验，
   // 不把 --as 静默应用到 who/doctor 等不接受它的命令。
   const leadingAs = argv[0] === "--as" ? argv.splice(0, 2) : [];
   const [command, ...rest] = argv;
+  // Handle a standalone help request before forwarding, spawning, or opening any host.
+  if (!leadingAs.length && rest.length === 1 && (command === "help" || rest[0] === "--help")) {
+    const topic = command === "help" ? rest[0]! : command!;
+    if (topic === "help" || topic === "--help") return console.log(M.help);
+    const section = commandHelp(M.help, topic);
+    if (!section) fail(M.unknownCommand(topic));
+    return console.log(section);
+  }
   if (command === "lark") {
     const separator = rest.indexOf("--");
     const options = separator < 0 ? rest : rest.slice(0, separator);
