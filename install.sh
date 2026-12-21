@@ -72,8 +72,69 @@ restart_lan=0
 if [ -x "$INSTALL_DIR/ocs" ] && "$INSTALL_DIR/ocs" lan status --json 2>/dev/null | grep -q '"running": true'; then
   restart_lan=1
 fi
+# An existing Lark user needs the companion before the old CLI is replaced.
+# Preserve custom homes. Never change a login item during a downgrade to pre-split OCS.
+migrate_lark() {
+  [ "${OCS_MIGRATE_LARK:-1}" != 0 ] || return 0
+  [ -x "$INSTALL_DIR/ocs" ] || return 0
+  case "${OCS_HOME:-}" in /*) state="$OCS_HOME/lark" ;; *) state="$HOME/.ocs/lark" ;; esac
+  if [ ! -f "$state/state.json" ] && [ ! -f "$state/poller.json" ] &&
+     [ ! -f "$state/migration.pending.json" ] &&
+     [ ! -f "$HOME/Library/LaunchAgents/com.leeguooooo.ocs.lark.plist" ] &&
+     [ ! -f "$HOME/.config/systemd/user/ocs-lark.service" ]; then
+    return 0
+  fi
+  echo "$got_version" | awk -F. '{ exit !($1>0 || $2>9 || ($2==9 && $3>=44)) }' || return 0
+  dir=$(cd "$INSTALL_DIR" && pwd -P)
+  companion="$dir/shikigami"
+  if [ ! -e "$companion" ]; then
+    existing=$(command -v shikigami 2>/dev/null || true)
+    case "$existing" in /*) companion="$existing" ;; esac
+  fi
+  need=1
+  if [ -e "$companion" ] || [ -L "$companion" ]; then
+    reported=$("$companion" --version 2>/dev/null || true)
+    if ! echo "$reported" | grep -Eq '^shikigami [0-9]+\.[0-9]+\.[0-9]+$'; then
+      echo "Refusing to replace an unrelated executable at $companion" >&2
+      return 1
+    fi
+    if echo "${reported#shikigami }" | awk -F. '{exit !($1>0 || $2>1 || ($2==1 && $3>=2))}'; then
+      need=0
+    elif [ "$companion" != "$dir/shikigami" ]; then
+      echo "Upgrade $companion to Shikigami v0.1.2 or later first" >&2
+      return 1
+    fi
+  fi
+  if [ "$need" = 1 ]; then
+    echo "OCS Lark detected. Installing Shikigami v0.1.2 for migration."
+    script="$tmp/shikigami-install.sh"
+    curl -fsSL https://raw.githubusercontent.com/leeguooooo/shikigami/v0.1.2/install.sh -o "$script" || return 1
+    if command -v shasum >/dev/null 2>&1; then
+      sum=$(shasum -a 256 "$script" | awk '{print $1}')
+    else
+      sum=$(sha256sum "$script" | awk '{print $1}')
+    fi
+    if [ "$sum" != e73053c696a89cd3905147af1b77bd12e4b579c82be727a08bb9bc936bc2bab4 ]; then
+      echo "Shikigami installer checksum mismatch" >&2
+      return 1
+    fi
+    SHIKIGAMI_VERSION=v0.1.2 SHIKIGAMI_INSTALL_DIR="$dir" sh "$script" </dev/null || return 1
+    [ "$("$companion" --version)" = "shikigami 0.1.2" ] || return 1
+  fi
+  PATH="$dir:$PATH" SHIKIGAMI_LEGACY_OCS="$dir/ocs" "$companion" lark migrate --json </dev/null || return 1
+  pi_ext="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions/ocs.ts"
+  if [ "${OCS_INSTALL_SKILLS:-1}" != 0 ] && [ -f "$pi_ext" ] && grep -q 'lark-cli' "$pi_ext"; then
+    "$companion" lark hook install pi </dev/null || echo "warning: inspect your Pi extension and run shikigami lark hook install pi" >&2
+  fi
+}
+
 staged="$INSTALL_DIR/.ocs.staged.$$"
 mv "$tmp/ocs" "$staged"
+if ! migrate_lark; then
+  rm -f "$staged"
+  echo "Lark migration incomplete. Kept the previous OCS binary. Inspect shikigami lark migrate --dry-run before retrying." >&2
+  exit 1
+fi
 mv -f "$staged" "$INSTALL_DIR/ocs"
 
 echo "installed: $INSTALL_DIR/ocs"

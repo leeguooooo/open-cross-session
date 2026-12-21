@@ -45,6 +45,9 @@ jobs:
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        # Keep this job’s Bun executable separate from concurrent jobs on the build Mac.
+        env:
+          HOME: ${{ runner.temp }}/ocs-runtime
       - name: release notes exist in CHANGELOG.md
         run: scripts/release-notes.sh "${RELEASE_TAG}" > /dev/null
       - run: bun install
