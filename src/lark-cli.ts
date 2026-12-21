@@ -7,7 +7,7 @@ import type { Lang } from "./i18n.ts";
 import { larkMessages } from "./i18n-lark.ts";
 import {
   CHAT_ID_RE, LARK_DEFAULT_INTERVAL_S, LARK_DEFAULT_TTL_MS, LARK_SENDER, MESSAGE_ID_RE, THREAD_ID_RE, larkCliPath, larkCliRunner,
-  dmWake, isAuthError, larkDir, larkHookContext, noteWake, parseLarkJson, pollOnce, updateState, pollerLogPath, pollerPath, readState, registerWatch, removeWatch, settleInflight,
+  DEFAULT_HANDOFF_REACTION, dmWake, handoffReaction, isAuthError, larkDir, larkHookContext, noteWake, parseLarkJson, pollOnce, updateState, pollerLogPath, pollerPath, readState, registerWatch, removeWatch, settleInflight,
   type LarkIdentity, type LarkMessage, type LarkRun, type LarkWatch,
 } from "./lark.ts";
 import { claudeShortId, ownerShortId } from "./names.ts";
@@ -20,10 +20,10 @@ import { pollerService, type PollerService } from "./lark-service.ts";
 import { claudeContextTokens } from "./claude-context.ts";
 // Agent party (src/party/) hooks in at three points: the `party` subcommand, one pollParty per poller round, and status lines.
 import { LOOP_LIMIT, party, pollParty, sendCount } from "./party/party.ts";
-import { memberLine, partyCommand, partyNoteText } from "./party/cli.ts";
+import { checkReaction, memberLine, partyCommand, partyNoteText } from "./party/cli.ts";
 import { partyMessages } from "./party/i18n.ts";
 
-export const LARK_SPEC = { value: ["to", "for", "as", "interval", "with", "reply-to", "limit"], bool: ["json", "wide", "once", "as-is", "ask", "keep", "mention-only", "all"], minPos: 1, maxPos: null } as const;
+export const LARK_SPEC = { value: ["to", "for", "as", "interval", "with", "reply-to", "limit", "reaction"], bool: ["json", "wide", "once", "as-is", "ask", "keep", "mention-only", "all"], minPos: 1, maxPos: null } as const;
 const OWNER_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,200}$/;
 const DURATION_RE = /^(\d{1,4})(m|h|d)$/;
 const UNIT = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
@@ -54,12 +54,13 @@ export async function cmdLark(parsed: Parsed, lang: Lang, env: NodeJS.ProcessEnv
   const flag = (name: string) => { const v = parsed.flags.get(name); return typeof v === "string" ? v : undefined; };
   const allowed: Record<string, string[]> = {
     send: ["to", "for", "wide", "once"], reply: ["to", "for", "once"], watch: ["to", "for", "as", "wide", "once"], unwatch: [], list: ["json"],
-    start: ["interval"], serve: ["interval", "once"], status: ["json"], stop: [], hook: [], autostart: [],
-    party: ["to", "with", "reply-to", "limit", "json", "as-is", "ask", "keep", "mention-only", "all"],
+    start: ["interval"], serve: ["interval", "once"], status: ["json"], stop: [], hook: [], autostart: [], config: [],
+    party: ["to", "with", "reply-to", "limit", "json", "as-is", "ask", "keep", "mention-only", "all", "reaction"],
   };
   if (sub === undefined || allowed[sub] === undefined) throw new Error(L.usage);
   for (const key of parsed.flags.keys()) if (!allowed[sub]!.includes(key)) throw new Error(L.usage);
   if (sub === "hook") return hook(rest, L, env);
+  if (sub === "config") return config(rest, L, partyMessages(lang), env);
   if (process.platform === "win32" && !["list", "status", "unwatch"].includes(sub)) throw new Error(L.windows);
   if (sub === "party") return partyCommand(rest, parsed, lang, env, {
     resolveOwner: (explicit) => resolveOwner(explicit, L, env),
@@ -330,6 +331,20 @@ async function liveAddresses(env: NodeJS.ProcessEnv): Promise<Map<string, string
   });
 }
 
+/** `ocs lark config reaction [<emoji_type>|default]`: the reaction put on a message once its agent has it (#138). */
+function config(rest: string[], L: ReturnType<typeof larkMessages>, P: ReturnType<typeof partyMessages>, env: NodeJS.ProcessEnv): void {
+  if (rest[0] !== "reaction" || rest.length > 2) throw new Error(L.usage);
+  const value = rest[1];
+  if (value === undefined) {
+    const state = readState(env);
+    console.log(L.reactionShow(handoffReaction(state), state.reaction === undefined));
+    return;
+  }
+  if (value !== "default") checkReaction(value, { ...L, ...P });
+  updateState(env, (state) => { if (value === "default") delete state.reaction; else state.reaction = value; });
+  console.log(L.reactionSet(value === "default" ? DEFAULT_HANDOFF_REACTION : value));
+}
+
 async function stop(L: ReturnType<typeof larkMessages>, env: NodeJS.ProcessEnv): Promise<void> {
   const poller = readPoller(env);
   if (poller === null) { console.log(L.pollerOff); return; }
@@ -547,14 +562,16 @@ async function serve(interval: number, once: boolean, lang: Lang, env: NodeJS.Pr
   stamp("poller started (pid " + process.pid + ", every " + interval + "s)");
   settleInflight(env, stamp);
   let ids = await selfIds(run);
-  // "Typing" on a message once its agent has it: the sender sees it is being looked at. Not when the wake
-  // was parked (no live session): nobody is looking. Deliveries and reactions run one at a time.
+  // The hand-off reaction ("Typing" unless `ocs lark config reaction` or the group's --reaction says otherwise) on
+  // a message once its agent has it: the sender sees it is being looked at. Read from state each time, so a new
+  // setting needs no restart. Not when the wake was parked (no live session): nobody is looking. Deliveries and
+  // reactions run one at a time.
   let lastParked = false;
   const deliver = (owner: string, text: string) => runDm(owner, text, clean, (wake) => { lastParked = wake === "parked"; });
-  const react = async (messageId: string, as: LarkIdentity) => {
+  const react = async (messageId: string, as: LarkIdentity, emoji?: string) => {
     if (lastParked) return;
     const r = parseLarkJson(await run(["im", "reactions", "create", "--as", as, "--params", JSON.stringify({ message_id: messageId }),
-      "--data", JSON.stringify({ reaction_type: { emoji_type: "Typing" } }), "--format", "json"]));
+      "--data", JSON.stringify({ reaction_type: { emoji_type: emoji ?? handoffReaction(readState(env)) } }), "--format", "json"]));
     if (!r.ok) stamp("reaction on " + messageId + " failed: " + (r.error.message || r.error.type));
   };
   let lastActive = Date.now();
@@ -574,7 +591,7 @@ async function serve(interval: number, once: boolean, lang: Lang, env: NodeJS.Pr
           },
         });
         const partyReport = await pollParty({
-          env, run, now: Date.now, log: stamp, selfUser: ids.user, react: (id) => react(id, "user"),
+          env, run, now: Date.now, log: stamp, selfUser: ids.user, react: (id, emoji) => react(id, "user", emoji),
           text: partyNoteText(lang),
           deliver,
           onError: async (error) => {

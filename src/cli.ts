@@ -2004,7 +2004,10 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   write like a colleague typing in chat (Chinese: per stop-slop-zh). Taking on work, changing code, promising a
   time, setting a position or agreeing to someone's plan for the user: \`party send --ask\` the plan and wait; the user's
   👍 / 👎 on it wakes you with the answer (the group sees a "OneSecond" reaction meanwhile). Plain facts go out
-  directly. \`party send\` refuses stop-slop hits, the user's name and committing wording without \`--ask\`;
+  directly. In an external group the send goes through lark-cli-ext; the output says whether the @ and the reply
+  really went through (lark-cli-ext before 0.2.0: \`@name\` is plain text and nothing is threaded). The reaction put on a message handed to you ("Typing") is set
+  with \`ocs lark config reaction <emoji_type>\`, or per group with \`party join oc_… --reaction Get\`
+  (join sets every flag anew: repeat the group's \`--to\`, \`--keep\`, \`--all\` / \`--mention-only\`). \`party send\` refuses stop-slop hits, the user's name and committing wording without \`--ask\`;
   \`--as-is\` overrides. Woken
   for an @-mention of the user or a reply to them: \`ocs lark party read oc_…\` first, answer with
   \`ocs lark party send oc_… --reply-to om_… -- '<text>'\` (\`@name\` mentions a person), stay silent when it is

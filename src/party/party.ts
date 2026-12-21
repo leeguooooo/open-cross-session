@@ -9,7 +9,7 @@
 // lark-cli runs and the send is marked pending, so a message the poller lists before its id is
 // recorded is never mistaken for you typing.
 import {
-  CHAT_ID_RE, larkTime, parseLarkJson, readState, updateState,
+  CHAT_ID_RE, LARK_EMOJI_TYPES, handoffReaction, larkEmojiTypeLike, larkTime, parseLarkJson, readState, updateState,
   type LarkError, type LarkMessage, type LarkRun, type LarkState,
 } from "../lark.ts";
 
@@ -42,6 +42,8 @@ export interface PartyMember {
   mentionOnly?: boolean;
   /** Wake on every message people of our tenant post in the group, not only @-mentions of us and replies to us. */
   all?: boolean;
+  /** This group's hand-off reaction (`party join --reaction`, #138); unset = the global one. */
+  reaction?: string;
 }
 
 export interface PartyState {
@@ -71,6 +73,19 @@ const NO = new Set(["ThumbsDown", "No", "CrossMark"]);
 /** Reaction ocs puts on a `party send --ask` message, as the user, so the group sees it waits for them. In neither
  * YES nor NO: the user's own marker must never read as their answer. Taken off once they decide. */
 export const ASK_PENDING = "OneSecond";
+
+/** Why `emoji` cannot be the hand-off reaction: not a Lark emoji_type (with the same-case-insensitive one, if any),
+ * or it already means an answer on an ask. Null when it can. */
+export function reactionProblem(emoji: string): { kind: "unknown"; like: string | null } | { kind: "answer" } | null {
+  if (!LARK_EMOJI_TYPES.has(emoji)) return { kind: "unknown", like: larkEmojiTypeLike(emoji) };
+  return answerReaction(emoji) ? { kind: "answer" } : null;
+}
+
+/** A reaction that means something on an ask (yes, no, or waiting): never usable as the hand-off reaction, or the
+ * user's own mark would read as their answer, or their real answer would be ignored. */
+export function answerReaction(emoji: string): boolean {
+  return YES.has(emoji) || NO.has(emoji) || emoji === ASK_PENDING;
+}
 
 // Wording that commits the user (#129): taking on work, promising a time, agreeing to a plan. The user decides
 // that, through `party send --ask`. Narrow on purpose: a fact ("看了日志，是 token 过期") must pass.
@@ -109,9 +124,10 @@ export function selfNameHits(text: string, names: ReadonlyArray<string>): string
   return [...hits];
 }
 
-/** The user's own reaction on an ask: yes, no, or null (none, or both kinds). Other people's reactions do not count. */
-export function verdict(reactions: Array<{ emoji?: string; by?: string }>, self: string): "yes" | "no" | null {
-  const mine = reactions.filter((r) => r.by === self).map((r) => r.emoji ?? "");
+/** The user's own reaction on an ask: yes, no, or null (none, or both kinds). Other people's reactions do not count,
+ * nor the hand-off reactions ocs itself puts on messages as the user (`handoff`, #138). */
+export function verdict(reactions: Array<{ emoji?: string; by?: string }>, self: string, handoff: ReadonlySet<string> = new Set(["Typing"])): "yes" | "no" | null {
+  const mine = reactions.filter((r) => r.by === self).map((r) => r.emoji ?? "").filter((e) => !handoff.has(e));
   const yes = mine.some((e) => YES.has(e));
   const no = mine.some((e) => NO.has(e));
   return yes === no ? null : yes ? "yes" : "no";
@@ -255,8 +271,8 @@ export interface PartyPollDeps {
   log: (line: string) => void;
   text: PartyNoteText;
   selfUser: string | undefined;
-  /** Best effort, after a message is handed over: a "Typing" reaction on it, as the user. */
-  react?: (messageId: string) => Promise<void>;
+  /** Best effort, after a message is handed over: the hand-off reaction on it, as the user (the group's own when set). */
+  react?: (messageId: string, reaction: string | undefined) => Promise<void>;
   onError?: (error: LarkError) => Promise<void>;
 }
 
@@ -353,7 +369,7 @@ async function pollAsks(deps: PartyPollDeps, self: string, report: PartyReport):
     const parsed = parseLarkJson(await deps.run(["im", "reactions", "list", "--as", "user", "--params", JSON.stringify({ message_id: ask.id, page_size: 50 }), "--format", "json"]));
     if (!parsed.ok) { report.errors.push(parsed.error.type + ": " + parsed.error.message); continue; }
     const items = (parsed.data.items as ReactionItem[] | undefined) ?? [];
-    const v = verdict(items.map((i) => ({ emoji: i.reaction_type?.emoji_type, by: i.operator?.operator_id })), self);
+    const v = verdict(items.map((i) => ({ emoji: i.reaction_type?.emoji_type, by: i.operator?.operator_id })), self, handoffReactions(readState(env)));
     if (v === null || deps.text.decided === undefined) continue;
     const note = [deps.text.decided(v === "yes", ask.chat, ask.id), "", deps.text.quoted, ...ask.text.split("\n").map((l) => "> " + l)].join("\n");
     const key = "a:" + ask.id;
@@ -431,7 +447,7 @@ async function deliverTo(deps: PartyPollDeps, all: ReadonlyArray<{ message: Lark
   if (!retry) {
     report.delivered++;
     deps.log("party: woke " + member.owner + " for " + ids + " in " + member.chat + " (dm exit " + String(code) + ")");
-    for (const x of items) await deps.react?.(String(x.message.message_id)).catch(() => {});
+    for (const x of items) await deps.react?.(String(x.message.message_id), member.reaction).catch(() => {});
     return "done";
   }
   report.failed++;
@@ -443,16 +459,22 @@ function forgetChat(p: PartyState, chat: string): void {
   delete p.cursors[chat]; delete p.polled[chat]; delete p.sends[chat]; delete p.pending[chat]; delete p.times[chat];
 }
 
-export interface JoinInput { chat: string; owner: string; cursor: number; tenant: string | null; title?: string; keep?: boolean; mentionOnly?: boolean; all?: boolean }
+export interface JoinInput { chat: string; owner: string; cursor: number; tenant: string | null; title?: string; keep?: boolean; mentionOnly?: boolean; all?: boolean; reaction?: string }
 
-/** Bind this machine's session for the group (one per group; a later join takes it over and sets keep / mention-only / all anew). */
+/** Every hand-off reaction in use (global and per group): none of them is ever read as an answer on an ask. */
+export function handoffReactions(state: LarkState): Set<string> {
+  return new Set(["Typing", handoffReaction(state), ...party(state).members.flatMap((m) => (typeof m.reaction === "string" ? [m.reaction] : []))]);
+}
+
+/** Bind this machine's session for the group (one per group; a later join takes it over and sets keep / mention-only / all / reaction anew). */
 export function joinParty(input: JoinInput, env: NodeJS.ProcessEnv, now = Date.now()): { member: PartyMember; previous: string | null } {
   return updateState(env, (state) => {
     const p = party(state);
     const old = p.members.find((m) => m.chat === input.chat);
     const member: PartyMember = { chat: input.chat, owner: input.owner, joined: old?.joined ?? now, active: now, tenant: input.tenant ?? old?.tenant ?? null,
       ...(input.title !== undefined ? { title: input.title } : old?.title !== undefined ? { title: old.title } : {}),
-      ...(input.keep === true ? { keep: true } : {}), ...(input.mentionOnly === true ? { mentionOnly: true } : {}), ...(input.all === true ? { all: true } : {}) };
+      ...(input.keep === true ? { keep: true } : {}), ...(input.mentionOnly === true ? { mentionOnly: true } : {}), ...(input.all === true ? { all: true } : {}),
+      ...(input.reaction !== undefined ? { reaction: input.reaction } : {}) };
     p.members = [...p.members.filter((m) => m !== old), member];
     if (p.cursors[input.chat] === undefined) p.cursors[input.chat] = input.cursor;
     return { member, previous: old !== undefined && old.owner !== input.owner ? old.owner : null };
@@ -518,23 +540,27 @@ export function endSend(chat: string, outcome: { id: string } | "failed" | "unkn
 export interface GroupUser { id: string; name: string }
 
 /** Lark text with "@name" turned into real mentions. Exact, case-insensitive names; ambiguous names refuse. */
-export function withMentions(body: string, users: readonly GroupUser[]): { ok: true; text: string; mentioned: GroupUser[]; unknown: string[] } | { ok: false; name: string; candidates: GroupUser[] } {
+/** `text`: Lark open-API text with <at> tags. `plain`: the same with each mention as plain "@name", for a channel
+ * that does not read <at> tags (lark-cli-ext, the web gateway; #139). */
+export function withMentions(body: string, users: readonly GroupUser[]): { ok: true; text: string; plain: string; mentioned: GroupUser[]; unknown: string[] } | { ok: false; name: string; candidates: GroupUser[] } {
   // Neutralise mention tags the agent wrote itself: only ours are live.
   let text = body.replace(/<(\/?)at\b/gi, "<$1\u200bat");
   const mentioned: GroupUser[] = [];
   const unknown: string[] = [];
   const names = [...new Set(users.map((u) => u.name))].sort((a, b) => b.length - a.length);
   const out: string[] = [];
+  const plain: string[] = [];
   let i = 0;
   while (i < text.length) {
     const ch = text[i]!;
     const boundary = i === 0 || /[\s(（,，:：;；、"'“‘\[【]/.test(text[i - 1]!);
-    if (ch !== "@" || !boundary) { out.push(ch); i++; continue; }
+    if (ch !== "@" || !boundary) { out.push(ch); plain.push(ch); i++; continue; }
     const rest = text.slice(i + 1);
     const idMatch = /^(ou_[A-Za-z0-9]{6,64})/.exec(rest);
     if (idMatch !== null) {
       const user = users.find((u) => u.id === idMatch[1]) ?? { id: idMatch[1]!, name: idMatch[1]! };
       out.push('<at user_id="' + user.id + '">' + user.name + "</at>");
+      plain.push("@" + user.name);
       mentioned.push(user);
       i += 1 + idMatch[1]!.length;
       continue;
@@ -543,14 +569,15 @@ export function withMentions(body: string, users: readonly GroupUser[]): { ok: t
     if (name === undefined) {
       const word = /^[\p{L}\p{N}_.-]+/u.exec(rest)?.[0];
       if (word !== undefined) unknown.push(word);
-      out.push(ch); i++; continue;
+      out.push(ch); plain.push(ch); i++; continue;
     }
     const candidates = users.filter((u) => u.name.toLowerCase() === name.toLowerCase());
     if (candidates.length > 1) return { ok: false, name, candidates };
     out.push('<at user_id="' + candidates[0]!.id + '">' + candidates[0]!.name + "</at>");
+    plain.push("@" + candidates[0]!.name);
     mentioned.push(candidates[0]!);
     i += 1 + name.length;
   }
   text = out.join("");
-  return { ok: true, text, mentioned, unknown };
+  return { ok: true, text, plain: plain.join(""), mentioned, unknown };
 }

@@ -68,6 +68,8 @@ export interface LarkState {
   authNotified: number;
   /** owner → wakes `ocs dm` parked because the owner had no live session (cleared by the next real wake). */
   parked: Record<string, ParkedWakes>;
+  /** Reaction put on a message once its agent has it (`ocs lark config reaction`); unset = DEFAULT_HANDOFF_REACTION. */
+  reaction?: string;
 }
 
 export interface ParkedWakes { since: number; last: number; count: number }
@@ -98,6 +100,42 @@ const statePath = (env: NodeJS.ProcessEnv) => join(larkDir(env), "state.json");
 const lockPath = (env: NodeJS.ProcessEnv) => join(larkDir(env), "state.lock");
 export const pollerPath = (env: NodeJS.ProcessEnv) => join(larkDir(env), "poller.json");
 export const pollerLogPath = (env: NodeJS.ProcessEnv) => join(larkDir(env), "poller.log");
+
+/** Reaction ocs puts on a Lark message once its agent has it, unless configured (`ocs lark config reaction`, #138). */
+export const DEFAULT_HANDOFF_REACTION = "Typing";
+/** Every reaction emoji_type Lark accepts (open.feishu.cn, im-v1 message-reaction emojis-introduce; 182 types). Case matters. */
+export const LARK_EMOJI_TYPES: ReadonlySet<string> = new Set([
+  "OK", "THUMBSUP", "THANKS", "MUSCLE", "FINGERHEART", "APPLAUSE", "FISTBUMP", "JIAYI", "DONE", "SMILE", "BLUSH",
+  "LAUGH", "SMIRK", "LOL", "FACEPALM", "LOVE", "WINK", "PROUD", "WITTY", "SMART", "SCOWL", "THINKING", "SOB", "CRY",
+  "ERROR", "NOSEPICK", "HAUGHTY", "SLAP", "SPITBLOOD", "TOASTED", "GLANCE", "DULL", "INNOCENTSMILE", "JOYFUL", "WOW",
+  "TRICK", "YEAH", "ENOUGH", "TEARS", "EMBARRASSED", "KISS", "SMOOCH", "DROOL", "OBSESSED", "MONEY", "TEASE",
+  "SHOWOFF", "COMFORT", "CLAP", "PRAISE", "STRIVE", "XBLUSH", "SILENT", "WAVE", "WHAT", "FROWN", "SHY", "DIZZY",
+  "LOOKDOWN", "CHUCKLE", "WAIL", "CRAZY", "WHIMPER", "HUG", "BLUBBER", "WRONGED", "HUSKY", "SHHH", "SMUG", "ANGRY",
+  "HAMMER", "SHOCKED", "TERROR", "PETRIFIED", "SKULL", "SWEAT", "SPEECHLESS", "SLEEP", "DROWSY", "YAWN", "SICK",
+  "PUKE", "BETRAYED", "HEADSET", "EatingFood", "MeMeMe", "Sigh", "Typing", "Lemon", "Get", "LGTM", "OnIt",
+  "OneSecond", "VRHeadset", "YouAreTheBest", "SALUTE", "SHAKE", "HIGHFIVE", "UPPERLEFT", "ThumbsDown", "SLIGHT",
+  "TONGUE", "EYESCLOSED", "RoarForYou", "CALF", "BEAR", "BULL", "RAINBOWPUKE", "ROSE", "HEART", "PARTY", "LIPS",
+  "BEER", "CAKE", "GIFT", "CUCUMBER", "Drumstick", "Pepper", "CANDIEDHAWS", "BubbleTea", "Coffee", "Yes", "No", "OKR",
+  "CheckMark", "CrossMark", "MinusOne", "Hundred", "AWESOMEN", "Pin", "Alarm", "Loudspeaker", "Trophy", "Fire",
+  "BOMB", "Music", "XmasTree", "Snowman", "XmasHat", "FIREWORKS", "2022", "REDPACKET", "FORTUNE", "LUCK",
+  "FIRECRACKER", "StickyRiceBalls", "HEARTBROKEN", "POOP", "StatusFlashOfInspiration", "18X", "CLEAVER", "Soccer",
+  "Basketball", "GeneralDoNotDisturb", "Status_PrivateMessage", "GeneralInMeetingBusy", "StatusReading",
+  "StatusInFlight", "GeneralBusinessTrip", "GeneralWorkFromHome", "StatusEnjoyLife", "GeneralTravellingCar",
+  "StatusBus", "GeneralSun", "GeneralMoonRest", "MoonRabbit", "Mooncake", "JubilantRabbit", "TV", "Movie", "Pumpkin",
+  "BeamingFace", "Delighted", "ColdSweat", "FullMoonFace", "Partying", "GoGoGo", "ThanksFace", "SaluteFace", "Shrug",
+  "ClownFace", "HappyDragon",
+]);
+
+/** A Lark emoji_type that differs from `input` only in case (for "did you mean"); null when there is none. */
+export function larkEmojiTypeLike(input: string): string | null {
+  const lower = input.toLowerCase();
+  return [...LARK_EMOJI_TYPES].find((e) => e.toLowerCase() === lower) ?? null;
+}
+
+/** The configured hand-off reaction (global), or the default. */
+export function handoffReaction(state: LarkState): string {
+  return typeof state.reaction === "string" && LARK_EMOJI_TYPES.has(state.reaction) ? state.reaction : DEFAULT_HANDOFF_REACTION;
+}
 
 export function emptyState(): LarkState {
   return { v: 1, watches: [], chats: {}, polled: {}, threads: {}, handled: [], inflight: [], attempts: {}, authNotified: 0, parked: {} };
@@ -268,7 +306,7 @@ export interface PollDeps {
   text: NoteText;
   /** Our own sender id per identity (user open_id, app id): a message from the identity a watch sent with is never routed to it. */
   selfIds: Partial<Record<LarkIdentity, string>>;
-  /** Best effort, after a message is handed over: mark it on Lark as being looked at (a "Typing" reaction). */
+  /** Best effort, after a message is handed over: mark it on Lark as being looked at (the hand-off reaction, "Typing" by default). */
   react?: (messageId: string, as: LarkIdentity) => Promise<void>;
   /** Called once per hour at most when lark-cli reports an auth failure. */
   authFailed?: (owners: string[], error: LarkError) => Promise<void>;

@@ -58,6 +58,7 @@ test("@name becomes a real mention; exact names only, ambiguous refuses, agent-w
   const users = [{ id: KARL, name: "karl" }, { id: "ou_kw0000001", name: "Karl Wang" }, { id: "ou_amy000001", name: "amy" }, { id: "ou_amy000002", name: "Amy" }];
   const a = withMentions("@karl 看下 @Karl Wang 的改动，mail me@karl.dev", users);
   expect(a).toEqual({ ok: true, mentioned: [{ id: KARL, name: "karl" }, { id: "ou_kw0000001", name: "Karl Wang" }], unknown: [],
+    plain: "@karl 看下 @Karl Wang 的改动，mail me@karl.dev",
     text: '<at user_id="' + KARL + '">karl</at> 看下 <at user_id="ou_kw0000001">Karl Wang</at> 的改动，mail me@karl.dev' });
   expect(withMentions("@amy ping", users)).toMatchObject({ ok: false, candidates: [{ id: "ou_amy000001" }, { id: "ou_amy000002" }] });
   expect(withMentions("@ou_amy000002 ping", users)).toMatchObject({ ok: true, text: '<at user_id="ou_amy000002">Amy</at> ping' });
