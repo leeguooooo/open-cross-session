@@ -54,3 +54,51 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}'
   },
   20000,
 );
+test.skipIf(process.platform === "win32")(
+  "watch-run can attach, pause, return to background and cancel without launching a second process",
+  async () => {
+    const dir = tempDir("managed-watch-");
+    writeFileSync(join(dir, "pi"), "#!/bin/sh\necho run >> count\nsleep 45\n", {
+      mode: 0o700,
+    });
+    const argv = [process.execPath, join(import.meta.dir, "../src/cli.ts")],
+      env = {
+        ...process.env,
+        PATH: dir + ":" + process.env.PATH,
+        OCS_HOME: dir,
+      };
+    const run = (...args: string[]) =>
+      JSON.parse(Bun.spawnSync([...argv, ...args], { env }).stdout.toString());
+    run("spawn", dir, "--host", "pi", "--run-id", "watch", "--", "test");
+    const watch = Bun.spawn([...argv, "watch-run", "watch"], {
+      env,
+      stdin: "pipe",
+      stdout: "pipe",
+    });
+    const wait = async (field: string, expected: any) => {
+      for (let i = 0; i < 25; i++) {
+        await Bun.sleep(100);
+        const r = run("status", "watch");
+        if (r[field] === expected) return r;
+      }
+      throw Error("timeout " + field);
+    };
+    try {
+      await wait("attended", true);
+      const first = await wait("state", "running");
+      watch.stdin.write("pause\n");
+      watch.stdin.flush();
+      await wait("pauseRequested", true);
+      run("background", "watch");
+      const last = await wait("attended", false);
+      expect(last.pauseRequested).toBeFalse();
+      expect(last.pid).toBe(first.pid);
+      expect(readFileSync(join(dir, "count"), "utf8")).toBe("run\n");
+    } finally {
+      watch.stdin.end();
+      expect(run("cancel", "watch").residual).toBeFalse();
+      await watch.exited;
+    }
+  },
+  15000,
+);

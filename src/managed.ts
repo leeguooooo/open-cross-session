@@ -1,8 +1,8 @@
 // Durable headless runs. The caller never retries an ambiguous launch.
-import { controls, openView, rexPath, watchRun } from "./attend.ts";
+import { attendance, controls, openView, rexPath, watchRun } from "./attend.ts";
 import { Database } from "bun:sqlite";
 import { mkdirSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { spawnDetached } from "./detach.ts";
 import { randomUUID, createHash } from "node:crypto";
 import { ocsHome } from "./store.ts";
@@ -33,11 +33,11 @@ function group(pid: number) {
   }
 }
 
-function report(r: Run) {
+function report(db: Database, r: Run) {
   const { prompt, digest, ...out } = r;
   const residual = !!r.pid && group(r.pid);
   if (r.state === "running" && !residual) out.state = "unknown";
-  console.log(JSON.stringify({ ...out, residual }));
+  console.log(JSON.stringify({ ...out, residual, ...attendance(db, r.id) }));
 }
 
 async function worker(db: Database, r: Run) {
@@ -74,11 +74,13 @@ async function worker(db: Database, r: Run) {
   ])
     delete env[key];
   const runner = process.env.OCS_MANAGED_RUNNER;
+  // Start a trusted runner outside the checkout. Its runtime may load cwd-local startup files.
+  if (runner) env.OCS_MANAGED_CWD = r.cwd;
   const child = spawnDetached(
     runner || r.host,
     [...(runner ? [r.host] : []), ...args, "--", r.prompt],
     {
-      cwd: r.cwd,
+      cwd: runner ? dirname(runner) : r.cwd,
       env,
       stdio: ["ignore", "pipe", "ignore"],
     },
@@ -290,7 +292,7 @@ export async function managed(cmd: string, args: string[], self: string[]) {
           }
         }
       }
-      report(get(id)!);
+      report(db, get(id)!);
     } else {
       const id = args[0]!,
         r = id && get(id);
@@ -299,8 +301,13 @@ export async function managed(cmd: string, args: string[], self: string[]) {
       else if (cmd === "attend")
         console.log(JSON.stringify({ id, rex: openView(db, id, self) }));
       else if (cmd === "background") {
-        db.query("update controls set viewer=null,paused=0 where id=?").run(id);
-        report(r);
+        db.transaction(() => {
+          db.query("delete from requests where id=?").run(id);
+          db.query("update controls set viewer=null,paused=0 where id=?").run(
+            id,
+          );
+        }).immediate();
+        report(db, r);
       } else if (cmd === "_managed") await worker(db, r);
       else {
         if (cmd === "cancel") {
@@ -320,7 +327,7 @@ export async function managed(cmd: string, args: string[], self: string[]) {
           )
             process.exitCode = 2;
         }
-        report(get(id)!);
+        report(db, get(id)!);
       }
     }
   } finally {

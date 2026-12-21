@@ -13,15 +13,38 @@ export function rexPath() {
 }
 export function controls(db: Database) {
   db.run(
+    "CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, token TEXT)",
+  );
+  db.run(
+    "CREATE TABLE IF NOT EXISTS viewers(token TEXT PRIMARY KEY,beat INTEGER)",
+  );
+
+  db.run(
     "CREATE TABLE IF NOT EXISTS controls(id TEXT PRIMARY KEY,viewer TEXT,paused INTEGER DEFAULT 0,progress TEXT)",
   );
+}
+export function attendance(db: Database, id: string) {
+  const row = db
+    .query(
+      "select c.paused,c.viewer,h.beat from controls c left join viewers h on c.viewer=h.token where c.id=?",
+    )
+    .get(id) as {
+    paused: number;
+    viewer: string | null;
+    beat: number | null;
+  } | null;
+  return {
+    attended: !!row?.viewer && !!row.beat && Date.now() - row.beat < 5000,
+    pauseRequested: row?.paused === 1,
+  };
 }
 export function openView(db: Database, id: string, self: string[]) {
   const rex = rexPath();
   if (!rex)
     throw Error("Rex unavailable. Run ocs watch-run " + id + " in a terminal");
   const viewer = randomUUID();
-  db.query("update controls set viewer=? where id=?").run(viewer, id);
+  // Do not retire a healthy console if Rex fails to start its replacement.
+  db.query("insert or replace into requests values(?,?)").run(id, viewer);
   const res = spawnSync(
     rex,
     [
@@ -45,8 +68,23 @@ export function openView(db: Database, id: string, self: string[]) {
 }
 export async function watchRun(db: Database, id: string, viewer?: string) {
   const token = viewer ?? randomUUID();
-  if (!viewer)
-    db.query("update controls set viewer=? where id=?").run(token, id);
+  const claimed = db
+    .transaction(() => {
+      if (
+        viewer &&
+        !db.query("delete from requests where id=? and token=?").run(id, viewer)
+          .changes
+      )
+        return false;
+      if (!viewer) db.query("delete from requests where id=?").run(id);
+      db.query("update controls set viewer=? where id=?").run(token, id);
+      return true;
+    })
+    .immediate();
+  if (!claimed) return;
+  const beat = db.query(
+    "insert or replace into viewers(token,beat) values(?,?)",
+  );
   const read = db.query(
     "select state,reply,viewer,paused,progress from runs join controls using(id) where id=?",
   );
@@ -56,7 +94,9 @@ export async function watchRun(db: Database, id: string, viewer?: string) {
   });
   let done = false;
   const leave = () => {
+    if (done) return;
     done = true;
+    db.query("delete from viewers where token=?").run(token);
     db.query(
       "update controls set viewer=null,paused=0 where id=? and viewer=?",
     ).run(id, token);
@@ -82,6 +122,7 @@ export async function watchRun(db: Database, id: string, viewer?: string) {
     while (!done) {
       const row = read.get(id) as any;
       if (!row || row.viewer !== token) break;
+      beat.run(token, Date.now());
       const text = JSON.stringify({
         state: row.state,
         paused: !!row.paused,
