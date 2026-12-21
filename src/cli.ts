@@ -37,7 +37,7 @@ import { CURSOR_WORKER_COMMAND, cursorLaunch, parseCursorOptions, runCursorWorke
 import { cursorMessages } from "./i18n-cursor.ts";
 import { managed } from "./managed.ts";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { formatWithOptions } from "node:util";
 import { listNativeSessions, type NativeClaudeSession } from "./claude-inject.ts";
 import { enableCrossSessionInbound, readCrossSessionInbound } from "./claude-settings.ts";
@@ -2346,16 +2346,16 @@ async function main(): Promise<void> {
   const [command, ...rest] = argv;
   if (command === "lark") {
     console.error("ocs lark → shikigami lark");
-    const child = spawnSync("shikigami", ["lark", ...leadingAs, ...rest], {stdio:"inherit"});
+    // Hooks and login items often run without the user's shell PATH.
+    const path = [process.env.PATH, dirname(process.execPath), join(homedir(), ".local", "bin")]
+      .filter(Boolean).join(delimiter);
+    const bin = Bun.which("shikigami", { PATH: path });
+    if (!bin) fail("Install Shikigami first: https://github.com/leeguooooo/shikigami#quick-start");
+    const child = spawnSync(bin!, ["lark", ...leadingAs, ...rest], {
+      env: { ...process.env, PATH: path }, stdio: "inherit",
+    });
     if (child.error) fail(child.error.message);
     process.exitCode = child.status ?? 1;
-    return;
-  }
-  if (command === "self-id") {
-    const owner = selfNameOwner();
-    const id = owner && (owner.kind === "claude" ? claudeShortId(owner.session.sessionId) : ownerShortId(owner));
-    if (!id) fail("No current session");
-    console.log(id);
     return;
   }
   if (command && await managed(command, rest, selfCommand())) return;

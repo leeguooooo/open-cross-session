@@ -242,19 +242,19 @@ ocs cursor stop
 你自己在 Cursor IDE 或交互式 `cursor-agent` 终端里打开的对话无法投递：Cursor 不允许别的进程唤醒已打开的对话。
 详见[接收端安装、限制及送达语义](./cursor.md)。
 
-## 飞书（`ocs lark`）
+## 飞书（`shikigami lark`）
 
 你在飞书上发的消息有人回了，发消息的会话会被叫醒；也可以拉一个飞书群一起查问题，每个人的 agent 以本人身份回答。
 需要登录好的 [lark-cli](https://github.com/larksuite/cli)，macOS / Linux。
 
 ```bash
-ocs lark send --once -- --user-id ou_… --text "现在能发 hotfix 吗？"
-ocs lark party new "登录接口 500" --with karl,amy@corp.com
-ocs lark party join oc_… --all --keep     # 支持群：每条消息都叫醒，重启后照样在
-ocs lark status                           # 会标出唤醒目标已经不在的群
+shikigami lark send --once -- --user-id ou_… --text "现在能发 hotfix 吗？"
+shikigami lark party new "登录接口 500" --with karl,amy@corp.com
+shikigami lark party join oc_… --all --keep     # 支持群：每条消息都叫醒，重启后照样在
+shikigami lark status                           # 会标出唤醒目标已经不在的群
 ```
 
-详见 [lark.md](./lark.md)。
+详见 [lark.md](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md)。
 
 ## 能唤醒谁
 

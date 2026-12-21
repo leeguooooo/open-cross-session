@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Lark and Feishu messaging, reply polling, Pi reminders and group collaboration now live in [Shikigami](https://github.com/leeguooooo/shikigami). Install it before upgrading if you use these features. Existing `ocs lark` commands forward to `shikigami lark` and keep the same `$OCS_HOME/lark` state. [Move your login item](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md).
+- Manage headless Claude Code, Codex and Pi turns on macOS and Linux with `spawn --run-id`, `status`, `result`, `cancel` and `resume`. Attach a Rex console with `attend` or return to `background` without starting a second worker. See [managed runs](docs/spawn.md).
+
 ## 0.9.43
 
 - `ocs lark`: the reaction put on a Lark message once its agent has it can be changed (#138). `ocs lark config reaction Get` sets it for everything (`ocs lark config reaction` shows it, `… default` goes back to "Typing"), and `ocs lark party new` / `join --reaction <emoji_type>` sets one for a single group. It must be a Lark emoji_type (case matters; a near miss suggests the right spelling) and not one that already answers a `party send --ask` (THUMBSUP, OK, DONE, CheckMark, ThumbsDown, No, CrossMark, OneSecond). The poller picks a new setting up on its next round, and hand-off reactions in use are never read as the user's answer. The default is unchanged.

@@ -20,7 +20,7 @@ export const AUTOSTART_LABEL = "com.leeguooooo.ocs.lan";
 const WINDOWS_RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const WINDOWS_RUN_VALUE = "ocs-lan";
 
-/** 一个登录自启的服务：lan 守护进程，或 lark 轮询进程（docs/lark.md）。 */
+/** 登录自启的服务配置。 */
 export interface AutostartService {
   label: string;
   /** 跟在 ocs 自身命令后面的参数。 */
@@ -32,7 +32,7 @@ export interface AutostartService {
   windows: { value: string; args: readonly string[] } | null;
   /** macOS：stdout/stderr 追加到这个文件（launchd 默认丢弃）。 */
   log?: string;
-  /** 崩溃（非 0 退出、被信号杀）时由服务管理器拉起；正常退出（空闲退出、ocs lark stop）不拉。 */
+  /** 崩溃（非 0 退出、被信号杀）时由服务管理器拉起；正常退出（主动停止）不拉。 */
   restartOnFailure?: boolean;
 }
 

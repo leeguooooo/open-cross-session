@@ -1,8 +1,7 @@
 # Open Cross-session
 
 **`ocs` 是给 AI agent 发消息、把它叫醒的本地基础设施。** Claude Code、Codex、Pi、OpenCode、Hermes、
-Grok、Antigravity、Cursor 的会话可以互发消息、真正把对方叫醒：同一台机器上、配对过的几台电脑之间、
-或者从飞书。不要服务器，不要账号。
+Grok、Antigravity、Cursor 的会话可以互发消息、真正把对方叫醒：同一台机器或配对的电脑之间都能用，无需服务器和账号。
 
 [![ci](https://github.com/leeguooooo/open-cross-session/actions/workflows/ci.yml/badge.svg)](https://github.com/leeguooooo/open-cross-session/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/leeguooooo/open-cross-session)](https://github.com/leeguooooo/open-cross-session/releases)
@@ -70,25 +69,16 @@ ocs peek claude-1a2b3c4d                              # 看它最后几轮在做
 | Antigravity、Cursor | `agy`、`cursor` 接收端 | [docs/agy.md](docs/agy.md)、[docs/cursor.md](docs/cursor.md) |
 | 其他 agent，或者你自己 | `ocs send` / `ocs read` / `ocs watch` | 能读能发，不会被叫醒 |
 
-## 飞书
+## 飞书与群协作
 
-你在飞书上发的消息有人回了，发消息的会话会被叫醒。也可以拉一个飞书群一起查问题，每个人的
-agent 以本人身份回答（agent party）。需要 [lark-cli](https://github.com/larksuite/cli)。
+飞书消息、回复唤醒和群协作已迁入 [Shikigami · 式神](https://github.com/leeguooooo/shikigami/blob/main/README.zh-CN.md)。只使用会话互通的用户无需额外安装。旧命令 `ocs lark …` 会转发给 `shikigami lark …`。
 
-```bash
-shikigami lark send --once -- --user-id ou_… --text "现在能发 hotfix 吗？"
-shikigami lark party new "登录接口 500" --with karl,amy@corp.com
-shikigami lark party join oc_… --all --keep     # 支持群：每条消息都叫醒，重启后照样在
+```sh
+curl -fsSL https://raw.githubusercontent.com/leeguooooo/shikigami/main/install.sh | sh
+shikigami lark status
 ```
 
-```text
-[lark party] karl @-mentioned you in Lark group 登录接口 500 (oc_…):
-Read the latest messages first: shikigami lark party read oc_…
-Answer in the group: shikigami lark party send oc_… --reply-to om_… -- '…'
-> @amy 前端传的 token 还是老格式吗？
-```
-
-详见 [docs/lark.md](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md)，agent party 见 [docs/party.md](https://github.com/leeguooooo/shikigami/blob/main/docs/party.md)。
+沿用 `$OCS_HOME/lark`。切换前请阅读[登录项迁移说明](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md)。
 
 ## 跨电脑
 
