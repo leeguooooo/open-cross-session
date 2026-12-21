@@ -141,6 +141,43 @@ describe("checkUpgrade（本地假 GitHub）", () => {
     })).toMatchObject({ status: "unknown", error: expect.stringContaining("HTTP 403;") });
   });
 
+  test("GH_TOKEN / GITHUB_TOKEN go to the GitHub API; a rejected token is retried anonymously", async () => {
+    const realFetch = globalThis.fetch;
+    const seen: Array<{ url: string; auth: string | null }> = [];
+    let replies: number[] = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const auth = new Headers(init?.headers).get("authorization");
+      seen.push({ url: String(input), auth });
+      const status = replies.shift() ?? 200;
+      return status === 200 ? Response.json({ tag_name: `v${bump(OCS_VERSION, 1)}` }) : new Response("no", { status });
+    }) as typeof fetch;
+    try {
+      for (const [env, want] of [
+        [{ GH_TOKEN: "gh-tok", GITHUB_TOKEN: "other" }, "Bearer gh-tok"],
+        [{ GH_TOKEN: " ", GITHUB_TOKEN: "gha-tok" }, "Bearer gha-tok"],
+        [{}, null],
+      ] as const) {
+        seen.length = 0;
+        expect(await checkUpgrade(OCS_VERSION, env)).toMatchObject({ status: "behind" });
+        expect(seen).toEqual([{ url: "https://api.github.com/repos/leeguooooo/open-cross-session/releases/latest", auth: want }]);
+      }
+      for (const status of [401, 403]) {
+        seen.length = 0;
+        replies = [status];
+        expect(await checkUpgrade(OCS_VERSION, { GH_TOKEN: "stale" })).toMatchObject({ status: "behind" });
+        expect(seen.map((r) => r.auth)).toEqual(["Bearer stale", null]);
+      }
+      // A custom endpoint never receives the token.
+      const gh = fakeGithub({ tag: `v${OCS_VERSION}` });
+      seen.length = 0;
+      replies = [];
+      await checkUpgrade(OCS_VERSION, { GH_TOKEN: "secret", [OCS_UPGRADE_LATEST_URL_ENV]: gh.url });
+      expect(seen).toEqual([{ url: gh.url, auth: null }]);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
   test("落后 / 一致 / 领先 三态", async () => {
     const behind = fakeGithub({ tag: `v${bump(OCS_VERSION, 1)}` });
     expect(await checkUpgrade(OCS_VERSION, { [OCS_UPGRADE_LATEST_URL_ENV]: behind.url }))
