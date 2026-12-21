@@ -66,7 +66,7 @@ done
 printf '%s\\n' '#!/bin/sh' \\
   'case "$1" in' \\
   '  help) exit 0 ;;' \\
-  '  version) echo "ocs 0.4.2" ;;' \\
+  '  version) echo "ocs \${TEST_BINARY_VERSION:-0.4.2}" ;;' \\
   '  skill) echo "$*" >> "$INSTALL_TEST_BINARY_LOG" ;;' \\
   'esac' > "$dest/ocs"
 chmod +x "$dest/ocs"
@@ -83,6 +83,7 @@ exit "\${INSTALL_TEST_NPX_EXIT:-0}"
     installDir,
     env: {
       ...process.env,
+      HOME: root, OCS_HOME: join(root, "custom state"), OCS_MIGRATE_LARK: "1",
       PATH: `${bin}:/usr/bin:/bin`,
       OCS_INSTALL_DIR: installDir,
       OCS_INSTALL_SKILLS: "1",
@@ -189,4 +190,52 @@ describe("curl installer release pinning", () => {
     expect(result.stderr).toContain("downloaded binary reports version 0.4.2, expected 0.4.3");
     expect(existsSync(join(f.installDir, "ocs"))).toBe(false);
   });
+});
+
+describe("automatic Shikigami migration", () => {
+  function legacy() {
+    const f = fixture();
+    f.env.TEST_BINARY_VERSION = f.env.OCS_VERSION = "0.9.45";
+    f.env.OCS_INSTALL_SKILLS = "0";
+    mkdirSync(f.installDir, { recursive: true });
+    const old = join(f.installDir, "ocs");
+    executable(old, "#!/bin/sh\necho legacy\n");
+    return { ...f, old };
+  }
+
+  test("an upgrade without Lark state makes no companion request", async () => {
+    const f = legacy();
+    expect((await run(f.env)).code).toBe(0);
+    expect(readFileSync(f.curlLog, "utf8")).not.toContain("shikigami");
+  }, 30000);
+
+  test("a failed companion integrity check leaves the old OCS in place", async () => {
+    const f = legacy();
+    mkdirSync(join(f.env.OCS_HOME!, "lark"), { recursive: true });
+    writeFileSync(join(f.env.OCS_HOME!, "lark/state.json"), "{}");
+    const result = await run(f.env);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("installer checksum mismatch");
+    expect(readFileSync(f.old, "utf8")).toContain("echo legacy");
+  }, 30000);
+
+  for (const ok of [true,false]) {
+    test("migration runs against the original CLI before swapping, success="+ok, async () => {
+      const f=legacy();
+      mkdirSync(join(f.env.OCS_HOME!,"lark"),{recursive:true});
+      writeFileSync(join(f.env.OCS_HOME!,"lark/state.json"),"untouched");
+      executable(join(f.installDir,"shikigami"),`#!/bin/sh
+if [ "$1" = --version ]; then echo 'shikigami 0.2.0'; exit 0; fi
+test "$*" = "lark migrate --json" || exit 7
+test "$("$SHIKIGAMI_LEGACY_OCS" version)" = legacy || exit 8
+echo "$OCS_HOME" >> "$INSTALL_TEST_BINARY_LOG"
+exit ${ok ? 0 : 1}
+`);
+      const result=await run(f.env);
+      expect(result.code).toBe(ok?0:1);
+      expect(readFileSync(f.binaryLog,"utf8").trim()).toBe(f.env.OCS_HOME!);
+      expect(readFileSync(f.old,"utf8").includes("echo legacy")).toBe(!ok);
+      expect(readFileSync(join(f.env.OCS_HOME!,"lark/state.json"),"utf8")).toBe("untouched");
+    },30000);
+  }
 });

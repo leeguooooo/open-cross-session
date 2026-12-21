@@ -72,14 +72,14 @@ ocs peek claude-1a2b3c4d                                            # its last t
 
 ## Lark and Feishu
 
-[Shikigami](https://github.com/leeguooooo/shikigami) now handles Lark messages, reply notifications and group collaboration. Install it if you use those features. Existing `ocs lark …` commands forward to `shikigami lark …`.
+[Shikigami](https://github.com/leeguooooo/shikigami) handles Lark replies and group collaboration. If you used `ocs lark`, run `ocs upgrade`. The installer detects legacy state, installs Shikigami if needed and moves a matching login item. It keeps the existing poll interval. Old commands forward to `shikigami lark`. Other installations skip the companion download.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/leeguooooo/shikigami/main/install.sh | sh
+ocs upgrade
 shikigami lark status
 ```
 
-The state stays in `$OCS_HOME/lark`. See the [login item migration guide](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md) before switching.
+For new setups, manual installs or other package managers, follow the [migration guide](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md#migrate-from-ocs-lark). State stays in `$OCS_HOME/lark`. Set `OCS_MIGRATE_LARK=0` to manage the handoff yourself.
 
 ## Other computers
 

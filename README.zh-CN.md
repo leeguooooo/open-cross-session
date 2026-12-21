@@ -71,14 +71,14 @@ ocs peek claude-1a2b3c4d                              # 看它最后几轮在做
 
 ## 飞书与群协作
 
-飞书消息、回复唤醒和群协作已迁入 [Shikigami · 式神](https://github.com/leeguooooo/shikigami/blob/main/README.zh-CN.md)。只使用会话互通的用户无需额外安装。旧命令 `ocs lark …` 会转发给 `shikigami lark …`。
+飞书回复和群协作由 [Shikigami · 式神](https://github.com/leeguooooo/shikigami/blob/main/README.zh-CN.md) 提供。之前用过 `ocs lark` 的用户直接运行 `ocs upgrade`。安装器检测旧状态，按需安装式神，迁移匹配的登录项并保留原来的轮询间隔。旧命令会转发到 `shikigami lark`。没有旧状态的用户不会额外安装。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/leeguooooo/shikigami/main/install.sh | sh
+ocs upgrade
 shikigami lark status
 ```
 
-沿用 `$OCS_HOME/lark`。切换前请阅读[登录项迁移说明](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md)。
+首次使用、手动安装或其他包管理器升级的用户，请参阅[迁移指南](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md#migrate-from-ocs-lark)。状态仍在 `$OCS_HOME/lark`。如需自行管理交接，可用 `OCS_MIGRATE_LARK=0` 跳过自动迁移。
 
 ## 跨电脑
 
