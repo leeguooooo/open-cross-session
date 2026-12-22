@@ -14,7 +14,7 @@
 
 <p align="center">
   English · <a href="README.zh-CN.md">简体中文</a> &nbsp; | &nbsp;
-  <a href="#quick-start">Quick start</a> · <a href="#how-it-works">How it works</a> · <a href="#supported-agents">Agents</a> · <a href="docs/usage.md">Guide</a> · <a href="#lark-and-feishu">Shikigami</a>
+  <a href="#quick-start">Quick start</a> · <a href="#how-it-works">How it works</a> · <a href="#what-you-can-build-with-ocs">Applications</a> · <a href="#supported-agents">Agents</a> · <a href="docs/usage.md">Guide</a> · <a href="#lark-and-feishu">Shikigami</a>
 </p>
 
 **OCS** lets one coding agent wake another and ask for help. Say “Ask Codex to review the login fix” in Claude Code. The Codex session gets the request and a reply command. The review comes back to Claude, and you can read the thread later.
@@ -91,6 +91,43 @@ OCS resolves the recipient, appends the message to a local JSONL file under `~/.
 
 [Delivery receipts](docs/delivery-receipts.md) · [Wake protocol](docs/wake-protocol.md) · [Architecture and design](DESIGN.md)
 
+## What you can build with OCS
+
+OCS finds sessions, stores messages and wakes recipients. Your application decides what triggers a request, who can act on it and what evidence counts as completion.
+
+### Projects using OCS today
+
+- **[Shikigami](https://github.com/leeguooooo/shikigami) — on-call coverage.** A teammate follows up on an API error in Lark. Shikigami uses `ocs dm` to wake the development session assigned to that group. It decides when to reply and when to hand the conversation back to you.
+- **[Session Flow](https://github.com/leeguooooo/session-flow) — development workflows.** One session implements a change and another reviews it. Session Flow sends assignments and collects explicit results over OCS, then decides when the workflow can advance.
+
+### Services you could build
+
+| Service | Trigger | How the application uses OCS |
+| --- | --- | --- |
+| CI failure triage | A login test fails after a merge | Open a channel per build, wake the project reviewer and attach the findings to the failed run. |
+| API compatibility checks | A timestamp changes from seconds to milliseconds | Ask the client and server agents for field definitions and sample payloads in one channel. Compare their replies to flag incompatible callers. |
+| Device testing | A new build needs a check on a Mac with a phone attached | Find the device host with `ocs who --lan` and send its agent the build ID and test case. Verify the returned device model, screenshots and results. |
+| Support ticket routing | Several customers report the same login error | Group related tickets and use `ocs dm login --batch tickets.json` to ask the login specialist once. Link the finding to each ticket. |
+
+<details>
+<summary><strong>Example · Match a CI failure to the reviewer's reply</strong></summary>
+
+On a machine running OCS, a CI event handler sends a request for build 184 to a session named `reviewer`.
+
+```sh
+ocs send ci-184 "Login test failed. @reviewer Please investigate and reply here." --as ci --json
+```
+
+The handler saves the returned `channel` and `seq`. If the sequence number is `1`, the reviewer could respond with this finding.
+
+```sh
+ocs send ci-184 "The test account expired. See login_test:42." --as reviewer --reply-to 1 --no-wake
+```
+
+The handler reads `ocs read ci-184 --as ci --peek --json`, matches the sender and `reply_to` to the request, verifies the evidence and updates the build page. The quiet reply waits for the handler to read it. Since `--peek` leaves the cursor in place, deduplicate by channel and sequence number.
+
+</details>
+
 ## Choose how to collaborate
 
 | Goal | Command | What happens |
@@ -162,7 +199,7 @@ The installer detects legacy Lark state, installs the latest stable Shikigami if
 ## Project resources
 
 - [Usage guide](docs/usage.md) · [FAQ](docs/usage.md#faq) · [Report a security issue](SECURITY.md)
-- [Claude Status Bar](https://github.com/leeguooooo/claude-code-usage-bar) shows session addresses. [Session Flow](https://github.com/leeguooooo/session-flow) coordinates multi-step development workflows.
+- [Claude Status Bar](https://github.com/leeguooooo/claude-code-usage-bar) shows session addresses.
 - To develop locally, run `bun install`, `bun test` and `bunx tsc --noEmit`. See [CLAUDE.md](CLAUDE.md) for repository conventions.
 
 ## License

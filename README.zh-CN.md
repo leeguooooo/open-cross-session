@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="README.md">English</a> · 简体中文 &nbsp; | &nbsp;
-  <a href="#快速开始">快速开始</a> · <a href="#工作原理">工作原理</a> · <a href="#支持的编程助手">支持的助手</a> · <a href="docs/usage.zh-CN.md">使用手册</a> · <a href="#飞书与群协作">式神</a>
+  <a href="#快速开始">快速开始</a> · <a href="#工作原理">工作原理</a> · <a href="#用-ocs-能做什么">应用案例</a> · <a href="#支持的编程助手">支持的助手</a> · <a href="docs/usage.zh-CN.md">使用手册</a> · <a href="#飞书与群协作">式神</a>
 </p>
 
 **OCS** 能让一个编程助手叫醒另一个。比如 Claude Code 修好登录问题后，你说「让 Codex 帮我看看，过期的登录链接还能不能用」。Codex 会收到问题和回复命令，审查结果直接回到 Claude 的会话里。
@@ -91,6 +91,43 @@ OCS 找到接收方后，先把消息追加到 `~/.ocs` 下的 JSONL 日志，�
 
 [投递回执](docs/delivery-receipts.md) · [唤醒协议](docs/wake-protocol.md) · [架构设计](DESIGN.md)
 
+## 用 OCS 能做什么
+
+OCS 找到目标会话后，会先保存消息，再尝试唤醒对方。什么时候发起任务、谁有权执行、怎样验收，都由应用决定。
+
+### 已经接入的项目
+
+- **[Shikigami · 式神](https://github.com/leeguooooo/shikigami/blob/main/README.zh-CN.md) — 消息值班。** 同事在飞书联调群里追问接口报错，式神通过 `ocs dm` 叫醒负责这个群的开发会话。式神负责判断是否需要回复，以及你回来时怎么交接。
+- **[Session Flow](https://github.com/leeguooooo/session-flow) — 自动化开发流程。** 一个会话写代码，另一个会话审查。Session Flow 通过 OCS 分派任务、收回每一步的结果，再按工作流规则决定是否进入下一步。
+
+### 还可以搭建的服务
+
+| 应用 | 什么时候用 | 应用怎样使用 OCS |
+| --- | --- | --- |
+| CI 故障排查 | 登录测试在合并后失败 | 按构建编号开频道，叫醒对应项目的助手，把排查证据挂回失败的构建。 |
+| 接口变更检查 | 服务端把字段从秒改成毫秒 | 在同一频道里分别询问客户端和服务端助手，收齐双方的字段定义和样例后，标出不兼容的调用。 |
+| 真机回归测试 | 新安装包需要在连接手机的 Mac 上验收 | 通过 `ocs who --lan` 找到设备所在机器的会话，发去构建号和测试用例。应用核对返回的设备型号、截图和测试结果。 |
+| 客服工单分流 | 多位用户报告同一种登录错误 | 先把重复工单归在一起，再用 `ocs dm login --batch tickets.json` 一次发给负责登录的助手。客服系统把结论关联回每张工单。 |
+
+<details>
+<summary><strong>示例：把一次 CI 失败和排查结果对应起来</strong></summary>
+
+在装有 OCS 的电脑上，让 CI 事件处理程序把第 184 次构建的失败消息发给已命名的 `reviewer` 会话。
+
+```sh
+ocs send ci-184 "登录测试失败了。@reviewer 请排查并在本频道回复。" --as ci --json
+```
+
+程序保存返回的 `channel` 和 `seq`。假设序号为 `1`，审查方查到原因后，可以这样回复。
+
+```sh
+ocs send ci-184 "测试账号已过期，见 login_test:42。" --as reviewer --reply-to 1 --no-wake
+```
+
+CI 程序用 `ocs read ci-184 --as ci --peek --json` 读取记录，按发送方和 `reply_to` 匹配原请求。它还要核对证据、更新构建页面。示例中的 `--no-wake` 让回信等程序来读，`--peek` 保留读取进度，程序可按频道和序号去重。
+
+</details>
+
 ## 常用协作方式
 
 | 想做什么 | 命令 | 结果 |
@@ -164,7 +201,7 @@ shikigami lark party list
 ## 项目资料
 
 - [使用手册](docs/usage.zh-CN.md) · [常见问题](docs/usage.zh-CN.md#常见问题) · [安全问题报告](SECURITY.md)
-- [Claude Status Bar](https://github.com/leeguooooo/claude-code-usage-bar) 显示各会话地址。[Session Flow](https://github.com/leeguooooo/session-flow) 用于安排多步开发工作。
+- [Claude Status Bar](https://github.com/leeguooooo/claude-code-usage-bar) 显示各会话地址。
 - 本地开发可依次运行 `bun install`、`bun test` 和 `bunx tsc --noEmit`。仓库约定见 [CLAUDE.md](CLAUDE.md)。
 
 ## 许可
