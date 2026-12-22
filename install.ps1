@@ -4,6 +4,26 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+# Use framework APIs in both Windows PowerShell and PowerShell 7, even when
+# running as a child of a shell with a different PSModulePath.
+function Get-OcsArchiveHash([string]$Path) {
+  $Stream = [IO.File]::OpenRead($Path)
+  $Hasher = [Security.Cryptography.SHA256]::Create()
+  try { return [BitConverter]::ToString($Hasher.ComputeHash($Stream)).Replace("-", "").ToLowerInvariant() }
+  finally { $Hasher.Dispose(); $Stream.Dispose() }
+}
+function Expand-OcsBinary([string]$Path, [string]$Name, [string]$Destination) {
+  if (-not ("System.IO.Compression.ZipFile" -as [type])) {
+    [void][Reflection.Assembly]::LoadWithPartialName("System.IO.Compression.FileSystem")
+  }
+  $ZipFile = [IO.Compression.ZipFile]::OpenRead($Path)
+  try {
+    $Entry = $ZipFile.GetEntry($Name)
+    if (!$Entry) { throw "Missing $Name in archive" }
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($Entry, $Destination, $false)
+  } finally { $ZipFile.Dispose() }
+}
+
 $Repo = "leeguooooo/open-cross-session"
 $InstallDir = if ($env:OCS_INSTALL_DIR) { $env:OCS_INSTALL_DIR } else { Join-Path $HOME ".local\bin" }
 $Asset = "ocs-windows-x64"
@@ -58,9 +78,9 @@ function Install-OcsLarkCompanion {
     Invoke-WebRequest $Address -UseBasicParsing -OutFile $Archive
     Invoke-WebRequest "$Address.sha256" -UseBasicParsing -OutFile "$Archive.sha256"
     $Digest = ((Get-Content "$Archive.sha256" -Raw).Trim() -split "\s+")[0]
-    if ((Get-FileHash $Archive -Algorithm SHA256).Hash -ne $Digest) { throw "Invalid Shikigami checksum" }
-    Expand-Archive -Path $Archive -DestinationPath "$Work\companion"
-    $New = "$Work\companion\shikigami.exe"
+    if ((Get-OcsArchiveHash $Archive) -ne $Digest) { throw "Invalid Shikigami checksum" }
+    $New = "$Work\shikigami.exe"
+    Expand-OcsBinary $Archive "shikigami.exe" $New
     $Version = & $New --version
     if ($LASTEXITCODE -ne 0 -or $Version -ne "shikigami $($Stable.Substring(1))") { throw "Shikigami version mismatch" }
     $Staged = "$Program.new-$([guid]::NewGuid())"
@@ -87,10 +107,10 @@ try {
   # Fail closed: the release always ships a .sha256; missing or mismatched means stop.
   Invoke-WebRequest -Uri "$Url.sha256" -OutFile "$Tmp\$Asset.zip.sha256" -UseBasicParsing
   $Expected = ((Get-Content "$Tmp\$Asset.zip.sha256" -Raw).Trim() -split "\s+")[0].ToLower()
-  $Actual = (Get-FileHash "$Tmp\$Asset.zip" -Algorithm SHA256).Hash.ToLower()
+  $Actual = Get-OcsArchiveHash "$Tmp\$Asset.zip"
   if (-not $Expected -or $Expected -ne $Actual) { throw "sha256 mismatch: expected $Expected got $Actual" }
 
-  Expand-Archive -Path "$Tmp\$Asset.zip" -DestinationPath $Tmp -Force
+  Expand-OcsBinary "$Tmp\$Asset.zip" "ocs.exe" "$Tmp\ocs.exe"
   & "$Tmp\ocs.exe" help | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "downloaded binary failed smoke test" }
   $GotVersion = ((& "$Tmp\ocs.exe" version | Select-Object -First 1) -split "\s+")[1]
