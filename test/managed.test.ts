@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import { tempDir, autoCleanupTempDirs } from "./tmp";
 import { join } from "node:path";
-import { writeFileSync, readFileSync } from "node:fs";
+import { existsSync, writeFileSync, readFileSync } from "node:fs";
 autoCleanupTempDirs();
 test.skipIf(process.platform === "win32")(
   "managed run claims once, resumes once and cancels its process group",
@@ -86,6 +86,9 @@ test.skipIf(process.platform === "win32")(
     try {
       await wait("attended", true);
       const first = await wait("state", "running");
+      // "running" is recorded at spawn; the script may not have written yet.
+      for (let i = 0; i < 50 && !existsSync(join(dir, "count")); i++)
+        await Bun.sleep(100);
       watch.stdin.write("pause\n");
       watch.stdin.flush();
       await wait("pauseRequested", true);
