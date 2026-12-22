@@ -13,6 +13,7 @@ case "$os-$arch" in
   darwin-arm64) asset="ocs-darwin-arm64" ;;
   darwin-x86_64) asset="ocs-darwin-x64" ;;
   linux-x86_64) asset="ocs-linux-x64" ;;
+  linux-arm64|linux-aarch64) asset="ocs-linux-arm64" ;;
   *) echo "unsupported platform: $os-$arch" >&2; exit 1 ;;
 esac
 
