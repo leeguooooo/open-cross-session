@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.49
+
 - **Using `ocs lark`?** Run `ocs upgrade` on macOS or Linux to migrate your existing watches and Party groups to [Shikigami](https://github.com/leeguooooo/shikigami). Old commands still forward. Check `shikigami lark status` after upgrading. Lark forwarding now also shows OCS update notices.
 
 - The macOS and Linux installer now resolves the latest stable Shikigami release during OCS Lark migration. It verifies the archive and reported version before installation and keeps newer binaries.
