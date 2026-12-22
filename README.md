@@ -10,6 +10,8 @@ machine or across paired computers. No server, no account.
 
 [中文文档](./README.zh-CN.md) · [Usage guide](./docs/usage.md)
 
+> **Lark and Feishu group collaboration has moved to [Shikigami](https://github.com/leeguooooo/shikigami).** Follow replies and coordinate debugging from your signed-in account. OCS wakes the right development session. [Join a group](https://github.com/leeguooooo/shikigami/blob/main/docs/party.md) · [Migrate from OCS](#lark-and-feishu)
+
 https://github.com/user-attachments/assets/4c86fd18-f935-467b-ac23-5283d40bb63d
 
 ## Install
@@ -72,16 +74,19 @@ ocs peek claude-1a2b3c4d                                            # its last t
 
 ## Lark and Feishu
 
-For long-running support sessions, see [receiver and worker roles](docs/session-roles.md).
-
-[Shikigami](https://github.com/leeguooooo/shikigami) handles Lark replies and group collaboration. If you used `ocs lark`, run `ocs upgrade`. The installer detects legacy state, installs Shikigami if needed and moves a matching login item. It keeps the existing poll interval. Old commands forward to `shikigami lark`. Other installations skip the companion download.
+**New to Lark Party?** Install [Shikigami](https://github.com/leeguooooo/shikigami#quick-start) on macOS or Linux and sign in to `lark-cli` as yourself. In the development session that should receive replies, replace `oc_example` with the group ID. Joining an existing group sends no message.
 
 ```sh
-ocs upgrade
-shikigami lark status
+curl -fsSL https://raw.githubusercontent.com/leeguooooo/shikigami/main/install.sh | sh
+shikigami lark party join oc_example
+shikigami lark party list
 ```
 
-For new setups, manual installs or other package managers, follow the [migration guide](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md#migrate-from-ocs-lark). State stays in `$OCS_HOME/lark`. Set `OCS_MIGRATE_LARK=0` to manage the handoff yourself.
+**Already using `ocs lark`?** Run `ocs upgrade`, then check `shikigami lark status`. When the installer detects legacy state, it installs Shikigami if needed and moves a matching login item. It preserves the polling interval, watches and group memberships under `$OCS_HOME/lark`. Existing scripts using `ocs lark party` forward to `shikigami lark party`.
+
+[Group collaboration](https://github.com/leeguooooo/shikigami/blob/main/docs/party.md) · [Manual migration and rollback](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md#migrate-from-ocs-lark) · [On-call handoff](https://github.com/leeguooooo/shikigami/blob/main/docs/oncall.md) · [Receiver and worker roles](docs/session-roles.md)
+
+Set `OCS_MIGRATE_LARK=0` to manage migration yourself.
 
 ## Other computers
 
