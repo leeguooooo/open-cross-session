@@ -21,6 +21,10 @@
 
 `ocs` is a local CLI. It works on one computer with no OCS account or server. Pair a second computer when you need a different build environment.
 
+[![OCS architecture. Shikigami, Session Flow and four example services share session discovery, channel history, wake delivery and routing to local agents and agents on paired computers.](docs/assets/applications.svg)](docs/assets/applications.svg)
+
+[Explore two integrations and four service ideas](#what-you-can-build-with-ocs)
+
 > **Using `ocs lark`?** Lark group collaboration and on-call coverage now live in [Shikigami](https://github.com/leeguooooo/shikigami). Run `ocs upgrade` to [bring your watches and groups along](#lark-and-feishu).
 
 ## Quick start

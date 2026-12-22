@@ -21,6 +21,10 @@
 
 单机使用无需注册 OCS 账号或部署服务器。想把测试交给另一台电脑上的助手？先把两台电脑配对就行。
 
+[![OCS 应用架构。上层是已接入的式神、Session Flow 和四种应用示例。中间的 OCS 提供会话发现、消息存储、唤醒和跨机路由，连接下层本机与配对电脑上的助手。](docs/assets/applications.zh-CN.svg)](docs/assets/applications.zh-CN.svg)
+
+[查看两个已接入项目和四个应用示例](#用-ocs-能做什么)
+
 > **以前用过 `ocs lark`？** 飞书私聊、群协作和值班已迁到 [Shikigami · 式神](https://github.com/leeguooooo/shikigami/blob/main/README.zh-CN.md)。运行 `ocs upgrade` 即可[迁移已有的群和监听记录](#飞书与群协作)。
 
 ## 快速开始

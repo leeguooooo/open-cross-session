@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="638" viewBox="0 0 1280 638" role="img" aria-labelledby="title desc">
+<title id="title">基于 OCS 的应用架构</title>
+<desc id="desc">式神和 Session Flow 已经接入。CI 排查、接口检查、真机测试和工单分流是应用示例。OCS 连接本机与配对电脑的会话。</desc>
+<defs>
+ <pattern id="dots" width="19" height="19" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#bccdd9" opacity=".55"/></pattern>
+ <linearGradient id="core" x1="0" y1="0" x2="1" y2="0.8"><stop stop-color="#122443"/><stop offset="1" stop-color="#163b55"/></linearGradient>
+ </defs>
+<rect x="0" y="0" width="1280" height="638" rx="24" fill="#f2f7fa" stroke="none" stroke-width="2"/>
+<rect x="0" y="0" width="1280" height="638" rx="24" fill="url(#dots)" stroke="none" stroke-width="2"/>
+<circle cx="42" cy="40" r="7" fill="#076c68" stroke="none" stroke-width="2"/>
+<text x="60" y="48" fill="#076c68" text-anchor="start" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="700" font-size="23" letter-spacing="0">已接入的项目</text>
+<path d="M220 40H420" fill="none" stroke="#8fc7be" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="457" cy="40" r="6" fill="#fff8f0" stroke="#9a4b28" stroke-width="3"/>
+<text x="475" y="48" fill="#9a4b28" text-anchor="start" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="700" font-size="23" letter-spacing="0">可开发的应用服务</text>
+<path d="M680 40H1244" fill="none" stroke="#ddbda8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M135 223V283" fill="none" stroke="#076c68" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M130 246l5-6 5 6M130 257l5 6 5-6" fill="none" stroke="#076c68" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="42" y="74" width="186" height="150" rx="15" fill="#dbe6ec" stroke="none" stroke-width="2"/>
+<rect x="42" y="70" width="186" height="150" rx="15" fill="#e0f6f0" stroke="#75b7ae" stroke-width="2"/>
+<g transform="translate(135 117) scale(1.13)">
+<path fill="#a0e9d8" d="M-27-18L-9-11Q0-14 9-11L27-18L22 4Q16 15 0 23Q-16 15-22 4Z"/>
+<path d="M-27-18L-9-11Q0-14 9-11L27-18L22 4Q16 15 0 23Q-16 15-22 4ZM-22 4Q-9 2 0 19Q9 2 22 4M-13-2l5 4M13-2L8 2" fill="none" stroke="#076c68" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="0" cy="13" r="3" fill="#076c68" stroke="none" stroke-width="2"/>
+</g>
+<text x="135" y="173" fill="#142e4a" text-anchor="middle" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="700" font-size="24" letter-spacing="0">Shikigami</text>
+<text x="135" y="202" fill="#47617a" text-anchor="middle" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="400" font-size="21" letter-spacing="0">消息值班</text>
+<path d="M337 223V283" fill="none" stroke="#076c68" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M332 246l5-6 5 6M332 257l5 6 5-6" fill="none" stroke="#076c68" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="244" y="74" width="186" height="150" rx="15" fill="#dbe6ec" stroke="none" stroke-width="2"/>
+<rect x="244" y="70" width="186" height="150" rx="15" fill="#e0f6f0" stroke="#75b7ae" stroke-width="2"/>
+<g transform="translate(337 117) scale(1.13)">
+<path d="M-20 -10V5Q-20 13-12 13H13M-13-14H12Q20-14 20-6V6" fill="none" stroke="#076c68" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="-27" y="-21" width="14" height="14" rx="3" fill="#a0e9d8" stroke="#076c68" stroke-width="3"/>
+<rect x="13" y="6" width="14" height="14" rx="3" fill="#a0e9d8" stroke="#076c68" stroke-width="3"/>
+<path d="M-5-3l5 5 9-10" fill="none" stroke="#076c68" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="337" y="173" fill="#142e4a" text-anchor="middle" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="700" font-size="24" letter-spacing="0">Session Flow</text>
+<text x="337" y="202" fill="#47617a" text-anchor="middle" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="400" font-size="21" letter-spacing="0">开发流程编排</text>
+<path d="M539 223V283" fill="none" stroke="#9a4b28" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M534 246l5-6 5 6M534 257l5 6 5-6" fill="none" stroke="#9a4b28" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="446" y="74" width="186" height="150" rx="15" fill="#dbe6ec" stroke="none" stroke-width="2"/>
+<rect x="446" y="70" width="186" height="150" rx="15" fill="#fffcf8" stroke="#d9bba5" stroke-width="2"/>
+<g transform="translate(539 117) scale(1.13)">
+<rect x="-27" y="-19" width="40" height="33" rx="5" fill="#ffd0a0" stroke="#9a4b28" stroke-width="3"/>
+<path d="M-19-8l6 5-6 5M-8 4h5" fill="none" stroke="#9a4b28" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="13" cy="6" r="11" fill="#fffcf8" stroke="#9a4b28" stroke-width="3"/>
+<path d="M21 14l8 8M13 1v5" fill="none" stroke="#9a4b28" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="13" cy="10" r="1.6" fill="#9a4b28" stroke="none" stroke-width="2"/>
+</g>
+<text x="539" y="173" fill="#142e4a" text-anchor="middle" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="700" font-size="24" letter-spacing="0">CI 故障排查</text>
+<text x="539" y="202" fill="#47617a" text-anchor="middle" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="400" font-size="21" letter-spacing="0">定位构建失败</text>
+<path d="M741 223V283" fill="none" stroke="#9a4b28" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M736 246l5-6 5 6M736 257l5 6 5-6" fill="none" stroke="#9a4b28" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="648" y="74" width="186" height="150" rx="15" fill="#dbe6ec" stroke="none" stroke-width="2"/>
+<rect x="648" y="70" width="186" height="150" rx="15" fill="#fffcf8" stroke="#d9bba5" stroke-width="2"/>
+<g transform="translate(741 117) scale(1.13)">
+<path d="M-17-18H-22Q-26-18-26-13V-6Q-26 0-32 0Q-26 0-26 6V13Q-26 18-20 18H-17M17-18H22Q26-18 26-13V-6Q26 0 32 0Q26 0 26 6V13Q26 18 20 18H17" fill="none" stroke="#9a4b28" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="0" cy="0" r="15" fill="#ffd0a0" stroke="none" stroke-width="2"/>
+<path d="M-9 0L-3 6 9-7" fill="none" stroke="#9a4b28" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="741" y="173" fill="#142e4a" text-anchor="middle" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="700" font-size="24" letter-spacing="0">接口检查</text>
+<text x="741" y="202" fill="#47617a" text-anchor="middle" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="400" font-size="21" letter-spacing="0">对比协议变更</text>
+<path d="M943 223V283" fill="none" stroke="#9a4b28" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M938 246l5-6 5 6M938 257l5 6 5-6" fill="none" stroke="#9a4b28" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="850" y="74" width="186" height="150" rx="15" fill="#dbe6ec" stroke="none" stroke-width="2"/>
+<rect x="850" y="70" width="186" height="150" rx="15" fill="#fffcf8" stroke="#d9bba5" stroke-width="2"/>
+<g transform="translate(943 117) scale(1.13)">
+<rect x="-17" y="-24" width="30" height="48" rx="5" fill="#ffd0a0" stroke="#9a4b28" stroke-width="3"/>
+<path d="M-6-18H2M-5 18H1" fill="none" stroke="#9a4b28" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="14" cy="3" r="13" fill="#fffcf8" stroke="#9a4b28" stroke-width="3"/>
+<path d="M7 3l5 5 9-10" fill="none" stroke="#9a4b28" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="943" y="173" fill="#142e4a" text-anchor="middle" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="700" font-size="24" letter-spacing="0">真机测试</text>
+<text x="943" y="202" fill="#47617a" text-anchor="middle" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="400" font-size="21" letter-spacing="0">在手机上跑用例</text>
+<path d="M1145 223V283" fill="none" stroke="#9a4b28" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M1140 246l5-6 5 6M1140 257l5 6 5-6" fill="none" stroke="#9a4b28" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="1052" y="74" width="186" height="150" rx="15" fill="#dbe6ec" stroke="none" stroke-width="2"/>
+<rect x="1052" y="70" width="186" height="150" rx="15" fill="#fffcf8" stroke="#d9bba5" stroke-width="2"/>
+<g transform="translate(1145 117) scale(1.13)">
+<path fill="#ffd0a0" d="M-25-16H25V-7Q13 0 25 7V17H-25V7Q-13 0-25-7Z"/>
+<path d="M-25-16H25V-7Q13 0 25 7V17H-25V7Q-13 0-25-7ZM-9-15V-10M-9-4V4M-9 10V15M-2 0H13M7-6l6 6-6 6" fill="none" stroke="#9a4b28" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="1145" y="173" fill="#142e4a" text-anchor="middle" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="700" font-size="24" letter-spacing="0">客服工单</text>
+<text x="1145" y="202" fill="#47617a" text-anchor="middle" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="400" font-size="21" letter-spacing="0">分派用户工单</text>
+<rect x="36" y="286" width="1208" height="185" rx="20" fill="#a4c5d1" stroke="none" stroke-width="2"/>
+<rect x="36" y="279" width="1208" height="185" rx="20" fill="url(#core)" stroke="none" stroke-width="2"/>
+<circle cx="135" cy="280" r="6" fill="#90f4d9" stroke="#112943" stroke-width="2.6"/>
+<circle cx="337" cy="280" r="6" fill="#90f4d9" stroke="#112943" stroke-width="2.6"/>
+<circle cx="539" cy="280" r="6" fill="#ffcb99" stroke="#112943" stroke-width="2.6"/>
+<circle cx="741" cy="280" r="6" fill="#ffcb99" stroke="#112943" stroke-width="2.6"/>
+<circle cx="943" cy="280" r="6" fill="#ffcb99" stroke="#112943" stroke-width="2.6"/>
+<circle cx="1145" cy="280" r="6" fill="#ffcb99" stroke="#112943" stroke-width="2.6"/>
+<g transform="translate(88 324) scale(1)">
+<circle cx="0" cy="0" r="22" fill="none" stroke="#9cf5de" stroke-width="3"/>
+<path d="M-10-7l8 7-8 7M3 7H12" fill="none" stroke="#9cf5de" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="126" y="337" fill="#ffffff" text-anchor="start" font-family="0" font-weight="700" font-size="39" letter-spacing="0">OCS</text>
+<path d="M237 305v36" fill="none" stroke="#66859e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+<text x="260" y="333" fill="#e3edf7" text-anchor="start" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="600" font-size="28" letter-spacing="0">智能体通信基础设施</text>
+<text x="1205" y="332" fill="#9ed8d7" text-anchor="end" font-family="0" font-weight="500" font-size="21" letter-spacing="0">Open Cross-session</text>
+<path d="M72 359H1208" fill="none" stroke="#46647c" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M340 380v60" fill="none" stroke="#46647c" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M640 380v60" fill="none" stroke="#46647c" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M940 380v60" fill="none" stroke="#46647c" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="190" y="400" fill="#fff" text-anchor="middle" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="600" font-size="24" letter-spacing="0">会话发现</text>
+<text x="190" y="434" fill="#a3efde" text-anchor="middle" font-family="Menlo,Consolas,Liberation Mono,monospace" font-weight="400" font-size="21" letter-spacing="0">ocs who</text>
+<text x="490" y="400" fill="#fff" text-anchor="middle" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="600" font-size="24" letter-spacing="0">消息存储</text>
+<text x="490" y="434" fill="#a3efde" text-anchor="middle" font-family="Menlo,Consolas,Liberation Mono,monospace" font-weight="400" font-size="21" letter-spacing="0">ocs send / ocs read</text>
+<text x="790" y="400" fill="#fff" text-anchor="middle" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="600" font-size="24" letter-spacing="0">会话唤醒</text>
+<text x="790" y="434" fill="#a3efde" text-anchor="middle" font-family="Menlo,Consolas,Liberation Mono,monospace" font-weight="400" font-size="21" letter-spacing="0">ocs dm · @name</text>
+<text x="1090" y="400" fill="#fff" text-anchor="middle" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="600" font-size="24" letter-spacing="0">跨机路由</text>
+<text x="1090" y="434" fill="#a3efde" text-anchor="middle" font-family="Menlo,Consolas,Liberation Mono,monospace" font-weight="400" font-size="21" letter-spacing="0">ocs lan</text>
+<path d="M332 464V520" fill="none" stroke="#355675" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="332" cy="465" r="5" fill="#a3efde" stroke="#112943" stroke-width="2"/>
+<path d="M326 506l6 7 6-7" fill="none" stroke="#355675" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="36" y="519" width="592" height="92" rx="14" fill="#ffffff" stroke="#b9cddb" stroke-width="2"/>
+<g transform="translate(93 564) scale(1)">
+<rect x="-26" y="-21" width="52" height="37" rx="4" fill="#dff5f2" stroke="#142e4a" stroke-width="3"/>
+<path d="M-33 22H33M-11-9l7 7-7 7M1 5H12" fill="none" stroke="#142e4a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="146" y="558" fill="#142e4a" text-anchor="start" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="700" font-size="25" letter-spacing="0">本机上的助手</text>
+<text x="146" y="588" fill="#47617a" text-anchor="start" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="400" font-size="21" letter-spacing="0">Claude Code、Codex、Pi、OpenCode 等</text>
+<path d="M948 464V520" fill="none" stroke="#355675" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 7"/>
+<circle cx="948" cy="465" r="5" fill="#a3efde" stroke="#112943" stroke-width="2"/>
+<path d="M942 506l6 7 6-7" fill="none" stroke="#355675" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="652" y="519" width="592" height="92" rx="14" fill="#ffffff" stroke="#b9cddb" stroke-width="2"/>
+<g transform="translate(709 564) scale(1)">
+<rect x="-31" y="-19" width="38" height="29" rx="4" fill="#fff0e1" stroke="#142e4a" stroke-width="3"/>
+<rect x="-5" y="-5" width="36" height="27" rx="4" fill="#e4f6f4" stroke="#142e4a" stroke-width="3"/>
+<path d="M-28 16h15M13-18h13v7" fill="none" stroke="#142e4a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="13" cy="9" r="4" fill="#076c68" stroke="none" stroke-width="2"/>
+</g>
+<text x="762" y="558" fill="#142e4a" text-anchor="start" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="700" font-size="25" letter-spacing="0">配对电脑上的助手</text>
+<text x="762" y="588" fill="#47617a" text-anchor="start" font-family="Arial,Helvetica,PingFang SC,Microsoft YaHei,Heiti SC,Noto Sans CJK SC,sans-serif" font-weight="400" font-size="21" letter-spacing="0">按需启用局域网或 VPN · reviewer@mini</text>
+</svg>
