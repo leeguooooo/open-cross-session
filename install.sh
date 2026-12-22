@@ -91,8 +91,8 @@ migrate_lark() {
     existing=$(command -v shikigami 2>/dev/null || true)
     case "$existing" in /*) companion="$existing" ;; esac
   fi
-  # First release with the persistent on-call service and tap menu.
-  companion_version=0.3.0
+  # First release with group priority, duplicate protection and automatic fallback.
+  companion_version=0.4.0
   need=1
   if [ -e "$companion" ] || [ -L "$companion" ]; then
     reported=$("$companion" --version 2>/dev/null || true)
@@ -122,7 +122,7 @@ migrate_lark() {
     else
       sum=$(sha256sum "$script" | awk '{print $1}')
     fi
-    if [ "$sum" != e73053c696a89cd3905147af1b77bd12e4b579c82be727a08bb9bc936bc2bab4 ]; then
+    if [ "$sum" != 8c1efa3fc9dbeb866e39cb693107827a29a95e0694ea9bdb2f682f658ff7e3ef ]; then
       echo "Shikigami installer checksum mismatch" >&2
       return 1
     fi
