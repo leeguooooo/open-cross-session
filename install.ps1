@@ -27,6 +27,57 @@ if ($env:OCS_VERSION) {
 }
 if ($Tag -notmatch '^v\d+\.\d+\.\d+$') { throw "could not determine the ocs release to install (got '$Tag'); set OCS_VERSION=x.y.z to pin one" }
 
+# Shared OCS_HOME keeps migrated watches, Party memberships and cursors in place.
+function Install-OcsLarkCompanion {
+  param([string]$Destination, [string]$Work)
+  if ($env:OCS_MIGRATE_LARK -eq "0") { return }
+  $StateRoot = if ($env:OCS_HOME) { $env:OCS_HOME } else { Join-Path $HOME ".ocs" }
+  $Lark = Join-Path $StateRoot "lark"
+  if (!(Test-Path -LiteralPath "$Lark\state.json") -and !(Test-Path -LiteralPath "$Lark\poller.json") -and !(Test-Path -LiteralPath "$Lark\migration.pending.json")) { return }
+
+  $Base = "https://github.com/leeguooooo/shikigami/releases"
+  $Req = [Net.HttpWebRequest]::Create("$Base/latest")
+  $Req.Method = "HEAD"
+  $Req.AllowAutoRedirect = $false
+  $Resp = $Req.GetResponse()
+  try { $Redirect = $Resp.Headers["Location"] } finally { $Resp.Close() }
+  if (!$Redirect -or !$Redirect.StartsWith("$Base/tag/")) { throw "Invalid Shikigami release redirect" }
+  $Stable = $Redirect.Substring("$Base/tag/".Length)
+  if ($Stable -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw "Invalid stable release" }
+  $Program = Join-Path $Destination "shikigami.exe"
+  $Need = $true
+  if (Test-Path -LiteralPath $Program) {
+    $Current = & $Program --version
+    if ($LASTEXITCODE -ne 0 -or $Current -notmatch '^shikigami ([0-9]+\.[0-9]+\.[0-9]+)$') { throw "Not a Shikigami binary: $Program" }
+    $Need = [version]$Matches[1] -lt [version]($Stable.Substring(1))
+  }
+  if ($Need) {
+    Write-Host "Installing Shikigami $Stable for OCS Lark"
+    $Address = "$Base/download/$Stable/shikigami-windows-x64.zip"
+    $Archive = Join-Path $Work "shikigami.zip"
+    Invoke-WebRequest $Address -UseBasicParsing -OutFile $Archive
+    Invoke-WebRequest "$Address.sha256" -UseBasicParsing -OutFile "$Archive.sha256"
+    $Digest = ((Get-Content "$Archive.sha256" -Raw).Trim() -split "\s+")[0]
+    if ((Get-FileHash $Archive -Algorithm SHA256).Hash -ne $Digest) { throw "Invalid Shikigami checksum" }
+    Expand-Archive -Path $Archive -DestinationPath "$Work\companion"
+    $New = "$Work\companion\shikigami.exe"
+    $Version = & $New --version
+    if ($LASTEXITCODE -ne 0 -or $Version -ne "shikigami $($Stable.Substring(1))") { throw "Shikigami version mismatch" }
+    $Staged = "$Program.new-$([guid]::NewGuid())"
+    Copy-Item -LiteralPath $New -Destination $Staged
+    $Backup = "$Program.old-$([guid]::NewGuid())"
+    if (Test-Path -LiteralPath $Program) { Move-Item -LiteralPath $Program -Destination $Backup }
+    try { Move-Item -LiteralPath $Staged -Destination $Program } catch {
+      if (Test-Path -LiteralPath $Backup) { Move-Item -LiteralPath $Backup -Destination $Program }
+      throw
+    }
+    if (Test-Path -LiteralPath $Backup) { Remove-Item -LiteralPath $Backup -ErrorAction SilentlyContinue }
+  }
+  & $Program lark migrate --json
+  if ($LASTEXITCODE -ne 0) { throw "Lark migration failed. Kept the old OCS installation." }
+  Write-Host "Lark watches and groups now use Shikigami. Check: shikigami lark status"
+}
+
 $Url = "https://github.com/$Repo/releases/download/$Tag/$Asset.zip"
 $Tmp = Join-Path ([IO.Path]::GetTempPath()) ("ocs-install-" + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $Tmp | Out-Null
@@ -47,6 +98,7 @@ try {
 
   New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
   $Target = Join-Path $InstallDir "ocs.exe"
+  Install-OcsLarkCompanion -Destination $InstallDir -Work $Tmp
 
   # A running LAN daemon locks ocs.exe: stop it first, restart on the new binary after.
   $RestartLan = $false

@@ -16,6 +16,8 @@ https://github.com/user-attachments/assets/4c86fd18-f935-467b-ac23-5283d40bb63d
 
 ## Install
 
+Downloads cover Apple Silicon and Intel Macs, Linux x64 and ARM64, and Windows x64. Upgrades detect existing Lark state and preserve group ownership and cursors.
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.sh | sh
 ```
@@ -74,7 +76,7 @@ ocs peek claude-1a2b3c4d                                            # its last t
 
 ## Lark and Feishu
 
-**New to Lark Party?** Install [Shikigami](https://github.com/leeguooooo/shikigami#quick-start) on macOS or Linux and sign in to `lark-cli` as yourself. In the development session that should receive replies, replace `oc_example` with the group ID. Joining an existing group sends no message.
+**New to Lark Party?** Install [Shikigami](https://github.com/leeguooooo/shikigami#quick-start) on macOS, Linux or Windows and sign in to `lark-cli` as yourself. In the development session that should receive replies, replace `oc_example` with the group ID. Joining an existing group sends no message.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/leeguooooo/shikigami/main/install.sh | sh

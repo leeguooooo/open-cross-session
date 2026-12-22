@@ -15,6 +15,8 @@ https://github.com/user-attachments/assets/6fedd0cc-af15-4caf-9027-d0f149676ea6
 
 ## 安装
 
+支持 Apple Silicon 和 Intel Mac、Linux x64 和 ARM64、Windows x64。升级时会自动检测原有飞书状态，保留群绑定和监听进度。
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.sh | sh
 ```
@@ -73,7 +75,7 @@ ocs peek claude-1a2b3c4d                              # 看它最后几轮在做
 
 ## 飞书与群协作
 
-**首次使用** · 在 macOS 或 Linux 上安装 [Shikigami](https://github.com/leeguooooo/shikigami/blob/main/README.zh-CN.md)，用自己的账号登录 `lark-cli`。在要接收消息的开发会话里运行下面的命令，把 `oc_example` 换成实际群 ID。加入已有群不会发群消息。
+**首次使用** · 在 macOS、Linux 或 Windows 上安装 [Shikigami](https://github.com/leeguooooo/shikigami/blob/main/README.zh-CN.md)，用自己的账号登录 `lark-cli`。在要接收消息的开发会话里运行下面的命令，把 `oc_example` 换成实际群 ID。加入已有群不会发群消息。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/leeguooooo/shikigami/main/install.sh | sh
