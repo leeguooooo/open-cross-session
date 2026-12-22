@@ -9,8 +9,8 @@ test("release workflow signs and smokes macOS binaries before packaging", () => 
   const smoke = workflow.indexOf("run: ./ocs help");
   const archive = workflow.indexOf("tar -czf ${{ matrix.asset }}.tar.gz ocs");
   // matrix comes from fromJSON(...) so USE_HOSTED_RUNNERS can switch runners
-  expect(workflow).toContain('{"os":"macos-26","target":"bun-darwin-arm64"');
-  expect(workflow).toContain('{"os":"macos-26-intel","target":"bun-darwin-x64"');
+  expect(workflow).toContain('{"os":"macos-15","target":"bun-darwin-arm64"');
+  expect(workflow).toContain('{"os":"macos-15-intel","target":"bun-darwin-x64"');
   expect(sign).toBeGreaterThan(0);
   expect(verify).toBeGreaterThan(sign);
   expect(smoke).toBeGreaterThan(verify);
@@ -76,4 +76,11 @@ test("every release carries notes from CHANGELOG.md (no more empty release pages
   expect(notes.status).toBe(0);
   expect(notes.stdout).toContain("install.ps1");
   expect(spawnSync("sh", ["scripts/release-notes.sh", "v99.0.0"], { cwd: join(import.meta.dir, ".."), encoding: "utf8" }).status).toBe(1);
+});
+
+test("self-hosting never drops Linux, Intel or Windows assets", () => {
+  const workflow = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "release.yml"), "utf8");
+  for (const asset of ["ocs-darwin-arm64", "ocs-darwin-x64", "ocs-linux-x64", "ocs-linux-arm64", "ocs-windows-x64"])
+    expect(workflow.slice(workflow.indexOf("expected="))).toContain(asset);
+  expect(workflow.slice(workflow.indexOf("  windows:"),workflow.indexOf("  publish:"))).not.toContain("USE_HOSTED_RUNNERS");
 });

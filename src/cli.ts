@@ -6,7 +6,7 @@ import { installOpenCodeIntegration, openCodePluginCurrent, openCodePluginPath, 
 // 命令面沿用 party CLI 的使用习惯（ocs 从 AgentParty 孵化；AgentParty 已停止维护）。
 // 输出全部走 i18n 目录（英文 canonical，OCS_LANG/locale 选 zh）。
 
-import { chmodSync, mkdirSync, readFileSync, realpathSync, statSync, writeSync } from "node:fs";
+import { existsSync, chmodSync, mkdirSync, readFileSync, realpathSync, statSync, writeSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { batchBody } from "./batch.ts";
 import { readRecordTail, seenWakes, sessionRecordPath, type SeenSource } from "./seen-wakes.ts";
@@ -170,7 +170,7 @@ import {
   upgradeCheckEnabled,
 } from "./upgrade.ts";
 
-export const OCS_VERSION = "0.9.47";
+export const OCS_VERSION = "0.9.49";
 
 const LANG = detectLang();
 const M = messages(LANG);
@@ -1609,6 +1609,12 @@ function cmdCodexSessions(parsed: Parsed): void {
   for (const s of sessions) console.log(formatCodexSessionLine(s));
 }
 
+function larkMigrationHint(): string | null {
+  if (process.platform === "win32" || process.env.OCS_MIGRATE_LARK === "0") return null;
+  if (!["state.json", "poller.json", "migration.pending.json"].some(file => existsSync(join(ocsHome(), "lark", file)))) return null;
+  return M.larkMigrationHint;
+}
+
 /** `ocs upgrade`：查最新 release 并复用 install.sh 升级；--check 只报告。
  * --party 已从帮助里去掉（AgentParty 停止维护），旧脚本仍可调用：只打印跨机器怎么用 ocs lan。 */
 async function cmdUpgrade(parsed: Parsed): Promise<void> {
@@ -1646,6 +1652,8 @@ async function cmdUpgrade(parsed: Parsed): Promise<void> {
   }
   if (check.status === "current") {
     console.log(M.upgradeCurrent(check.current));
+    const hint = larkMigrationHint();
+    if (hint) console.log(hint);
     console.log(M.upgradePartyHint);
     return;
   }
@@ -1846,6 +1854,8 @@ async function cmdDoctor(parsed: Parsed): Promise<void> {
   }
 
   console.log(M.doctorData);
+  const hint = larkMigrationHint();
+  if (hint) console.log(hint);
   const home = ocsHome();
   try {
     let stat = statSync(home);
@@ -1894,7 +1904,17 @@ addressed as \`<address>@<peer>\` (\`ocs who --lan\` lists them).
 
 ## Install
 
-If \`ocs\` is missing, use \`use install ocs@0.9.29\` on Apple Silicon with the use manager installed. Otherwise download the matching archive from [GitHub Releases](https://github.com/leeguooooo/open-cross-session/releases), check its SHA-256 against the published sidecar, and install the verified binary on PATH.
+On macOS and Linux, install the latest stable CLI from GitHub Releases:
+
+\`\`\`sh
+curl -fsSL https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.sh | sh
+\`\`\`
+
+On Windows use \`irm https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.ps1 | iex\`.
+
+## Existing Lark or Feishu users
+
+When the user asks about \`ocs lark\`, Lark Party or a missing Lark receiver, explain that [Shikigami](https://github.com/leeguooooo/shikigami) now handles these conversations. Check \`ocs upgrade --check\` and whether \`shikigami\` is installed. If an upgrade is available, tell the user that \`ocs upgrade\` detects legacy Lark state and installs the latest stable Shikigami. If OCS is current but migration is still needed, rerun the OCS installer above with the same user and OCS_HOME. After migration check \`shikigami lark status\` and \`shikigami lark party list\`. Do not start a second receiver or recreate existing groups.
 
 ## Upgrade
 
@@ -2376,12 +2396,13 @@ async function main(): Promise<void> {
       process.exitCode = 4;
       return;
     }
-    console.error("ocs lark → shikigami lark");
+    maybeUpdateNotice(OCS_VERSION, command, selfCommand());
+    console.error(M.larkForward);
     // Hooks and login items often run without the user's shell PATH.
     const path = [process.env.PATH, dirname(process.execPath), join(homedir(), ".local", "bin")]
       .filter(Boolean).join(delimiter);
     const bin = Bun.which("shikigami", { PATH: path });
-    if (!bin) fail("Install Shikigami first: https://github.com/leeguooooo/shikigami#quick-start");
+    if (!bin) fail(M.larkMigrationHint);
     const child = spawnSync(bin!, ["lark", ...leadingAs, ...rest], {
       env: { ...process.env, PATH: path }, stdio: "inherit",
     });

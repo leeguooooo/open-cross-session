@@ -47,10 +47,14 @@ while [ "$#" -gt 0 ]; do
 done
 printf '%s\\n' "$url" >> "$INSTALL_TEST_CURL_LOG"
 if [ "$head" = 1 ]; then
+  case "$url" in
+    */shikigami/releases/latest) INSTALL_TEST_LATEST_LOCATION="$SHIKI_LOCATION" ;;
+  esac
   printf 'HTTP/2 302\\r\\nLocation: %s\\r\\ncontent-length: 0\\r\\n\\r\\n' "$INSTALL_TEST_LATEST_LOCATION"
   exit 0
 fi
 case "$out" in
+  *shikigami-*.sha256) echo "\${SHIKI_CHECKSUM:-deadbeef}  archive" > "$out" ;;
   *.sha256) printf '%s\\n' 'deadbeef  archive' > "$out" ;;
   *) printf '%s\\n' 'archive' > "$out" ;;
 esac
@@ -58,11 +62,30 @@ esac
   executable(join(bin, "shasum"), `#!/bin/sh
 printf '%s\\n' 'deadbeef  archive'
 `);
+  executable(join(bin, "codesign"), `#!/bin/sh
+exit "\${SHIKI_SIGNATURE_EXIT:-0}"
+`);
   executable(join(bin, "tar"), `#!/bin/sh
+archive="$2"
 dest=""
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "-C" ]; then dest="$2"; shift 2; else shift; fi
 done
+case "$archive" in
+  *shikigami-*.tar.gz)
+    cat > "$dest/shikigami" <<'MOCK'
+#!/bin/sh
+case "$*" in
+  --version) echo "shikigami $SHIKI_BINARY_VERSION" ;;
+  "lark migrate --json") test "$("$SHIKIGAMI_LEGACY_OCS" version)" = legacy || exit 8
+    echo "$OCS_HOME" >> "$INSTALL_TEST_BINARY_LOG" ;;
+  "lark _refresh") exit 0 ;;
+  *) exit 7 ;;
+esac
+MOCK
+    chmod +x "$dest/shikigami"
+    exit 0 ;;
+esac
 printf '%s\\n' '#!/bin/sh' \\
   'case "$1" in' \\
   '  help) exit 0 ;;' \\
@@ -196,6 +219,8 @@ describe("automatic Shikigami migration", () => {
   function legacy() {
     const f = fixture();
     f.env.TEST_BINARY_VERSION = f.env.OCS_VERSION = "0.9.45";
+    f.env.SHIKI_LOCATION = "https://github.com/leeguooooo/shikigami/releases/tag/v5.11.3";
+    f.env.SHIKI_BINARY_VERSION = "5.11.3";
     f.env.OCS_INSTALL_SKILLS = "0";
     mkdirSync(f.installDir, { recursive: true });
     const old = join(f.installDir, "ocs");
@@ -209,14 +234,60 @@ describe("automatic Shikigami migration", () => {
     expect(readFileSync(f.curlLog, "utf8")).not.toContain("shikigami");
   }, 30000);
 
-  test("a failed companion integrity check leaves the old OCS in place", async () => {
+  const shiki = "https://github.com/leeguooooo/shikigami/releases";
+  function withState() {
     const f = legacy();
     mkdirSync(join(f.env.OCS_HOME!, "lark"), { recursive: true });
-    writeFileSync(join(f.env.OCS_HOME!, "lark/state.json"), "{}");
-    const result = await run(f.env);
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain("installer checksum mismatch");
-    expect(readFileSync(f.old, "utf8")).toContain("echo legacy");
+    writeFileSync(join(f.env.OCS_HOME!, "lark/state.json"), "untouched");
+    return f;
+  }
+
+  for (const version of [null, "5.9.9", "5.11.3", "5.12.0", "6.0.0"]) {
+    test("resolves the current stable companion once, installed=" + version, async () => {
+      const f = withState();
+      const companion = join(f.installDir, "shikigami");
+      if (version) executable(companion, `#!/bin/sh
+if [ "$1" = --version ]; then echo 'shikigami ${version}'; exit 0; fi
+echo "$OCS_HOME" >> "$INSTALL_TEST_BINARY_LOG"
+`);
+      const result = await run(f.env);
+      expect(result.code).toBe(0);
+      const install = !version || version === "5.9.9";
+      const url = shiki + "/download/v5.11.3/shikigami-darwin-arm64.tar.gz";
+      const requests = readFileSync(f.curlLog, "utf8").trim().split("\n").filter(x => x.startsWith(shiki));
+      expect(requests).toEqual([shiki + "/latest", ...(install ? [url, url + ".sha256"] : [])]);
+      expect(readFileSync(f.binaryLog, "utf8").trim()).toBe(f.env.OCS_HOME!);
+      if (install) expect(existsSync(join(f.installDir, "shiki"))).toBeTrue();
+      else expect(readFileSync(companion, "utf8")).toContain("shikigami " + version);
+    }, 30000);
+  }
+
+  for (const [reason, key, value] of [
+    ["prerelease", "SHIKI_LOCATION", shiki + "/tag/v8.0.0-rc.1"],
+    ["wrong repository", "SHIKI_LOCATION", "https://github.com/example/shikigami/releases/tag/v9.0.0"],
+    ["missing redirect", "SHIKI_LOCATION", ""],
+    ["bad checksum", "SHIKI_CHECKSUM", "bad"],
+    ["bad signature", "SHIKI_SIGNATURE_EXIT", "1"],
+    ["wrong binary", "SHIKI_BINARY_VERSION", "5.10.0"],
+  ] as const) {
+    test("preserves both binaries on " + reason, async () => {
+      const f = withState();
+      f.env[key] = value;
+      const companion = join(f.installDir, "shikigami");
+      const old = "#!/bin/sh\necho shikigami 1.0.0\n";
+      executable(companion, old);
+      expect((await run(f.env)).code).toBe(1);
+      expect(readFileSync(companion, "utf8")).toBe(old);
+      expect(readFileSync(f.old, "utf8")).toContain("echo legacy");
+      expect(readFileSync(join(f.env.OCS_HOME!, "lark/state.json"), "utf8")).toBe("untouched");
+    }, 30000);
+  }
+
+  test("opt-out skips companion lookup even with Lark state", async () => {
+    const f = withState();
+    f.env.OCS_MIGRATE_LARK = "0";
+    expect((await run(f.env)).code).toBe(0);
+    expect(readFileSync(f.curlLog, "utf8")).not.toContain("shikigami");
   }, 30000);
 
   for (const ok of [true,false]) {
@@ -225,7 +296,7 @@ describe("automatic Shikigami migration", () => {
       mkdirSync(join(f.env.OCS_HOME!,"lark"),{recursive:true});
       writeFileSync(join(f.env.OCS_HOME!,"lark/state.json"),"untouched");
       executable(join(f.installDir,"shikigami"),`#!/bin/sh
-if [ "$1" = --version ]; then echo 'shikigami 0.2.0'; exit 0; fi
+if [ "$1" = --version ]; then echo 'shikigami 5.11.3'; exit 0; fi
 test "$*" = "lark migrate --json" || exit 7
 test "$("$SHIKIGAMI_LEGACY_OCS" version)" = legacy || exit 8
 echo "$OCS_HOME" >> "$INSTALL_TEST_BINARY_LOG"

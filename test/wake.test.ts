@@ -352,6 +352,8 @@ describe("findSelfClaudePid：ps 缺失也不许炸", () => {
     const proc = Bun.spawnSync([process.execPath, join(import.meta.dir, "..", "src", "cli.ts"), "whoami"], {
       env: {
         PATH: pathEnv ?? process.env.PATH ?? "",
+        // This isolated env omits preload.ts. Keep the updater out of the temporary HOME.
+        OCS_NO_UPDATE_CHECK: "1",
         HOME: dir,
         [CLAUDE_NATIVE_SESSIONS_DIR_ENV]: sessionsDir,
         OCS_LANG: "en",

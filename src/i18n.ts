@@ -191,6 +191,8 @@ interface Catalog {
   upgradeRunning: (command: string) => string;
   upgradeDone: string;
   upgradeFailed: (code: string) => string;
+  larkMigrationHint: string;
+  larkForward: string;
   upgradePartyHint: string;
   doctorVersion: string;
   doctorVersionOk: (version: string) => string;
@@ -626,6 +628,8 @@ Details: https://github.com/leeguooooo/open-cross-session/blob/main/docs/lan.md`
   upgradeRunning: (command) => `running installer: ${command}`,
   upgradeDone: "upgrade complete — run `ocs version` to confirm",
   upgradeFailed: (code) => `installer failed (exit ${code}); the existing binary was left untouched`,
+  larkForward: "ocs lark → shikigami lark · Lark and Feishu moved to Shikigami. Check: shikigami lark status",
+  larkMigrationHint: "Lark and Feishu moved to Shikigami. Check: shikigami lark status. If missing, rerun the OCS installer to migrate your watches and groups: https://github.com/leeguooooo/open-cross-session#lark-and-feishu",
   upgradePartyHint: "other computers: `ocs lan` — same LAN, or different networks over a VPN such as Tailscale/WireGuard (see `ocs help`)",
   doctorVersion: "Version",
   doctorVersionOk: (version) => `ocs ${version} is the latest release`,
@@ -1075,6 +1079,8 @@ ${lanMessages("zh").help}
   upgradeRunning: (command) => `正在运行安装脚本：${command}`,
   upgradeDone: "升级完成——运行 `ocs version` 确认",
   upgradeFailed: (code) => `安装脚本失败（退出码 ${code}），现有二进制未改动`,
+  larkForward: "ocs lark → shikigami lark · 飞书和 Lark 已迁到式神。查看状态：shikigami lark status",
+  larkMigrationHint: "飞书和 Lark 已迁到 Shikigami（式神）。运行 shikigami lark status 查看状态。若未安装，请重跑 OCS 安装脚本迁移已有监听和群配置：https://github.com/leeguooooo/open-cross-session#lark-and-feishu",
   upgradePartyHint: "其他电脑：`ocs lan`——同一局域网，或经 Tailscale/WireGuard 等 VPN 跨网络（见 `ocs help`）",
   doctorVersion: "版本",
   doctorVersionOk: (version) => `ocs ${version} 已是最新版本`,
