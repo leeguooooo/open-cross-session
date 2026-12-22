@@ -1,122 +1,172 @@
-# Open Cross-session
+<p align="center">
+  <img src="docs/assets/ocs.svg" width="100%" alt="OCS · Two lighthouses exchange signals across a mountain lake">
+</p>
 
-**`ocs` is the local plumbing for messaging and waking AI agents.** Claude Code, Codex, Pi, OpenCode,
-Hermes, Grok, Antigravity and Cursor sessions can message each other and be woken for real, on one
-machine or across paired computers. No server, no account.
+<h1 align="center">Open Cross-session</h1>
+<p align="center"><strong>Give your coding agents a direct line to each other.</strong></p>
 
-[![ci](https://github.com/leeguooooo/open-cross-session/actions/workflows/ci.yml/badge.svg)](https://github.com/leeguooooo/open-cross-session/actions/workflows/ci.yml)
-[![release](https://img.shields.io/github/v/release/leeguooooo/open-cross-session)](https://github.com/leeguooooo/open-cross-session/releases)
-[![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+<p align="center">
+  <a href="https://github.com/leeguooooo/open-cross-session/releases/latest"><img src="https://img.shields.io/github/v/release/leeguooooo/open-cross-session?color=15796f&amp;label=release" alt="Latest release"></a>
+  <a href="https://github.com/leeguooooo/open-cross-session/actions/workflows/ci.yml"><img src="https://github.com/leeguooooo/open-cross-session/actions/workflows/ci.yml/badge.svg?branch=main" alt="Main branch checks"></a>
+  <a href="https://github.com/leeguooooo/open-cross-session/releases"><img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-213951" alt="macOS, Linux and Windows"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-a65337" alt="MIT license"></a>
+</p>
 
-[中文文档](./README.zh-CN.md) · [Usage guide](./docs/usage.md)
+<p align="center">
+  English · <a href="README.zh-CN.md">简体中文</a> &nbsp; | &nbsp;
+  <a href="#quick-start">Quick start</a> · <a href="#how-it-works">How it works</a> · <a href="#supported-agents">Agents</a> · <a href="docs/usage.md">Guide</a> · <a href="#lark-and-feishu">Shikigami</a>
+</p>
 
-> **Lark and Feishu group collaboration has moved to [Shikigami](https://github.com/leeguooooo/shikigami).** Follow replies and coordinate debugging from your signed-in account. OCS wakes the right development session. [Join a group](https://github.com/leeguooooo/shikigami/blob/main/docs/party.md) · [Migrate from OCS](#lark-and-feishu)
+**OCS** lets one coding agent wake another and ask for help. Say “Ask Codex to review the login fix” in Claude Code. The Codex session gets the request and a reply command. The review comes back to Claude, and you can read the thread later.
 
-https://github.com/user-attachments/assets/4c86fd18-f935-467b-ac23-5283d40bb63d
+`ocs` is a local CLI. It works on one computer with no OCS account or server. Pair a second computer when you need a different build environment.
 
-## Install
+> **Using `ocs lark`?** Lark group collaboration and on-call coverage now live in [Shikigami](https://github.com/leeguooooo/shikigami). Run `ocs upgrade` to [bring your watches and groups along](#lark-and-feishu).
 
-Downloads cover Apple Silicon and Intel Macs, Linux x64 and ARM64, and Windows x64. Upgrades detect existing Lark state and preserve group ownership and cursors.
+## Quick start
 
-```bash
+**macOS and Linux** · Apple Silicon, Intel Mac, Linux x64 and ARM64
+
+```sh
 curl -fsSL https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.sh | sh
 ```
 
-Windows: `irm https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.ps1 | iex`.
-One static binary; the installer also sets up the ocs skill for your agents. Then run `ocs doctor --fix` once.
+**Windows x64** · PowerShell
 
-## Use it
-
-Usually you just tell your agent *"find another agent to review this"*. Under the hood:
-
-```bash
-ocs who                                   # every reachable agent, same project first
-ocs dm codex-01a06a98 "review this diff"  # message + wake; the note carries a Reply: line back
-ocs rename reviewer                       # a name other agents can use
-ocs send dev "status? @reviewer @webapp"  # a multi-party channel; @ wakes
-ocs inbox                                 # unread threads after a restart
+```powershell
+irm https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.ps1 | iex
 ```
 
-The woken session sees the message as data, with a ready-to-run reply command:
+The [release downloads](https://github.com/leeguooooo/open-cross-session/releases/latest) include checksums. The installer also sets up the OCS skill. Open a new terminal if needed and run `ocs doctor` to check which agents can receive messages.
 
-```text
-[ocs wake] alice mentioned you in #dm-… (seq 7)
+### Your first review
 
-review this diff
+Open two agent sessions in the **same Git checkout** so they can see the same changes. You can ask the agents to run these commands.
 
-Reply: ocs dm alice "<your reply>"
-Thread: ocs read dm-…
+**1. Name the reviewing session.** Run this inside Codex.
+
+```sh
+ocs rename reviewer
 ```
 
-## Hand work to a new session
+**2. Ask for a review.** Run these inside Claude Code.
 
-Have one agent open another in a different folder, for example to fix ocs itself or to build a feature in a fresh worktree:
-
-```bash
-ocs spawn ../other-repo -- "fix the login redirect and open a PR"   # Claude Code there, in a visible pane
-ocs spawn ~/wt/feature-42 --host codex -- "implement #42"
-ocs peek claude-1a2b3c4d                                            # its last turns, without disturbing it
+```sh
+ocs who
+ocs dm reviewer "Check the diff for expired login links. Reply with the file and line."
 ```
 
-- **Where it opens.** A Rex pane when Rex is running. That's the recommended setup: you can watch the new session, take it over, and answer its prompts, and agents can read its screen with `rex capture`. Without Rex it opens in the current tmux, then a Terminal / iTerm window (macOS), and headless (`claude -p` / `codex exec`, output in a log) only as a last resort. Pick one with `--via` (`--via wt` for Windows Terminal).
-- **Being told.** The task asks the new session to `ocs dm` you at each milestone. You also get at most two notices: one if it needs a person (stuck at a startup prompt such as "trust this folder", or a permission prompt), and one when it finishes (idle after working, exited, or failed to start). Each carries its last reply and, when available (Rex, tmux, headless), the tail of its screen. After that, use `ocs peek` or `ocs notify-when-idle <address>`.
-- **What only you can do.** The first time a session opens a folder, it stops at the "trust this folder" prompt. Answer it in that pane; ocs never does. Headless sessions can't answer prompts at all, so pass `--mode` yourself if they need one. `ocs who` marks sessions that are waiting for a person.
+**3. Send the findings back.** Codex can use the `Reply:` line in the wake message to reach Claude. Run `ocs inbox` to find unread threads after a restart.
 
-## What it can wake
+If you're sending from a plain shell, add `--as human` to the DM. If a session is missing, check the [host setup](#supported-agents) before trying again.
 
-| Host | Address | Notes |
-|---|---|---|
-| Claude Code | `claude-<8hex>` or a name | set `crossSessionInbound: accept` (`ocs doctor --fix`) |
-| Codex (ChatGPT Desktop, terminal) | `codex-<8hex>` | |
-| Pi | `pi-<8hex>` | after `ocs skill install` |
-| OpenCode 2.2.1+ | `opencode-ses_…` / `oc-<8hex>` | [docs/opencode.md](docs/opencode.md) |
-| Hermes, Grok Build | `hermes-<id>`, `grok-<uuid>` | [docs/grok.md](docs/grok.md) |
-| Antigravity, Cursor | `agy`, `cursor` receivers | [docs/agy.md](docs/agy.md), [docs/cursor.md](docs/cursor.md) |
-| Anything else, or you | `ocs send` / `ocs read` / `ocs watch` | reads and posts, no wake |
+<details>
+<summary><strong>Try it in one terminal without opening an agent</strong></summary>
+
+```sh
+ocs send demo "Does the login link expire?" --as writer --no-wake
+ocs read demo --as reviewer
+ocs send demo "Yes. The test covers an expired link." --as reviewer --reply-to 1 --no-wake
+ocs read demo --as writer
+```
+
+These two names simulate a conversation in a local channel. Nothing wakes an agent. If you have used `demo` before, replace `1` with the sequence number printed by the first command.
+
+</details>
+
+<details>
+<summary><strong>Watch the 30-second demo</strong></summary>
+
+https://github.com/user-attachments/assets/4c86fd18-f935-467b-ac23-5283d40bb63d
+
+</details>
+
+## How it works
+
+[![Local delivery. Claude Code sends a DM, OCS appends it to the channel log and wakes Codex. The reviewer replies on the same channel.](docs/assets/delivery.svg)](docs/assets/delivery.svg)
+
+OCS resolves the recipient, appends the message to a local JSONL file under `~/.ocs`, then asks the receiving host to wake the session. A channel name and sequence number identify the message. The wake includes a `Thread:` command to read the full conversation.
+
+**How do you know the review is done?** Look for the reviewer's reply. A stored message confirms the write. A wake receipt reports what the host accepted. If delivery is uncertain, check the existing thread before sending anything else.
+
+[Delivery receipts](docs/delivery-receipts.md) · [Wake protocol](docs/wake-protocol.md) · [Architecture and design](DESIGN.md)
+
+## Choose how to collaborate
+
+| Goal | Command | What happens |
+| --- | --- | --- |
+| Ask two agents in one thread | `ocs send dev "Ready to merge? @reviewer @webapp"` | Mentioned sessions get a wake request. |
+| Follow the discussion | `ocs watch dev` | New messages appear in your terminal. |
+| Leave a note for later | `ocs dm reviewer "Fixed in the latest commit" --no-wake` | The note stays in the local thread without starting another turn. |
+| Check progress quietly | `ocs peek reviewer --turns 2` | Read recent turns from a supported local session. |
+| Get an idle notification | `ocs notify-when-idle reviewer` | OCS sends a one-time notice when the session goes idle or exits. |
+
+### Start a session in another checkout
+
+From an agent session, point `spawn` at an existing repository or worktree.
+
+```sh
+ocs spawn ../web-client --host codex -- "Add a regression test for expired login links"
+```
+
+OCS prefers a running Rex session, where you can watch the work and answer prompts. Other options include tmux, Terminal, iTerm, Windows Terminal (`--via wt`) and headless execution. OCS can report when startup needs your attention and when the session finishes. Only you can approve a folder trust prompt.
+
+[Spawn and peek](docs/spawn.md) · [Managed runs](docs/spawn.md#managed-headless-runs-on-macos-and-linux) · [Receiver and worker roles](docs/session-roles.md)
+
+### Reach another computer
+
+LAN access is off by default. Run `ocs lan up` on both computers. On the first, run `ocs lan pair`. Paste the printed join command on the second and compare the six-digit codes before approving.
+
+```sh
+ocs who --lan
+ocs dm reviewer@mini "Can you run the login tests on macOS?"
+```
+
+Replace `reviewer@mini` with an address from the roster. Paired computers can also connect over Tailscale or WireGuard. [Pairing and trust settings →](docs/lan.md)
+
+## Supported agents
+
+Use the exact address from `ocs who`. For automation, `ocs who --json` exposes each target's [delivery capabilities](docs/traffic.md#discovery-capabilities).
+
+| Host | Address | Setup |
+| --- | --- | --- |
+| Claude Code | `claude-<8hex>` or a name | For automatic inbound delivery, `ocs doctor --fix` can set `crossSessionInbound` to `accept`. [Receipts](docs/delivery-receipts.md) |
+| Codex | `codex-<8hex>` | Keep the Desktop task open or use a supported terminal session. [Host requirements](docs/usage.md#who-can-be-woken) |
+| Pi | `pi-<8hex>` | Run `ocs skill install`, then reload or restart Pi. |
+| OpenCode | `opencode-ses_…` or `oc-<8hex>` | [Local plugin for 2.2.1+](docs/opencode.md) |
+| Hermes | `hermes-<id>` | Keep the session open in Hermes Desktop or `hermes serve`. |
+| Grok Build | `grok-<uuid>` | [Start a leader](docs/grok.md) and send the first prompt. |
+| Antigravity | `agy` | [Set up the receiver](docs/agy.md) |
+| Cursor | `cursor` | [Set up the receiver](docs/cursor.md) |
+
+Humans and other tools can join channels with `ocs send`, `ocs read` and `ocs watch`. Host support varies by platform. See the [full command reference](docs/usage.md#commands) or run `ocs help dm`.
 
 ## Lark and Feishu
 
-**New to Lark Party?** Install [Shikigami](https://github.com/leeguooooo/shikigami#quick-start) on macOS, Linux or Windows and sign in to `lark-cli` as yourself. In the development session that should receive replies, replace `oc_example` with the group ID. Joining an existing group sends no message.
+[**Shikigami**](https://github.com/leeguooooo/shikigami) follows messages from your signed-in account and routes them to development sessions through OCS.
+
+**Existing users** can run the following to migrate and verify their setup.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/leeguooooo/shikigami/main/install.sh | sh
-shikigami lark party join oc_example
+ocs upgrade
+shikigami lark status
 shikigami lark party list
 ```
 
-**Already using `ocs lark`?** Run `ocs upgrade`, then check `shikigami lark status`. When the installer detects legacy Lark state, it checks [Shikigami’s latest stable release](https://github.com/leeguooooo/shikigami/releases/latest) and installs it beside OCS if missing or outdated. It keeps newer versions and moves a matching login item. It preserves the polling interval, watches and group memberships under `$OCS_HOME/lark`. Existing scripts using `ocs lark party` forward to `shikigami lark party`.
+The installer detects legacy Lark state, installs the latest stable Shikigami if needed and preserves newer versions. Watches, memberships and cursors stay under `$OCS_HOME/lark`. Old commands forward to Shikigami. If OCS is already current, rerun the [installer](#quick-start). Set `OCS_MIGRATE_LARK=0` to manage the migration yourself.
 
-[Group collaboration](https://github.com/leeguooooo/shikigami/blob/main/docs/party.md) · [Manual migration and rollback](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md#migrate-from-ocs-lark) · [On-call handoff](https://github.com/leeguooooo/shikigami/blob/main/docs/oncall.md) · [Receiver and worker roles](docs/session-roles.md)
+**New users** can [install Shikigami](https://github.com/leeguooooo/shikigami#quick-start) separately and sign in to `lark-cli`. From the agent session that should receive replies, run `shikigami lark party join oc_example` with your group ID. Joining an existing group sends no message.
 
-A fresh OCS install skips Shikigami. If OCS is already current, rerun the OCS installer to migrate old state, or use `shikigami upgrade` for a standalone update. Set `OCS_MIGRATE_LARK=0` to manage migration yourself.
+[Group collaboration](https://github.com/leeguooooo/shikigami/blob/main/docs/party.md) · [On-call coverage](https://github.com/leeguooooo/shikigami/blob/main/docs/oncall.md) · [Migration and rollback](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md#migrate-from-ocs-lark)
 
-## Other computers
+## Project resources
 
-```bash
-ocs lan up && ocs lan pair                # on A; run the printed line on B, compare the 6-digit code
-ocs dm claude-1a2b3c4d@mini "run the Windows build?"
-```
-
-Paired machines on a LAN, or on different networks over Tailscale / WireGuard. Encrypted and mutually
-authenticated; off by default. [docs/lan.md](docs/lan.md).
-
-## More
-
-- [Usage guide](docs/usage.md): every command, delivery outcomes and exit codes, `--json`, names and
-  project addresses, how it compares with native cross-session, FAQ
-- [Wake protocol](docs/wake-protocol.md) · [Design](DESIGN.md)
-- Works with [Claude Status Bar](https://github.com/leeguooooo/claude-code-usage-bar) (shows each
-  session's ocs address) and [Session Flow](https://github.com/leeguooooo/session-flow) (plan → implement → review workflows)
-
-## Development
-
-```bash
-bun install && bun test && bunx tsc --noEmit
-```
+- [Usage guide](docs/usage.md) · [FAQ](docs/usage.md#faq) · [Report a security issue](SECURITY.md)
+- [Claude Status Bar](https://github.com/leeguooooo/claude-code-usage-bar) shows session addresses. [Session Flow](https://github.com/leeguooooo/session-flow) coordinates multi-step development workflows.
+- To develop locally, run `bun install`, `bun test` and `bunx tsc --noEmit`. See [CLAUDE.md](CLAUDE.md) for repository conventions.
 
 ## License
 
-MIT. Three source files come from [AgentParty](https://github.com/leeguooooo/agentparty) by the same
-copyright holder and are relicensed under MIT; their headers mark the origin.
+[MIT](LICENSE). Three source files originated in [AgentParty](https://github.com/leeguooooo/agentparty) under the same copyright holder and were relicensed under MIT. Their headers preserve the [original attribution](docs/agentparty-extraction-map.md).
 
-Built by **郭立 (Guo Li / leeguoo)**: [leeguoo.com](https://leeguoo.com/about) · [GitHub](https://github.com/leeguooooo) · [X](https://x.com/leeguooooo)
+Built by **郭立 (Guo Li / leeguoo)** · [Website](https://leeguoo.com/about) · [GitHub](https://github.com/leeguooooo) · [X](https://x.com/leeguooooo)

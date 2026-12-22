@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="390" viewBox="0 0 1200 390" role="img" aria-label="本机消息投递">
+ <defs>
+ <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1.05" fill="#ced9e1"/></pattern>
+ <marker id="right" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M0 0L8 4 0 8 2 4Z" fill="#1f4964"/></marker>
+ <marker id="left" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M0 0L8 4 0 8 2 4Z" fill="#178379"/></marker>
+ </defs>
+ <rect width="1200" height="390" rx="22" fill="#f3f7f9"/>
+ <rect width="1200" height="390" rx="22" fill="url(#grid)"/>
+ <g font-family="PingFang SC,Heiti SC,Microsoft YaHei,Noto Sans CJK SC,sans-serif" fill="#102845">
+ <path d="M64 320V80M600 320V80M1136 320V80" stroke="#bfcdda" stroke-dasharray="3 6" opacity=".7"/>
+ <path d="M308 179H438M752 179H882" fill="none" stroke="#1f4964" stroke-width="3.2" marker-end="url(#right)"/>
+ <path d="M1041 258V310Q1041 339 1010 339H189Q159 339 159 310V258" fill="none" stroke="#178379" stroke-width="3.2" stroke-dasharray="8 6" marker-end="url(#left)"/>
+ <path d="M58 101H260Q278 101 278 119V220Q278 238 260 238H58Q40 238 40 220V119Q40 101 58 101" fill="#f8d8bb" transform="translate(9 9)"/>
+ <rect x="40" y="101" width="238" height="137" rx="14" fill="#122641"/>
+ <path d="M41 140H277" stroke="#385370" stroke-width="1.6"/>
+ <circle cx="62" cy="121" r="5.5" fill="#fdb37d"/><circle cx="80" cy="121" r="5.5" fill="#ffe5b7"/><circle cx="98" cy="121" r="5.5" fill="#82e8d8"/>
+ <g stroke="#254766" stroke-width="2.5">
+ <rect x="456" y="195" width="288" height="52" rx="10" fill="#dce7f1"/>
+ <rect x="456" y="141" width="288" height="50" rx="10" fill="#fff"/>
+ <rect x="456" y="87" width="288" height="50" rx="10" fill="#fff"/>
+ </g>
+ <g fill="none" stroke="#a5bcce" stroke-width="5" stroke-linecap="round">
+ <path d="M544 112h77m14 0h52m12 0h18M544 166h46m14 0h91m13 0h8M544 221h108m14 0h51" />
+ </g>
+ <rect x="930" y="110" width="238" height="137" rx="14" fill="#98d5cc"/>
+ <rect x="921" y="101" width="238" height="137" rx="14" fill="#122641"/>
+ <path d="M921 140H1159" stroke="#385370" stroke-width="1.6"/>
+ <circle cx="943" cy="121" r="5.5" fill="#fdb37d"/><circle cx="961" cy="121" r="5.5" fill="#ffe5b7"/><circle cx="979" cy="121" r="5.5" fill="#82e8d8"/>
+ <rect x="389" y="313" width="422" height="49" rx="24.5" fill="#e1f5ef" stroke="#80bdb6" stroke-width="1.5"/>
+<text x="159" y="56" fill="#132e4b" font-family="PingFang SC,Heiti SC,Microsoft YaHei,Noto Sans CJK SC,sans-serif" text-anchor="middle" font-size="29" font-weight="600">发送方</text>
+<text x="600" y="56" fill="#132e4b" font-family="PingFang SC,Heiti SC,Microsoft YaHei,Noto Sans CJK SC,sans-serif" text-anchor="middle" font-size="29" font-weight="600">频道日志</text>
+<text x="1040" y="56" fill="#132e4b" font-family="PingFang SC,Heiti SC,Microsoft YaHei,Noto Sans CJK SC,sans-serif" text-anchor="middle" font-size="29" font-weight="600">接收方</text>
+<text x="159" y="183" fill="#fff7e6" font-family="PingFang SC,Heiti SC,Microsoft YaHei,Noto Sans CJK SC,sans-serif" text-anchor="middle" font-size="26" font-weight="600">Claude Code</text>
+<text x="159" y="213" fill="#fdb37d" font-family="Menlo,Consolas,monospace" text-anchor="middle" font-size="21" font-weight="400">writer</text>
+<text x="1040" y="183" fill="#fff7e6" font-family="PingFang SC,Heiti SC,Microsoft YaHei,Noto Sans CJK SC,sans-serif" text-anchor="middle" font-size="26" font-weight="600">Codex</text>
+<text x="1040" y="213" fill="#82e8d8" font-family="Menlo,Consolas,monospace" text-anchor="middle" font-size="21" font-weight="400">reviewer</text>
+<text x="497" y="120" fill="#254766" font-family="Menlo,Consolas,monospace" text-anchor="middle" font-size="21" font-weight="400">#05</text>
+<text x="497" y="174" fill="#254766" font-family="Menlo,Consolas,monospace" text-anchor="middle" font-size="21" font-weight="400">#06</text>
+<text x="497" y="228" fill="#254766" font-family="Menlo,Consolas,monospace" text-anchor="middle" font-size="21" font-weight="400">#07</text>
+<text x="367" y="157" fill="#1f4964" font-family="Menlo,Consolas,monospace" text-anchor="middle" font-size="22" font-weight="600">ocs dm</text>
+<text x="821" y="157" fill="#1f4964" font-family="PingFang SC,Heiti SC,Microsoft YaHei,Noto Sans CJK SC,sans-serif" text-anchor="middle" font-size="23" font-weight="600">唤醒</text>
+<text x="600" y="285" fill="#36516a" font-family="PingFang SC,Heiti SC,Microsoft YaHei,Noto Sans CJK SC,sans-serif" text-anchor="middle" font-size="21" font-weight="400">JSONL · 每个频道独立编号</text>
+<text x="600" y="346" fill="#0d635d" font-family="PingFang SC,Heiti SC,Microsoft YaHei,Noto Sans CJK SC,sans-serif" text-anchor="middle" font-size="22" font-weight="600">回复沿同一频道返回</text>
+</g></svg>
