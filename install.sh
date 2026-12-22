@@ -91,6 +91,8 @@ migrate_lark() {
     existing=$(command -v shikigami 2>/dev/null || true)
     case "$existing" in /*) companion="$existing" ;; esac
   fi
+  # First release with the persistent on-call service and tap menu.
+  companion_version=0.3.0
   need=1
   if [ -e "$companion" ] || [ -L "$companion" ]; then
     reported=$("$companion" --version 2>/dev/null || true)
@@ -98,17 +100,23 @@ migrate_lark() {
       echo "Refusing to replace an unrelated executable at $companion" >&2
       return 1
     fi
-    if echo "${reported#shikigami }" | awk -F. '{exit !($1>0 || $2>1 || ($2==1 && $3>=2))}'; then
+    if echo "${reported#shikigami }" | awk -F. -v minimum="$companion_version" '{
+      split(minimum, v, /[.]/)
+      for (i=1; i<=3; i++) {
+        if ($i+0 > v[i]+0) exit 0
+        if ($i+0 < v[i]+0) exit 1
+      }
+    }'; then
       need=0
     elif [ "$companion" != "$dir/shikigami" ]; then
-      echo "Upgrade $companion to Shikigami v0.1.2 or later first" >&2
+      echo "Upgrade $companion to Shikigami v${companion_version} or later first" >&2
       return 1
     fi
   fi
   if [ "$need" = 1 ]; then
-    echo "OCS Lark detected. Installing Shikigami v0.1.2 for migration."
+    echo "OCS Lark detected. Installing Shikigami v${companion_version} for migration."
     script="$tmp/shikigami-install.sh"
-    curl -fsSL https://raw.githubusercontent.com/leeguooooo/shikigami/v0.1.2/install.sh -o "$script" || return 1
+    curl -fsSL "https://raw.githubusercontent.com/leeguooooo/shikigami/v${companion_version}/install.sh" -o "$script" || return 1
     if command -v shasum >/dev/null 2>&1; then
       sum=$(shasum -a 256 "$script" | awk '{print $1}')
     else
@@ -118,8 +126,8 @@ migrate_lark() {
       echo "Shikigami installer checksum mismatch" >&2
       return 1
     fi
-    SHIKIGAMI_VERSION=v0.1.2 SHIKIGAMI_INSTALL_DIR="$dir" sh "$script" </dev/null || return 1
-    [ "$("$companion" --version)" = "shikigami 0.1.2" ] || return 1
+    SHIKIGAMI_VERSION="v$companion_version" SHIKIGAMI_INSTALL_DIR="$dir" sh "$script" </dev/null || return 1
+    [ "$("$companion" --version)" = "shikigami $companion_version" ] || return 1
   fi
   PATH="$dir:$PATH" SHIKIGAMI_LEGACY_OCS="$dir/ocs" "$companion" lark migrate --json </dev/null || return 1
   pi_ext="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions/ocs.ts"

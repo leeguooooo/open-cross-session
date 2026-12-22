@@ -219,13 +219,33 @@ describe("automatic Shikigami migration", () => {
     expect(readFileSync(f.old, "utf8")).toContain("echo legacy");
   }, 30000);
 
+  for (const version of ["0.1.2", "0.2.0", "0.3.1", "0.10.0", "1.0.0"]) {
+    test("migration selects on-call compatible Shikigami for " + version, async () => {
+      const f = legacy();
+      mkdirSync(join(f.env.OCS_HOME!, "lark"), { recursive: true });
+      writeFileSync(join(f.env.OCS_HOME!, "lark/state.json"), "{}");
+      const companion = join(f.installDir, "shikigami");
+      const script = `#!/bin/sh
+if [ "$1" = --version ]; then echo 'shikigami ${version}'; exit 0; fi
+test "$*" = "lark migrate --json"
+`;
+      executable(companion, script);
+      const result = await run(f.env);
+      const outdated = version === "0.1.2" || version === "0.2.0";
+      // The fixture deliberately returns a bad installer checksum.
+      expect(result.code).toBe(outdated ? 1 : 0);
+      expect(readFileSync(f.curlLog, "utf8").includes("/shikigami/v0.3.0/install.sh")).toBe(outdated);
+      expect(readFileSync(companion, "utf8")).toBe(script);
+    }, 30000);
+  }
+
   for (const ok of [true,false]) {
     test("migration runs against the original CLI before swapping, success="+ok, async () => {
       const f=legacy();
       mkdirSync(join(f.env.OCS_HOME!,"lark"),{recursive:true});
       writeFileSync(join(f.env.OCS_HOME!,"lark/state.json"),"untouched");
       executable(join(f.installDir,"shikigami"),`#!/bin/sh
-if [ "$1" = --version ]; then echo 'shikigami 0.2.0'; exit 0; fi
+if [ "$1" = --version ]; then echo 'shikigami 0.3.0'; exit 0; fi
 test "$*" = "lark migrate --json" || exit 7
 test "$("$SHIKIGAMI_LEGACY_OCS" version)" = legacy || exit 8
 echo "$OCS_HOME" >> "$INSTALL_TEST_BINARY_LOG"
