@@ -81,11 +81,11 @@ shikigami lark party join oc_example
 shikigami lark party list
 ```
 
-**已在用 `ocs lark`** · 运行 `ocs upgrade`，再用 `shikigami lark status` 检查监听状态。安装器检测到旧配置后会按需安装式神，迁移匹配的登录项，保留轮询间隔和 `$OCS_HOME/lark` 里的群及监听记录。旧脚本中的 `ocs lark party` 会转发给 `shikigami lark party`。
+**已在用 `ocs lark`** · 运行 `ocs upgrade`，再用 `shikigami lark status` 检查监听状态。安装器发现旧的飞书配置后会查询[式神最新稳定版](https://github.com/leeguooooo/shikigami/releases/latest)。尚未安装或版本过旧时，会把新版装到 OCS 旁边。已有更高版本则保留。迁移会转移匹配的登录项，保留轮询间隔和 `$OCS_HOME/lark` 里的群及监听记录。旧脚本中的 `ocs lark party` 会转发给 `shikigami lark party`。
 
 [群协作指南](https://github.com/leeguooooo/shikigami/blob/main/docs/party.md) · [手动迁移和回滚](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md#migrate-from-ocs-lark) · [值班与交接](https://github.com/leeguooooo/shikigami/blob/main/docs/oncall.md)
 
-如需自行管理迁移，设置 `OCS_MIGRATE_LARK=0`。
+首次安装 OCS 不会附带安装式神。如果 OCS 已是最新版，重新运行 OCS 安装脚本即可迁移旧配置。只升级式神可用 `shikigami upgrade`。如需自行管理迁移，设置 `OCS_MIGRATE_LARK=0`。
 
 ## 跨电脑
 

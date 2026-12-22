@@ -82,11 +82,11 @@ shikigami lark party join oc_example
 shikigami lark party list
 ```
 
-**Already using `ocs lark`?** Run `ocs upgrade`, then check `shikigami lark status`. When the installer detects legacy state, it installs Shikigami if needed and moves a matching login item. It preserves the polling interval, watches and group memberships under `$OCS_HOME/lark`. Existing scripts using `ocs lark party` forward to `shikigami lark party`.
+**Already using `ocs lark`?** Run `ocs upgrade`, then check `shikigami lark status`. When the installer detects legacy Lark state, it checks [Shikigami’s latest stable release](https://github.com/leeguooooo/shikigami/releases/latest) and installs it beside OCS if missing or outdated. It keeps newer versions and moves a matching login item. It preserves the polling interval, watches and group memberships under `$OCS_HOME/lark`. Existing scripts using `ocs lark party` forward to `shikigami lark party`.
 
 [Group collaboration](https://github.com/leeguooooo/shikigami/blob/main/docs/party.md) · [Manual migration and rollback](https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md#migrate-from-ocs-lark) · [On-call handoff](https://github.com/leeguooooo/shikigami/blob/main/docs/oncall.md) · [Receiver and worker roles](docs/session-roles.md)
 
-Set `OCS_MIGRATE_LARK=0` to manage migration yourself.
+A fresh OCS install skips Shikigami. If OCS is already current, rerun the OCS installer to migrate old state, or use `shikigami upgrade` for a standalone update. Set `OCS_MIGRATE_LARK=0` to manage migration yourself.
 
 ## Other computers
 
