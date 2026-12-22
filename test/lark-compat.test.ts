@@ -55,3 +55,24 @@ test("reject as-is before invoking even a legacy forwarding target", () => {
     expect(child.stderr.toString()).toContain("--as-is is disabled");
   }
 });
+
+test.skipIf(process.platform === "win32")("legacy Lark users see version and migration hints without breaking JSON", () => {
+  const home = tempDir("lark-update-");
+  const { mkdirSync } = require("node:fs") as typeof import("node:fs");
+  const bin = join(home, ".local", "bin");
+  const cache = join(home, "cache", "ocs");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(join(cache, "update-check.json"), JSON.stringify({checked_at: Math.floor(Date.now()/1000), latest: "99.0.0"}));
+  writeFileSync(join(bin, "shikigami"), "#!/bin/sh\necho '[]'\n", {mode:0o700});
+  for (const lang of ["en","zh"]) {
+    const child = Bun.spawnSync([process.execPath, join(import.meta.dir,"../src/cli.ts"), "lark","list","--json"], {
+      env: { HOME: home, OCS_HOME: home, PATH: bin, OCS_LANG: lang, XDG_CACHE_HOME: join(home,"cache"), CI:"", OCS_NO_UPDATE_CHECK:"", USE_NO_UPDATE_CHECK:"", OCS_UPGRADE_CHECK:"1" },
+    });
+    expect(child.exitCode).toBe(0);
+    expect(JSON.parse(child.stdout.toString())).toEqual([]);
+    expect(child.stderr.toString()).toContain("Upgrade: ocs upgrade");
+    expect(child.stderr.toString()).toContain("shikigami lark status");
+    expect(child.stderr.toString()).toContain(lang==="zh"?"式神":"Shikigami");
+  }
+});

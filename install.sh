@@ -149,6 +149,9 @@ migrate_lark() {
   if [ "$need" = 1 ] && [ "$os" = darwin ] && [ "${SHIKIGAMI_REFRESH:-1}" = 1 ]; then
     "$companion" lark _refresh </dev/null || echo "Check existing services with shikigami lark oncall status" >&2
   fi
+  echo "Lark and Feishu now use Shikigami. Existing ocs lark commands still work."
+  echo "Check your watches and groups: shikigami lark status && shikigami lark party list"
+  echo "Guide: https://github.com/leeguooooo/shikigami/blob/main/docs/lark.md#migrate-from-ocs-lark"
   pi_ext="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions/ocs.ts"
   if [ "${OCS_INSTALL_SKILLS:-1}" != 0 ] && [ -f "$pi_ext" ] && grep -q 'lark-cli' "$pi_ext"; then
     "$companion" lark hook install pi </dev/null || echo "warning: inspect your Pi extension and run shikigami lark hook install pi" >&2

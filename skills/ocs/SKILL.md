@@ -11,7 +11,17 @@ addressed as `<address>@<peer>` (`ocs who --lan` lists them).
 
 ## Install
 
-If `ocs` is missing, use `use install ocs@0.9.29` on Apple Silicon with the use manager installed. Otherwise download the matching archive from [GitHub Releases](https://github.com/leeguooooo/open-cross-session/releases), check its SHA-256 against the published sidecar, and install the verified binary on PATH.
+On macOS and Linux, install the latest stable CLI from GitHub Releases:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.sh | sh
+```
+
+On Windows use `irm https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.ps1 | iex`.
+
+## Existing Lark or Feishu users
+
+When the user asks about `ocs lark`, Lark Party or a missing Lark receiver, explain that [Shikigami](https://github.com/leeguooooo/shikigami) now handles these conversations. Check `ocs upgrade --check` and whether `shikigami` is installed. If an upgrade is available, tell the user that `ocs upgrade` detects legacy Lark state and installs the latest stable Shikigami. If OCS is current but migration is still needed, rerun the OCS installer above with the same user and OCS_HOME. After migration check `shikigami lark status` and `shikigami lark party list`. Do not start a second receiver or recreate existing groups.
 
 ## Upgrade
 
