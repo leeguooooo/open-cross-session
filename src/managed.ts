@@ -40,6 +40,24 @@ function report(db: Database, r: Run) {
   console.log(JSON.stringify({ ...out, residual, ...attendance(db, r.id) }));
 }
 
+/** The session and the last answer in Codex's event stream, and whether the turn is over. */
+function codexOutput(output: string) {
+  let session: string | null = null,
+    reply: string | null = null,
+    done = false;
+  for (const line of output.split("\n")) {
+    try {
+      const ev = JSON.parse(line);
+      if (ev.type === "thread.started" && /^[a-f0-9-]{36}$/.test(ev.thread_id))
+        session = ev.thread_id;
+      if (ev.type === "item.completed" && ev.item?.type === "agent_message")
+        reply = ev.item.text;
+      if (ev.type === "turn.completed") done = true;
+    } catch {}
+  }
+  return { session, reply, done };
+}
+
 async function worker(db: Database, r: Run) {
   if (
     !db
@@ -87,7 +105,8 @@ async function worker(db: Database, r: Run) {
   );
   const pid = child.pid;
   let output = "",
-    overflow = false;
+    overflow = false,
+    answered = false;
   child.stdout!.on("data", (chunk: Buffer) => {
     if (output.length > 8_000_000) overflow = true;
     else {
@@ -96,6 +115,16 @@ async function worker(db: Database, r: Run) {
         output.slice(-2048),
         r.id,
       );
+      // Codex may take 10 s and more to exit after its answer (session-end hooks). Callers can read the answer now;
+      // the state stays "running" until the process group is gone.
+      if (r.host === "codex" && !answered && output.includes('"turn.completed"')) {
+        const { reply, done } = codexOutput(output);
+        if (done) {
+          answered = true;
+          if (reply)
+            db.query("update runs set reply=? where id=? and state='running'").run(reply, r.id);
+        }
+      }
     }
   });
   child.stdout!.setEncoding("utf8");
@@ -140,19 +169,11 @@ async function worker(db: Database, r: Run) {
       if (!result.is_error) reply = result.result;
     } catch {}
   }
-  if (!overflow && r.host === "codex")
-    for (const line of output.split("\n")) {
-      try {
-        const ev = JSON.parse(line);
-        if (
-          ev.type === "thread.started" &&
-          /^[a-f0-9-]{36}$/.test(ev.thread_id)
-        )
-          session = ev.thread_id;
-        if (ev.type === "item.completed" && ev.item?.type === "agent_message")
-          reply = ev.item.text;
-      } catch {}
-    }
+  if (!overflow && r.host === "codex") {
+    const read = codexOutput(output);
+    session = read.session ?? session;
+    reply = read.reply;
+  }
   const state =
     pid && group(pid)
       ? "unknown"

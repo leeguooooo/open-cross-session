@@ -48,6 +48,8 @@ mode. The caller supplies an isolated worktree and account.
 
 The JSON record includes id, host, cwd, session, state, pid, residual, reply, code and
 reason. States are queued, launching, running, ended, failed, cancelled or unknown.
+A Codex run shows its reply as soon as the turn is complete, while state is still running: the
+process may take 10 seconds and more to exit. Resume it only after it has ended.
 An ended process with a final reply still needs application-level verification.
 An unexpected worker exit can leave a launch unresolved. Reconcile it manually.
 Cancellation is handled by the original supervisor, which signals its child's process

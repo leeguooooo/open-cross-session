@@ -105,3 +105,44 @@ test.skipIf(process.platform === "win32")(
   },
   15000,
 );
+test.skipIf(process.platform === "win32")(
+  "a Codex answer can be read before the process exits; only an ended run can be resumed",
+  async () => {
+    const dir = tempDir("managed-early-");
+    writeFileSync(
+      join(dir, "codex"),
+      `#!/bin/sh
+echo '{"type":"thread.started","thread_id":"11111111-1111-1111-1111-111111111111"}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"first"}}'
+while [ ! -e next ]; do sleep 0.05; done
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"final"}}'
+echo '{"type":"turn.completed"}'
+while [ ! -e leave ]; do sleep 0.05; done
+`,
+      { mode: 0o700 },
+    );
+    const ocs = (...args: string[]) =>
+      Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli.ts"), ...args], {
+        env: { ...process.env, OCS_HOME: dir, PATH: dir + ":" + process.env.PATH },
+      });
+    const result = () => JSON.parse(ocs("result", "one").stdout.toString());
+    const until = async (ok: (r: any) => boolean) => {
+      for (let n = 0; n < 60; n++) {
+        const r = result();
+        if (ok(r)) return r;
+        await Bun.sleep(80);
+      }
+      throw Error("timeout " + JSON.stringify(result()));
+    };
+    ocs("spawn", dir, "--run-id", "one", "--", "hello");
+    await until((r) => r.state === "running");
+    await Bun.sleep(300);
+    expect(result().reply).toBeNull(); // a message on the way is not the answer
+    writeFileSync(join(dir, "next"), "");
+    expect(await until((r) => r.reply !== null)).toMatchObject({ state: "running", reply: "final", code: null, residual: true });
+    expect(ocs("resume", "one", "--run-id", "two", "--", "more").exitCode).not.toBe(0);
+    writeFileSync(join(dir, "leave"), "");
+    expect(await until((r) => r.state === "ended")).toMatchObject({ reply: "final", code: 0, residual: false });
+  },
+  20000,
+);
