@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On Windows the LAN daemon no longer flashes a terminal window about once a minute. Finding a process's parent used to run Git's `ps.exe`, which opened a console window on every call (a visible Windows Terminal window when it is the default terminal). It now reads the Windows process snapshot that `ocs who` already uses, without starting a process.
+
 ## 0.9.50
 
 - `ocs result` shows the reply of a managed Codex run as soon as its turn is complete. Before, it waited for Codex to exit, often 10 seconds longer. The state stays `running` until the process is gone.

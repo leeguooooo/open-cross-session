@@ -32,6 +32,7 @@ import {
   codexDesktopIpcStatus,
   type CodexDesktopIpcPlatform,
 } from "./codex-ipc.ts";
+import { windowsProcessTable } from "./codex-holders-win.ts";
 import { codexSessionsRoot, isCodexThreadId, listCodexSessions } from "./codex-sessions.ts";
 import { messages } from "./i18n.ts";
 import { hermesSessionKeyFromTarget } from "./hermes.ts";
@@ -211,6 +212,13 @@ export function splitWakeMentions(mentions: readonly string[]): {
  * 直接 `.trim()` 会把整条命令打成 TypeError（Linux CI 现场）。
  */
 export function parentPidOf(pid: number): number | null {
+  if (process.platform === "win32") {
+    // Windows has no `ps` of its own; Git's ps.exe opens a console window on every call (with
+    // Windows Terminal as default terminal, a visible flash each time the LAN daemon checks
+    // liveness). The Toolhelp snapshot answers the same question without spawning anything.
+    const entry = windowsProcessTable().get(pid);
+    return entry === undefined ? null : entry.ppid;
+  }
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
     const close = stat.lastIndexOf(")");
