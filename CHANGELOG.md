@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ocs result` shows the reply of a managed Codex run as soon as its turn is complete. Before, it waited for Codex to exit, often 10 seconds longer. The state stays `running` until the process is gone.
+
 ## 0.9.49
 
 - **Using `ocs lark`?** Run `ocs upgrade` on macOS or Linux to migrate your existing watches and Party groups to [Shikigami](https://github.com/leeguooooo/shikigami). Old commands still forward. Check `shikigami lark status` after upgrading. Lark forwarding now also shows OCS update notices.
