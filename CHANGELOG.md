@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.51
+
 - Local investigation handoffs use `ocs lark investigation oc_CHAT list` with Shikigami 0.37+. This path skips update notices and keeps the same local state across sessions.
 
 ## 0.9.50
