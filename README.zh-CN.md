@@ -43,6 +43,12 @@ irm https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install
 
 [发布页](https://github.com/leeguooooo/open-cross-session/releases/latest)提供各平台的安装包和校验文件。安装器会一并装好 OCS 技能。打开新终端，运行 `ocs doctor` 检查哪些助手可以接收消息。
 
+| 检查什么 | 怎么判断 |
+| --- | --- |
+| 助手能否收消息 | 运行 `ocs doctor`，检查目标助手的接收状态 |
+| 请求会发给谁 | 给审查会话命名后，在发起端运行 `ocs who`，确认列表里有 `reviewer` |
+| 审查是否完成 | 等待对方回复具体文件和行号。仅看到发送成功，还不能确定审查结果 |
+
 ### 让另一个会话审查代码
 
 在**同一个 Git 工作目录**里打开两个助手，让它们都能看到尚未提交的改动。下面的命令可以直接交给助手执行。

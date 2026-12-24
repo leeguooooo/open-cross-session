@@ -43,6 +43,12 @@ irm https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install
 
 The [release downloads](https://github.com/leeguooooo/open-cross-session/releases/latest) include checksums. The installer also sets up the OCS skill. Open a new terminal if needed and run `ocs doctor` to check which agents can receive messages.
 
+| What to check | What to look for |
+| --- | --- |
+| Can the agent receive messages? | Run `ocs doctor` and check the receiving agent. |
+| Where will the request go? | Once you name the review session, run `ocs who` from the sender and look for `reviewer`. |
+| Did the review finish? | Wait for the reviewer’s reply with a file and line. A send receipt only confirms the request was sent. |
+
 ### Your first review
 
 Open two agent sessions in the **same Git checkout** so they can see the same changes. You can ask the agents to run these commands.
