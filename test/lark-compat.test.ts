@@ -76,3 +76,15 @@ test.skipIf(process.platform === "win32")("legacy Lark users see version and mig
     expect(child.stderr.toString()).toContain(lang==="zh"?"式神":"Shikigami");
   }
 });
+
+test.skipIf(process.platform === "win32")("investigation forwards the local scope and never rewrites the record", () => {
+  const home = tempDir("case-forward-");
+  writeFileSync(join(home,"shikigami"), '#!/bin/sh\nprintf "%s\\n" "$OCS_HOME" "$@"\n/bin/cat\n', {mode:0o700});
+  const args=["lark","investigation","oc_local","put","report"];
+  const input='{"base":0}';
+  const result=Bun.spawnSync([process.execPath,join(import.meta.dir,"../src/cli.ts"),...args],{
+    env:{HOME:home, OCS_HOME:home, PATH:home},stdin:Buffer.from(input)
+  });
+  expect(result.exitCode).toBe(0);
+  expect(result.stdout.toString()).toBe([home,...args,input].join("\n"));
+});

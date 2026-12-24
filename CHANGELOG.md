@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Local investigation handoffs use `ocs lark investigation oc_CHAT list` with Shikigami 0.37+. This path skips update notices and keeps the same local state across sessions.
+
 ## 0.9.50
 
 - `ocs result` shows the reply of a managed Codex run as soon as its turn is complete. Before, it waited for Codex to exit, often 10 seconds longer. The state stays `running` until the process is gone.
