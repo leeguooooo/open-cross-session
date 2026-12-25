@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { autoCleanupTempDirs, tempDir } from "./tmp";
 autoCleanupTempDirs();
@@ -81,5 +81,33 @@ describe("git 没能回答时不得编造另一个身份（#27 负载放大源�
     expect(a).toMatch(/^workspace:/);
     resetClaudeAddressCachesForTest();
     expect(uniqueClaudeWorkspaceIdentity(self, [self], env)).toBe(a);
+  });
+});
+
+describe("算唯一别名时尽量少跑 git", () => {
+  // 状态栏每 30 秒替每个会话算一次；几十个会话各在不同目录时，git 子进程就是大头。
+  test.skipIf(process.platform === "win32")("撞上同名就停；同目录和精确名不用跑 git；结果不变", () => {
+    const fakeBin = tempDir("ocs-countgit-");
+    const log = join(fakeBin, "calls");
+    writeFileSync(join(fakeBin, "git"), `#!/bin/sh\necho "$2" >> '${log}'\nexit 1\n`, { mode: 0o755 });
+    const at = (pid: number, cwd: string, name = `s${pid}`) => ({ ...session(cwd), pid, name });
+    const self = at(1, "/x/proj");
+    const alias = (others: NativeClaudeSession[]) => {
+      if (existsSync(log)) unlinkSync(log);
+      const child = Bun.spawnSync([process.execPath, "-e", `
+        import { uniqueClaudeWorkspaceAlias } from ${JSON.stringify(join(import.meta.dir, "..", "src", "claude-address.ts"))};
+        const all = ${JSON.stringify([self, ...others])};
+        console.log(JSON.stringify(uniqueClaudeWorkspaceAlias(all[0], all)));
+      `], { env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH ?? ""}` } });
+      expect(child.exitCode).toBe(0);
+      return {
+        alias: JSON.parse(child.stdout.toString()) as string | null,
+        asked: [...new Set(readFileSync(log, "utf8").trim().split("\n"))],
+      };
+    };
+    expect(alias([at(2, "/z/other")])).toEqual({ alias: "proj", asked: ["/x/proj", "/z/other"] });
+    expect(alias([at(2, "/y/proj"), at(3, "/z/other")])).toEqual({ alias: null, asked: ["/x/proj", "/y/proj"] });
+    expect(alias([at(2, "/z/other"), at(3, "/x/proj")])).toEqual({ alias: null, asked: ["/x/proj"] });
+    expect(alias([at(2, "/z/other", "proj")])).toEqual({ alias: null, asked: ["/x/proj"] });
   });
 });

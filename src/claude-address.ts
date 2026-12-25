@@ -243,10 +243,11 @@ export function uniqueClaudeWorkspaceAlias(
 ): string | null {
   const alias = claudeWorkspaceAlias(self);
   if (alias === null) return null;
-  const workspaceOwners = sessions.filter((session) => claudeWorkspaceAlias(session) === alias);
-  if (workspaceOwners.length !== 1 || workspaceOwners[0]!.pid !== self.pid) return null;
-  const exactNameCollision = sessions.some((session) => session.pid !== self.pid && session.name === alias);
-  return exactNameCollision ? null : alias;
+  // 算别人的别名要跑 git。先看不用跑的（精确名、同目录），撞上一个就停，不把剩下的跑完。
+  const others = sessions.filter((session) => session.pid !== self.pid);
+  if (sessions.length - others.length !== 1) return null;
+  if (others.some((session) => session.name === alias || session.cwd === self.cwd)) return null;
+  return others.some((session) => claudeWorkspaceAlias(session) === alias) ? null : alias;
 }
 
 /**

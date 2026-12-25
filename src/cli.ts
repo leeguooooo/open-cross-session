@@ -22,6 +22,7 @@ import {
   stripSessionEnv,
 } from "./claude-channel.ts";
 import { trafficStats, writeTraffic, type TrafficEvent, type TrafficOutcome } from "./traffic.ts";
+import { barReport, claudeInboxIdentity } from "./bar.ts";
 import { entryCapabilities } from "./capabilities.ts";
 import { findAgyWorker, stopAgyWorker } from "./agy.ts";
 import { grokSessionIdFromTarget, listGrokSessions } from "./grok.ts";
@@ -232,6 +233,7 @@ const COMMAND_SPECS: Record<string, CommandSpec> = {
   [CODEX_WAKE_WATCH_COMMAND]: { value: [], bool: [], minPos: 2, maxPos: 2 },
   /** 内部：待叫醒清单的等待器（#154，不进 help）。 */
   [WAKE_QUEUE_COMMAND]: { value: [], bool: [], minPos: 1, maxPos: 1 },
+  bar: { value: [], bool: ["json"], minPos: 0, maxPos: 0 },
   who: { value: [], bool: ["json", "verbose", "lan"], minPos: 0, maxPos: 0 },
   agy: { value: ["cwd", "model", "timeout"], bool: ["json"], minPos: 1, maxPos: 1 },
   [AGY_WORKER_COMMAND]: { value: ["cwd", "model", "timeout"], bool: [], minPos: 0, maxPos: 0 },
@@ -314,15 +316,7 @@ function senderName(parsed: Parsed): string {
   fail(M.failNoSelfName);
 }
 
-/**
- * `pinned` 是 `--session` 指定的 Claude 会话：调用方（状态栏守护进程等）不在 Claude 的进程树里，
- * 不能靠祖先链识别，就按 sessionId 直接解析，$OCS_NAME 也不参与。
- */
-function currentInboxIdentity(
-  parsed: Parsed,
-  primaryName: string,
-  pinned?: NativeClaudeSession,
-): InboxIdentityContext {
+function currentInboxIdentity(parsed: Parsed, primaryName: string): InboxIdentityContext {
   const identities = new Set([selfIdentity(primaryName)]);
   // #62: DMs sent to `codex-<uuid>` by older versions are routed to this name identity.
   if (isCodexThreadId(primaryName)) identities.add(`name:codex-${primaryName.toLowerCase()}`);
@@ -331,21 +325,15 @@ function currentInboxIdentity(
   // 时身份是个名字，不一定是这个会话，不用它的记录。
   let seenSource: SeenSource | null = null;
   const pinnedName = process.env[OCS_NAME_ENV];
-  const explicit = pinned === undefined && (parsed.flags.has("as") ||
-    (typeof pinnedName === "string" && NAME_RE.test(pinnedName)));
+  const explicit = parsed.flags.has("as") || (typeof pinnedName === "string" && NAME_RE.test(pinnedName));
   if (!explicit) {
     const names = listOcsNames();
-    const owner: NameOwner | null = pinned !== undefined ? { kind: "claude", session: pinned } : selfNameOwner();
+    const owner = selfNameOwner();
     const own = owner === null ? null : ocsNameFor(owner, names);
     if (own !== null) mentionNames.add(own.name);
     const sessions = listNativeSessions();
-    let session: NativeClaudeSession | undefined;
-    if (pinned !== undefined) {
-      session = pinned;
-    } else {
-      const selfPid = findSelfClaudePid();
-      session = selfPid === null ? undefined : sessions.find((candidate) => candidate.pid === selfPid);
-    }
+    const selfPid = findSelfClaudePid();
+    const session = selfPid === null ? undefined : sessions.find((candidate) => candidate.pid === selfPid);
     if (owner?.kind === "codex") seenSource = { kind: "codex", threadId: owner.id };
     else if (owner?.kind === "pi") seenSource = { kind: "pi", sessionId: owner.id };
     if (session !== undefined && claudeSenderName(session) === primaryName) {
@@ -1141,20 +1129,18 @@ async function cmdNotifyWhenIdle(parsed: Parsed): Promise<void> {
 
 function cmdInbox(parsed: Parsed): void {
   const sessionFlag = parsed.flags.get("session");
-  let pinned: NativeClaudeSession | undefined;
-  let name: string;
+  let context: InboxIdentityContext;
   if (typeof sessionFlag === "string") {
     if (parsed.flags.has("as")) fail(M.failInboxSessionWithAs);
-    pinned = listNativeSessions().find((candidate) => candidate.sessionId === sessionFlag);
-    if (pinned === undefined) fail(M.whoamiSessionNotFound(sessionFlag));
-    const pinnedName = claudeSenderName(pinned);
-    if (pinnedName === null) fail(M.whoamiSessionNotFound(sessionFlag));
-    name = pinnedName;
+    const sessions = listNativeSessions();
+    const pinned = sessions.find((candidate) => candidate.sessionId === sessionFlag);
+    const identity = pinned === undefined ? null : claudeInboxIdentity(pinned, sessions, listOcsNames());
+    if (identity === null) fail(M.whoamiSessionNotFound(sessionFlag));
+    context = identity;
   } else {
-    name = senderName(parsed);
+    context = currentInboxIdentity(parsed, senderName(parsed));
   }
   kickWakeQueues();
-  const context = currentInboxIdentity(parsed, name, pinned);
   const threads = listInboxThreads(context);
   if (parsed.flags.has("json")) {
     console.log(JSON.stringify(threads, null, 2));
@@ -1166,10 +1152,16 @@ function cmdInbox(parsed: Parsed): void {
   }
   console.log(M.inboxHeader(threads.length));
   for (const thread of threads) {
-    const read = `ocs read ${thread.channel}${parsed.flags.has("as") ? ` --as ${name}` : ""}`;
+    const read = `ocs read ${thread.channel}${parsed.flags.has("as") ? ` --as ${context.primaryName}` : ""}`;
     console.log(M.inboxLine(thread.unread, thread.lastFrom, thread.lastAt));
     console.log(`  ${read}`);
   }
+}
+
+/** 给状态栏等程序：一次答完所有活着的 Claude 会话。叫醒检查每批只做一次。 */
+function cmdBar(): void {
+  kickWakeQueues();
+  console.log(JSON.stringify(barReport()));
 }
 
 async function cmdWho(parsed: Parsed): Promise<void> {
@@ -2685,6 +2677,9 @@ async function main(): Promise<void> {
     }
     case "inbox":
       cmdInbox(parsed);
+      break;
+    case "bar":
+      cmdBar();
       break;
     case "who":
       await cmdWho(parsed);

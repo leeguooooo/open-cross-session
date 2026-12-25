@@ -433,6 +433,7 @@ supported API contract.
 - 正文超过 4096 字节、只带了 512 字节预览的 note 不算已读。Codex 积压合成的唤醒只证明它自己那条 seq；§8 的合并唤醒里，带全文的每一条都算。
 - 投递结果（inbox accepted、交给 channel、queue 写入）**一律不算**已读（铁律 4）。被扣留的
   Claude 消息在记录里只有 `enqueue`，不会被认成已读。
+- `ocs bar` 一次替所有活着的 Claude 会话算未读，规矩不变：每个会话只用它自己的记录，证据不跨会话。
 - 只读本会话自己的、同 uid、非符号链接的记录文件，只读尾部 8 MiB；显式 `--as` / `OCS_NAME`
   时不用。Codex Desktop 委托信封、OpenCode、Hermes、Grok、agy 暂无证据来源，照旧按游标算。
 

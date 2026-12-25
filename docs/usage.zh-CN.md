@@ -72,6 +72,11 @@ ocs rename --clear                              # 删掉名字
 - 名字被别的会话占着时会拒绝；确认原来那个会话不用了，再加 `--force` 接管。和另一个活着的
   Claude 会话名完全相同也会拒绝。
 - 在 Claude 里，`/clear` 之后名字还跟着这个窗口；别人回你的私信时，回复命令是 `ocs dm <你的名字>`。
+- 状态栏这类要看所有会话的程序，跑一次 `ocs bar` 就够，不用逐个会话去问。它输出所有活着的 Claude 会话：
+  `{v: 1, sessions: [{session_id, id, name, session, unread}], lan: {running, peers: [{label, name, last_seen}]}}`。
+  `unread` 是未读条数，算不出来时是 `null`；`lan` 读不出来时是 `null`；读不了的频道文件不计入未读。
+  它不是严格只读：和 `ocs inbox` 一样，会保存会话已经看过的读游标（只凭这个会话自己的记录），
+  并补发过点的叫醒，每次运行检查一遍。
 - 其他工具可以读 `ocs whoami --json [--session <claude-session-id>]`，输出
   `{host, id, name, session, addresses}`，`addresses` 里每一项都能直接 `ocs dm`。
   在 Codex 里还会多输出 `threadId`（完整 thread UUID）。Codex 短 id `codex-<8hex>` 由完整 thread id
@@ -346,6 +351,7 @@ fail closed，IPC 结果未知时绝不降级。没有安全载体时，消息�
 | 命令 | 作用 |
 |---|---|
 | `ocs who` | 全机花名册，当前项目优先并标出你自己；`--verbose` 显示底层 ID/路径，`--json` 供程序读取 |
+| `ocs bar` | 给状态栏等程序用：一次给出所有活着的 Claude 会话的 id、名字、未读数和局域网状态（JSON） |
 | `ocs whoami` | 看自动识别出的发送者身份；`--json [--session <id>]` 描述宿主会话（`{host, id, name, session, addresses}`） |
 | `ocs rename <名字>` | 给当前会话起个好记的地址，短 id 照样能用。`--force` 接管别的会话占着的名字；`--clear` 删掉 |
 | `ocs dm <名字或id> <内容>` | 直发并唤醒一个 agent；唯一 Claude 工作区重启后继续使用同一频道。`--inherit <旧dm频道>` 一次性绑定 v0.3.4 前的历史；`--notify-when-idle`；`--as-decision`、`--as-result`、`--as-fyi` 见[消息的轻重](#消息的轻重) |

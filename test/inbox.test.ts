@@ -1,14 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { chmodSync } from "node:fs";
 import {
   inboxCursorState,
   listInboxThreads,
+  listInboxThreadsFor,
   saveInboxCursor,
+  unreadInChannel,
   type InboxIdentityContext,
 } from "../src/inbox.ts";
-import { appendMessage, readRoutedMessages, saveCursor } from "../src/store.ts";
+import { seenKey } from "../src/seen-wakes.ts";
+import { appendMessage, channelLogPath, listChannels, readRoutedMessages, saveCursor } from "../src/store.ts";
 import { autoCleanupTempDirs, tempDir } from "./tmp";
 
 autoCleanupTempDirs();
@@ -110,5 +111,109 @@ describe("lightweight inbox", () => {
 
     expect(listInboxThreads(bob, env).map((thread) => [thread.channel, thread.unread]).sort())
       .toEqual([["dev", 1], ["joined", 1]]);
+  });
+});
+
+describe("skipping channels of other sessions", () => {
+  const carol: InboxIdentityContext = {
+    primaryName: "carol",
+    identities: ["name:carol", "claude:11111111-2222-4333-8444-555555555555"],
+    mentionNames: ["carol", "carol-project"],
+  };
+
+  /** Every kind of channel the attribution rules tell apart. */
+  function populate(env: NodeJS.ProcessEnv): void {
+    const dm = (channel: string, to: string, body = "x") =>
+      appendMessage({ channel, from: "alice", from_identity: ALICE, to_identity: to, body, env });
+    dm("dm-to-bob", BOB);
+    dm("dm-to-mallory", MALLORY, "bob-new and name:carol only appear in the text");
+    dm("dm-to-carol", carol.identities[1]!);
+    dm("lan-to-bob", "name:bob-new");
+    appendMessage({ channel: "dm-legacy", from: "alice", body: "no identities, bob has a cursor", env });
+    appendMessage({ channel: "dm-legacy", from: "alice", body: "second", env });
+    saveCursor("dm-legacy", "bob-new", 1, env);
+    appendMessage({ channel: "dm-legacy-unknown", from: "alice", body: "hello @bob-new", env });
+    appendMessage({ channel: "mentioned", from: "alice", body: "look @bob-workspace @carol", env });
+    appendMessage({ channel: "routed", from: "alice", from_identity: ALICE, to_identity: BOB, body: "plain channel, routed", env });
+    appendMessage({ channel: "joined", from: "alice", body: "nobody named", env });
+    appendMessage({ channel: "joined", from: "alice", body: "nobody named again", env });
+    saveCursor("joined", "carol", 1, env);
+    appendMessage({ channel: "strangers", from: "alice", body: "nobody named", env });
+  }
+
+  /** The attribution rules applied to every channel, without any shortcut. */
+  function everyChannel(context: InboxIdentityContext, env: NodeJS.ProcessEnv): Array<[string, number]> {
+    return listChannels(env).flatMap((channel): Array<[string, number]> => {
+      const unread = unreadInChannel(channel, readRoutedMessages(channel, { env }), context, env).length;
+      return unread === 0 ? [] : [[channel, unread]];
+    });
+  }
+  const counts = (threads: ReturnType<typeof listInboxThreads>) =>
+    threads.map((thread): [string, number] => [thread.channel, thread.unread]).sort();
+
+  test("one identity and several at once list the same as looking at every channel", () => {
+    const { env, bob } = fixture();
+    populate(env);
+    const expected = [bob, carol].map((context) => everyChannel(context, env));
+    expect(expected[0]!.map(([channel]) => channel)).toEqual(["dm-legacy", "dm-to-bob", "lan-to-bob", "mentioned", "routed"]);
+    expect(expected[1]!.map(([channel]) => channel)).toEqual(["dm-to-carol", "joined", "mentioned"]);
+    expect([bob, carol].map((context) => counts(listInboxThreads(context, env)))).toEqual(expected);
+    expect(listInboxThreadsFor([bob, carol], env).map(counts)).toEqual(expected);
+  });
+
+  test("unrelated channels are not parsed, and several identities share one parse", () => {
+    const { env, bob } = fixture();
+    populate(env);
+    const parse = JSON.parse;
+    const parsed: string[] = [];
+    JSON.parse = ((text: string, ...rest: []) => {
+      parsed.push(text);
+      return parse(text, ...rest);
+    }) as typeof JSON.parse;
+    try {
+      listInboxThreads(bob, env);
+      expect(parsed.filter((line) => line.includes("only appear in the text"))).toEqual([]);
+      expect(parsed.filter((line) => line.includes("plain channel, routed"))).toHaveLength(1);
+      parsed.length = 0;
+      listInboxThreadsFor([bob, carol], env);
+      expect(parsed.filter((line) => line.includes("look @bob-workspace"))).toHaveLength(1);
+    } finally {
+      JSON.parse = parse;
+    }
+  });
+
+  test("what one session has seen neither clears nor moves the cursor of another", () => {
+    const { env, bob } = fixture();
+    appendMessage({ channel: "dev", from: "alice", body: "both have read this", env });
+    appendMessage({ channel: "dev", from: "alice", body: "@bob-new @carol look", env });
+    saveCursor("dev", "bob-new", 1, env);
+    saveCursor("dev", "carol", 1, env);
+    const seen = new Set([seenKey("dev", 2)]);
+    const [forBob, forCarol] = listInboxThreadsFor([{ ...bob, seen }, { ...carol, seen: new Set<string>() }], env);
+    expect(forBob).toEqual([]);
+    expect(counts(forCarol!)).toEqual([["dev", 1]]);
+    const cursor = (context: InboxIdentityContext) =>
+      inboxCursorState("dev", readRoutedMessages("dev", { env }), context, env).cursor;
+    expect([cursor(bob), cursor(carol)]).toEqual([2, 1]);
+  });
+
+  test("a seen message in an old DM without identities still joins it", () => {
+    const { env, bob } = fixture();
+    appendMessage({ channel: "dm-old", from: "alice", body: "seen in the conversation", env });
+    expect(listInboxThreads({ ...bob, seen: new Set([seenKey("dm-old", 1)]) }, env)).toEqual([]);
+    appendMessage({ channel: "dm-old", from: "alice", body: "later", env });
+    expect(counts(listInboxThreads(bob, env))).toEqual([["dm-old", 1]]);
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("an unreadable channel costs only itself when a handler is given", () => {
+    const { env, bob } = fixture();
+    populate(env);
+    chmodSync(channelLogPath("mentioned", env), 0);
+    const failed: string[] = [];
+    const [forBob, forCarol] = listInboxThreadsFor([bob, carol], env, (channel) => failed.push(channel));
+    expect(failed).toEqual(["mentioned"]);
+    expect(counts(forBob!).map(([channel]) => channel)).toEqual(["dm-legacy", "dm-to-bob", "lan-to-bob", "routed"]);
+    expect(counts(forCarol!).map(([channel]) => channel)).toEqual(["dm-to-carol", "joined"]);
+    expect(() => listInboxThreads(bob, env)).toThrow();
   });
 });

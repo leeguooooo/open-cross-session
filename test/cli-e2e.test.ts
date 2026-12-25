@@ -318,6 +318,36 @@ describe("inbox 离线续接", () => {
     }
   }, T);
 
+  test("bar：一次答完所有活会话，和 whoami / inbox / lan status 逐个问的一致", async () => {
+    const f = fixture();
+    try {
+      for (const body of ["one", "two"]) {
+        appendMessage({ channel: "dm-peer-bar", from: "tester", from_identity: "name:tester", to_identity: "name:worker-a", body, env: f.env });
+      }
+      appendMessage({ channel: "general", from: "someone", body: "@tester hi", env: f.env });
+      expect((await run(f, ["rename", "boss"])).code).toBe(0);
+
+      const out = await run({ ...f, env: { ...f.env, OCS_NAME: "not-used" } }, ["bar", "--json"]);
+      expect({ code: out.code, stderr: out.stderr }).toEqual({ code: 0, stderr: "" });
+      const report = JSON.parse(out.stdout);
+      // 只问状态，不该顺手建出局域网身份
+      expect(existsSync(join(f.home, "lan"))).toBe(false);
+      expect(report.v).toBe(1);
+      expect(report.sessions.map((s: { session_id: string; unread: number }) => [s.session_id, s.unread]).sort())
+        .toEqual([["peer-sess", 2], ["self-sess", 1]]);
+      for (const entry of report.sessions) {
+        const who = JSON.parse((await run(f, ["whoami", "--json", "--session", entry.session_id])).stdout);
+        expect([entry.id, entry.name, entry.session]).toEqual([who.id, who.name, who.session]);
+        const threads = JSON.parse((await run(f, ["inbox", "--json", "--session", entry.session_id])).stdout) as Array<{ unread: number }>;
+        expect(entry.unread).toBe(threads.reduce((sum, thread) => sum + thread.unread, 0));
+      }
+      const lan = JSON.parse((await run(f, ["lan", "status", "--json"])).stdout);
+      expect(report.lan).toEqual({ running: lan.running, peers: lan.peers });
+    } finally {
+      f.close();
+    }
+  }, T);
+
   test("inbox --session：不在 Claude 进程树里也能按 sessionId 查指定会话的未读", async () => {
     const f = fixture();
     try {
