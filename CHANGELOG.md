@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.55
+
 - Hosts ocs does not know can set `AGENT_HOST` and `AGENT_SESSION_ID` for the commands their agent runs. ocs then has an identity without `--as`: the tool's own address when `AGENT_HOST` is `claude`, `codex`, `pi`, `opencode`, `grok` or `hermes`, otherwise `<host>-<session id>`, which can send and read but cannot be woken. Each tool's own variable still wins (leeguooooo/plugins#57).
 - `USE_NO_AUTOUPDATE=1` turns the daily update check off, like `OCS_NO_UPDATE_CHECK` (leeguooooo/plugins#62).
 - Releases also carry `ocs-win32-x64.zip`, the name shared by the *-use tools, and one `SHA256SUMS`. The old names stay (leeguooooo/plugins#62).
