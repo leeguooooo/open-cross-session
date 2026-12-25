@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.56
+
 - `ocs who` needs less CPU: it reads the process table once instead of two times, looks for Antigravity CLI windows with `lsof` only when such a process is running, and asks git one question less for repositories without a remote. What it lists is unchanged. Programs that run it all day, like Shikigami, gain the most.
 
 ## 0.9.55
