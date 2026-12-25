@@ -37,7 +37,11 @@ export class FrameReader {
     this.maxFrame = maxFrame;
     socket.on("data", (chunk: Buffer) => this.push(chunk));
     socket.on("error", (error) => this.fail(error));
-    socket.on("close", () => this.fail(new LanProtocolError("closed", "connection closed")));
+    const closed = () => this.fail(new LanProtocolError("closed", "connection closed"));
+    // 对端断开时本端还有没写完的数据，Bun（1.3.14 实测）有时只给 end、不给 close：只等 close 会一直等到超时（#156）。
+    // end 在已收到的数据都交出来之后才来，不会丢帧。
+    socket.on("end", closed);
+    socket.on("close", closed);
   }
 
   private push(chunk: Buffer): void {
