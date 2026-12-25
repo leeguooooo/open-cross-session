@@ -108,8 +108,9 @@ function anchorForCwd(cwd: string): WorkspaceAnchor | null {
     remoteRaw = git(session.cwd, ["config", "--get", "remote.origin.url"]);
     const remoteKnown = remoteRaw !== null;
     // 有 remote 时 alias/material 已全部确定，不再额外启两个 git 进程。
-    top = remoteKnown ? null : git(session.cwd, ["rev-parse", "--show-toplevel"]);
     commonRaw = remoteKnown ? null : git(session.cwd, ["rev-parse", "--git-common-dir"]);
+    // 只有拿不到 common dir 时才用得上 top。
+    top = remoteKnown || commonRaw !== null ? null : git(session.cwd, ["rev-parse", "--show-toplevel"]);
   } catch (error) {
     if (!(error instanceof GitUnavailableError)) throw error;
     // 不缓存：下一次调用再问 git。返回 null 走的是既有的「无稳定身份」路径。

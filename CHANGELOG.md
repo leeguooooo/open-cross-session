@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ocs who` needs less CPU: it reads the process table once instead of two times, looks for Antigravity CLI windows with `lsof` only when such a process is running, and asks git one question less for repositories without a remote. What it lists is unchanged. Programs that run it all day, like Shikigami, gain the most.
+
 ## 0.9.55
 
 - Hosts ocs does not know can set `AGENT_HOST` and `AGENT_SESSION_ID` for the commands their agent runs. ocs then has an identity without `--as`: the tool's own address when `AGENT_HOST` is `claude`, `codex`, `pi`, `opencode`, `grok` or `hermes`, otherwise `<host>-<session id>`, which can send and read but cannot be woken. Each tool's own variable still wins (leeguooooo/plugins#57).
