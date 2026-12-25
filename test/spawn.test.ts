@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSy
 import { join } from "node:path";
 import { spawnMessages } from "../src/i18n-spawn.ts";
 import {
-  listSpawns, muteSpawn, nextRound, recordWorkerReport, REPORT_NEAR_END_MS, reviveSpawnWatch, spawnedEntry, suppressedByReport,
+  listSpawns, muteSpawn, nextRound, recordWorkerReport, REPORT_NEAR_END_MS, reviveSpawnWatch, spawnedEntry, suppressedByReport, type SpawnState,
   NEVER_WORKED_MS, NO_SESSION_MS, SPAWN_RUN_COMMAND, WAITING_MS, chooseRexSession, claimSpawnJob, claimSpawnWatch, cleanTitle, createSpawnJob, hostArgv, launchCommand, loadSpawnState,
   pickLauncher, resumeGraceMs, runSpawnRun, runSpawnWatch, saveSpawnState, screenOf, spawnMarker, spawnLabel, spawnNotice, spawnStep, type LauncherEnv, type SpawnWatch,
 } from "../src/spawn.ts";
@@ -536,6 +536,50 @@ test("#150: ocs spawned shows what the host shows now, and the last state when i
   expect(at("waiting")).toMatchObject({ state: "needs-user", prompt: true });
   saveSpawnState({ ...loadSpawnState(job.id, env)!, exited: true }, env);
   expect(at("idle").state).toBe("exited");
+});
+
+test("ocs spawned: a session whose process is gone is exited, never 'waiting for the user'", async () => {
+  const home = tempDir("ocs-spawn-");
+  const env = { OCS_HOME: home, OCS_CLAUDE_NATIVE_SESSIONS_DIR: join(home, "none") };
+  const job = createSpawnJob({ dir: home, host: "claude", prompt: "t", spawner: "claude-aaaa0001", spawnerIsClaude: true, launcher: "rex", mode: null, lang: "en", ocsHome: home }, env);
+  claimSpawnJob(job.id, env);
+  const dead = Bun.spawn(["true"]);
+  await dead.exited;
+  const live = Bun.spawn(["sleep", "60"]);
+  const at = (patch: Partial<SpawnState>, later = 3_600_000, session?: "idle" | "none") => {
+    saveSpawnState({ id: job.id, wrapperPid: dead.pid, childPid: dead.pid, started: Date.now(), host: "claude", dir: home, sessionId: job.sessionId, ...patch }, env);
+    return spawnedEntry(listSpawns(env)[0]!, env, Date.now() + later, session === undefined ? undefined : () => session);
+  };
+  try {
+    // Opened by an older ocs: no watcher pid on record.
+    expect(at({})).toMatchObject({ state: "exited", prompt: false, watching: false });
+    expect(at({ notice: "idle", noticeExit: 0 })).toMatchObject({ state: "exited", prompt: false });
+    // The watcher still waits to see whether Rex brings the session back.
+    expect(at({ watcherPid: live.pid })).toMatchObject({ state: "unknown", prompt: false });
+    // The process runs and never reached a conversation: that is the start-up prompt.
+    expect(at({ wrapperPid: live.pid, childPid: live.pid })).toMatchObject({ state: "needs-user", prompt: true });
+    if (process.platform !== "win32") {
+      // The pid now belongs to a process that started much later than the spawn.
+      expect(at({ wrapperPid: live.pid, childPid: live.pid, started: Date.now() - 7_200_000 })).toMatchObject({ state: "unknown", prompt: false });
+    }
+    // Idle, but an older ocs did not record how the round ended.
+    expect(at({ wrapperPid: live.pid, childPid: live.pid, notice: "idle" }, 0, "idle").state).toBe("unknown");
+  } finally {
+    live.kill();
+  }
+});
+
+test("closing the tab: silent after a handled round, one notice when it cuts a round short; recorded as exited", async () => {
+  const done = () => T1("a", "[ocs-status: done]");
+  const idle = await watchRounds(["busy", "idle", "idle", "idle"], done);
+  expect(idle.sent).toHaveLength(1);
+  expect(idle.state.exited).toBe(true);
+  const reported = await watchRounds(["busy", "idle", "idle", "idle"], done, (id, env) => recordWorkerReport(id, { at: Date.now() + 5000, level: "result" }, env));
+  expect(reported.sent).toEqual([]);
+  expect(reported.state.exited).toBe(true);
+  const cut = await watchRounds(["busy", "busy"], () => null);
+  expect(cut.sent.map((s) => /exited/.test(s.body))).toEqual([true]);
+  expect(cut.state.exited).toBe(true);
 });
 
 test("#150: the task tells the worker how to mark urgency and end each turn", () => {

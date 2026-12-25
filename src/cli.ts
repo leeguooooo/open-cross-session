@@ -1569,9 +1569,9 @@ async function cmdSpawned(parsed: Parsed): Promise<void> {
   const mine = (s: { job: { spawner: string | null } }) => parsed.flags.has("all") || me === null || s.job.spawner === me;
   await Promise.all(listSpawns().filter(mine).map((s) => reviveSpawnWatch(s.job.id).catch(() => false)));
   const now = Date.now();
-  // 退出的只留一天；更早的看 --all。
+  // 退出的只留一天（旧版没记退出时间，按开的时间算）；更早的看 --all。
   const entries = listSpawns().filter(mine).map((s) => spawnedEntry(s, process.env, now))
-    .filter((e) => e.state !== "exited" || parsed.flags.has("all") || (e.sinceMs !== null && e.sinceMs < 86_400_000));
+    .filter((e) => e.state !== "exited" || parsed.flags.has("all") || (e.sinceMs ?? now - e.started) < 86_400_000);
   if (parsed.flags.has("json")) {
     console.log(JSON.stringify(entries, null, 2));
     return;

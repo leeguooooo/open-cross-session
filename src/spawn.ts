@@ -270,7 +270,9 @@ export function findExe(name: string, env: NodeJS.ProcessEnv): string | null {
   return null;
 }
 
-export function pidAlive(pid: number): boolean {
+export function pidAlive(pid: number | undefined): boolean {
+  // kill(0, 0) 查的是自己的进程组，永远成功：没记下 pid 不等于活着。
+  if (pid === undefined || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -830,7 +832,7 @@ export async function reviveSpawnWatch(id: string, env: NodeJS.ProcessEnv = proc
   const needed = (): boolean => {
     const state = loadSpawnState(id, env);
     if (state === null || state.exited === true || state.watcherPid === undefined || pidAlive(state.watcherPid)) return false;
-    if (!pidAlive(state.childPid ?? 0) && !listNativeSessions(env).some((s) => s.sessionId !== null && s.sessionId === state.sessionId)) return false;
+    if (!pidAlive(state.childPid) && !listNativeSessions(env).some((s) => s.sessionId !== null && s.sessionId === state.sessionId)) return false;
     try { return readFileSync(watchPath(id, env), "utf8") === String(state.watcherPid); } catch { return false; }
   };
   if (process.platform === "win32" || !needed()) return false;
@@ -946,6 +948,17 @@ export async function runSpawnRun(id: string, home: string | undefined, baseEnv:
   return code ?? 1;
 }
 
+/** 这个 pid 是不是 spawn 当时起的进程：起得比 spawn 晚很多就不是（pid 被别人用了，或者会话是后来接回来的）。查不出按是。 */
+function startedWith(pid: number, spawned: number): boolean {
+  if (process.platform === "win32") return true;
+  // etime 是已运行多久（[[dd-]hh:]mm:ss），不受时区和语言影响。
+  const r = spawnSync("ps", ["-o", "etime=", "-p", String(pid)], { encoding: "utf8", timeout: 2000 });
+  const m = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/.exec((r.stdout ?? "").trim());
+  if (m === null) return true;
+  const [d, h, min, s] = m.slice(1).map((n) => Number(n ?? 0));
+  return Date.now() - (((d! * 24 + h!) * 60 + min!) * 60 + s!) * 1000 - spawned < 60_000;
+}
+
 export type SpawnedState = "starting" | "working" | "exited" | TurnStatus;
 export interface SpawnedEntry {
   id: string; address: string | null; host: SpawnHost; dir: string; state: SpawnedState;
@@ -953,22 +966,25 @@ export interface SpawnedEntry {
   why: string; prompt: boolean;
   /** 进入现在这个状态多久了；不知道为 null。 */
   sinceMs: number | null;
-  rounds: number; watching: boolean; muted: boolean; spawner: string | null;
+  started: number; rounds: number; watching: boolean; muted: boolean; spawner: string | null;
 }
 
 /** `ocs spawned` 的一行：此刻的忙闲看宿主，空闲时的状态看最近一轮记下的。 */
 export function spawnedEntry({ job, state }: SpawnRecord, env: NodeJS.ProcessEnv = process.env, now = Date.now(), observe?: SpawnRunDeps["observe"]): SpawnedEntry {
-  const alive = state.exited !== true && state.childPid !== undefined && (pidAlive(state.childPid) || pidAlive(state.watcherPid ?? 0));
+  const alive = state.exited !== true && state.childPid !== undefined && (pidAlive(state.childPid) || pidAlive(state.watcherPid));
   const session = !alive ? null : observe !== undefined ? observe(job, state) : job.host === "claude" ? observeClaude(job, state, env)
     : state.threadId === undefined ? "none" : observeCodex(job, state, new Set(), env);
-  const prompt = session === "waiting" || (session === "none" && now - state.started >= NO_SESSION_MS && (state.rounds ?? 0) === 0);
-  const current: SpawnedState = session === null ? "exited" : prompt ? "needs-user" : session === "none" ? "starting"
-    : session === "idle" ? (state.rounds ?? 0) === 0 ? "starting" : state.turn ?? "unknown" : "working";
+  const fresh = now - state.started < NO_SESSION_MS;
+  const noRound = (state.rounds ?? 0) === 0 && state.notice !== "idle";
+  // 「停在启动提示上」只在宿主进程确实还是当初起的那个时才说；进程刚没（可能是 Rex 重启）或 pid 换了人，就是不清楚。
+  const prompt = session === "waiting" || (session === "none" && !fresh && noRound && pidAlive(state.childPid) && startedWith(state.childPid!, state.started));
+  const current: SpawnedState = session === null ? "exited" : prompt ? "needs-user" : session === "none" ? fresh ? "starting" : "unknown"
+    : session === "idle" ? state.turn ?? (fresh && noRound ? "starting" : "unknown") : "working";
   return {
     id: job.id, address: spawnAddress(job, state), host: job.host, dir: job.dir, state: current,
     why: session === "idle" ? oneLine(state.why ?? "", 300) : "", prompt,
     sinceMs: session === "idle" || session === null ? (state.turnAt === undefined ? null : now - state.turnAt) : null,
-    rounds: state.rounds ?? 0, watching: alive && pidAlive(state.watcherPid ?? state.wrapperPid), muted: spawnMuted(job.id, env), spawner: job.spawner,
+    started: state.started, rounds: state.rounds ?? 0, watching: alive && pidAlive(state.watcherPid ?? state.wrapperPid), muted: spawnMuted(job.id, env), spawner: job.spawner,
   };
 }
 
