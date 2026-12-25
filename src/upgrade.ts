@@ -278,7 +278,7 @@ function updateCachePath(env: NodeJS.ProcessEnv): string {
 
 /** 约定 §2 的跳过条件，外加 ocs 既有的 OCS_UPGRADE_CHECK=0。 */
 export function updateNoticeDisabled(env: NodeJS.ProcessEnv, command: string | undefined): boolean {
-  if (env.CI || env.OCS_NO_UPDATE_CHECK || env.USE_NO_UPDATE_CHECK || env[OCS_UPGRADE_CHECK_ENV] === "0") return true;
+  if (env.CI || env.OCS_NO_UPDATE_CHECK || env.USE_NO_UPDATE_CHECK || env.USE_NO_AUTOUPDATE || env[OCS_UPGRADE_CHECK_ENV] === "0") return true;
   return command?.startsWith("_") === true;
 }
 

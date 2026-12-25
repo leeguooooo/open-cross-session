@@ -416,7 +416,7 @@ newer release on its own and will keep looking current. Re-run the installer onc
 curl -fsSL https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.sh | sh
 ```
 
-After that `ocs upgrade` works. Every user-facing invocation (including help and version) prints an update notice to stderr when the cached latest release is newer. Background checks run at most once every 24 hours; the first call without a cache starts a check and subsequent calls show the result. Internal helpers and CI stay quiet. Set `OCS_NO_UPDATE_CHECK=1` to opt out. `ocs doctor` also warns when the binary falls behind.
+After that `ocs upgrade` works. Every user-facing invocation (including help and version) prints an update notice to stderr when the cached latest release is newer. Background checks run at most once every 24 hours; the first call without a cache starts a check and subsequent calls show the result. Internal helpers and CI stay quiet. Set `OCS_NO_UPDATE_CHECK=1` to opt out (`USE_NO_AUTOUPDATE=1` does it for every *-use tool). `ocs doctor` also warns when the binary falls behind.
 
 Release checks fall back to GitHub's public latest-release redirect when the anonymous API quota is exhausted; no token is required. On older builds that stop at `HTTP 403`, rerun the installer above once.
 
@@ -454,7 +454,10 @@ is offline. Same-repository multi-session cases deliberately fall back to exact
 session names rather than sharing private history. Use `OCS_NAME` / `--as` when
 you need an explicit role identity. History created before v0.3.4 can be attached
 once with `--inherit`; ocs refuses ambiguous workspaces, one-sided histories, and
-third participants. If both the old and stable channels already have messages,
+third participants. A host ocs does not know can set `AGENT_HOST` (its name) and
+`AGENT_SESSION_ID` (one id per session) for its agent's commands; ocs then sends as
+`<host>-<id>` without `--as`. Such a session reads its inbox but cannot be woken.
+If both the old and stable channels already have messages,
 ocs builds a deterministic merged channel (old first, stable second) and retains
 both source logs unchanged. The sender cursor advances to the merged tail; the
 peer's first read can inspect the full inherited history.
