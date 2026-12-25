@@ -331,6 +331,10 @@ Usage:
   ocs inbox [--as <name> | --session <claude-session-id>] [--json]
       List unread threads attributable to this identity; reading still uses the existing ocs read command.
       --session resolves one Claude session by id (for status bars outside Claude's process tree).
+  ocs bar [--json]
+      For status bars and other programs: one JSON answer with id, name and unread count of every live
+      Claude session, plus the LAN state. Not strictly read-only: like ocs inbox, it saves the read cursor over
+      messages a session has already seen and sends overdue wakes.
   ocs send <channel> <body> [--as <name>] [--reply-to <seq>] [--no-wake] [--batch <tasks.json>] [--json]
            [--notify-when-idle] [--as-decision | --as-result | --as-fyi] [--codex <thread-id|codex-8hex>]
            [--codex-source <thread-id|codex-8hex>]
@@ -823,6 +827,9 @@ const zh: Catalog = {
   ocs inbox [--as <name> | --session <claude-session-id>] [--json]
       列出能可靠归属给当前身份的未读线程；读取仍复用现有 ocs read 命令
       --session 按 id 解析指定 Claude 会话（给不在 Claude 进程树里的状态栏用）
+  ocs bar [--json]
+      给状态栏等程序用：一次用 JSON 给出所有活着的 Claude 会话的 id、名字、未读数，外加局域网状态。
+      不是严格只读：和 ocs inbox 一样，会保存会话已经看过的读游标，并补发过点的叫醒
   ocs send <channel> <body> [--as <name>] [--reply-to <seq>] [--no-wake] [--batch <tasks.json>] [--json]
            [--notify-when-idle] [--as-decision | --as-result | --as-fyi] [--codex <thread-id|codex-8hex>]
            [--codex-source <thread-id|codex-8hex>]

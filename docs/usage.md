@@ -76,6 +76,14 @@ ocs rename --clear                              # drop the name
   session's exact name is rejected.
 - In Claude, the name stays with the window across `/clear`, and replies to your
   DMs come back as `ocs dm <your-name>`.
+- Status bars and other programs that watch every session can run `ocs bar` instead of asking
+  per session. It prints
+  `{v: 1, sessions: [{session_id, id, name, session, unread}], lan: {running, peers: [{label, name, last_seen}]}}`
+  for all live Claude sessions. `unread` counts messages and is `null` when it could not be
+  determined; `lan` is `null` when the LAN state could not be read. A channel file that cannot be
+  read is left out of the counts. The command is not strictly read-only: like `ocs inbox`, it saves
+  the read cursor over messages a session has already seen (judged only by that session's own
+  record), and it sends overdue wakes, once per run.
 - Tools can read `ocs whoami --json [--session <claude-session-id>]`, which prints
   `{host, id, name, session, addresses}`. Every entry in `addresses` works with `ocs dm`.
   In Codex it also prints `threadId`, the full thread UUID. The short
@@ -385,6 +393,7 @@ message stays in the append-only log for recovery with `ocs inbox`.
 | Command | Purpose |
 |---|---|
 | `ocs who` | Roster of every reachable agent, with same-project peers first and yourself marked; `--verbose` shows raw IDs/paths, `--json` is machine-readable |
+| `ocs bar` | For status bars and other programs: id, name and unread count of every live Claude session plus the LAN state, as one JSON object |
 | `ocs whoami` | Print the auto-detected sender identity; `--json [--session <id>]` describes the host session (`{host, id, name, session, addresses}`) |
 | `ocs rename <name>` | Give this session a memorable address; its short id keeps working. `--force` takes over a name held by another session; `--clear` removes it |
 | `ocs dm <name-or-id> <text>` | Message + wake one agent; unique Claude workspaces keep one channel across restarts. `--inherit <old-dm-channel>` binds pre-v0.3.4 history once; `--notify-when-idle`; `--as-decision`, `--as-result`, `--as-fyi`: see [Urgency](#urgency) |

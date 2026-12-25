@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- New `ocs bar` for status bars and other programs: one JSON answer with the id, name and unread count of every live Claude session, plus the LAN state. It replaces three commands per session. Like `ocs inbox`, it saves the read cursor over messages a session has already seen and sends overdue wakes.
+- `ocs inbox` needs less CPU: it no longer parses channels that never mention the session, and it stops asking git about other sessions' folders once it finds a second session with the same project name. What it lists is unchanged.
+
 ## 0.9.56
 
 - `ocs who` needs less CPU: it reads the process table once instead of two times, looks for Antigravity CLI windows with `lsof` only when such a process is running, and asks git one question less for repositories without a remote. What it lists is unchanged. Programs that run it all day, like Shikigami, gain the most.

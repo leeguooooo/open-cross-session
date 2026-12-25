@@ -3,13 +3,15 @@
 // prove which messages belong to it without enumerating or guessing private DMs.
 
 import { createHash } from "node:crypto";
-import { lstatSync } from "node:fs";
-import { seenKey } from "./seen-wakes.ts";
+import { lstatSync, readdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { seenKey, seenKeyChannel } from "./seen-wakes.ts";
 import {
   cursorPath,
   listChannels,
   loadCursor,
-  readRoutedMessages,
+  parseRoutedMessages,
+  readChannelLog,
   saveCursor,
   type RoutedOcsMessage,
 } from "./store.ts";
@@ -158,6 +160,107 @@ export function unreadInChannel(
   return messages.filter((message) => candidate(message) && !isSeen(message));
 }
 
+/** The text as it appears inside a JSON string of a channel log. */
+function logNeedle(text: string): Buffer {
+  return Buffer.from(JSON.stringify(text).slice(1, -1), "utf8");
+}
+
+/** Read-cursor file names, lower-cased: file systems may ignore case, and a false hit only costs time. */
+function cursorFileNames(env: NodeJS.ProcessEnv): ReadonlySet<string> {
+  try {
+    return new Set(readdirSync(dirname(cursorPath("x", "x", env))).map((file) => file.toLowerCase()));
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * Status bars ask for every session twice a minute, and nearly all channels belong to other
+ * sessions. A channel that never names one of our identities (or, outside DMs, a name that can be
+ * mentioned) cannot hold unread messages for us unless we already have a read cursor there.
+ * May say yes too often, never no wrongly. `names` answers whether the channel contains a text.
+ */
+function relevanceFilter(
+  context: InboxIdentityContext,
+  cursors: ReadonlySet<string>,
+): (channel: string, names: (text: string) => boolean) => boolean {
+  const withMentions = [...context.identities, ...context.mentionNames];
+  // Seen evidence can move the cursor even where nothing is unread any more: always look at those.
+  const seenChannels = new Set([...context.seen ?? []].map(seenKeyChannel));
+  return (channel, names) => {
+    if (seenChannels.has(channel)) return true;
+    if (cursors.has(`${channel}.${context.primaryName}.json`.toLowerCase())) return true;
+    const dm = channel.startsWith("dm-") || channel.startsWith("lan-");
+    return (dm ? context.identities : withMentions).some(names);
+  };
+}
+
+/**
+ * Unread threads of several identities, in the order given. Every channel log is read once and
+ * parsed at most once; each identity is judged only by its own cursors and its own seen evidence.
+ * With `onChannelError` a channel that cannot be read is reported and skipped; without it, it throws.
+ */
+export function listInboxThreadsFor(
+  contexts: readonly InboxIdentityContext[],
+  env: NodeJS.ProcessEnv = process.env,
+  onChannelError?: (channel: string, error: unknown) => void,
+): InboxThread[][] {
+  const cursors = cursorFileNames(env);
+  const views = contexts.map((context) => ({
+    context,
+    identities: new Set(context.identities),
+    mentionNames: new Set(context.mentionNames),
+    relevant: relevanceFilter(context, cursors),
+    threads: [] as InboxThread[],
+  }));
+  const needles = new Map<string, Buffer>();
+  const needle = (text: string): Buffer => {
+    let bytes = needles.get(text);
+    if (bytes === undefined) needles.set(text, bytes = logNeedle(text));
+    return bytes;
+  };
+  const scan = (channel: string): void => {
+    const raw = readChannelLog(channel, env);
+    if (raw === null) return;
+    // For one identity, searching the raw bytes is much cheaper than parsing. For many it is the
+    // other way round: parse once and look the names up.
+    if (views.length === 1 && !views[0]!.relevant(channel, (text) => raw.includes(needle(text)))) return;
+    const messages = parseRoutedMessages(raw.toString("utf8"));
+    if (messages.length === 0) return;
+    const named = new Set<string>();
+    for (const message of messages) {
+      if (message.from_identity !== undefined) named.add(message.from_identity);
+      if (message.to_identity !== undefined) named.add(message.to_identity);
+      for (const mention of message.mentions) named.add(mention);
+    }
+    for (const view of views) {
+      if (!view.relevant(channel, (text) => named.has(text))) continue;
+      const unread = unreadInChannel(channel, messages, view.context, env, view.identities, view.mentionNames);
+      const last = unread.at(-1);
+      if (last === undefined) continue;
+      view.threads.push({
+        channel,
+        unread: unread.length,
+        lastSeq: last.seq,
+        lastFrom: last.from,
+        lastAt: last.ts,
+      });
+    }
+  };
+  for (const channel of listChannels(env)) {
+    try {
+      scan(channel);
+    } catch (error) {
+      if (onChannelError === undefined) throw error;
+      onChannelError(channel, error);
+    }
+  }
+  for (const { threads } of views) {
+    threads.sort((a, b) => b.lastAt.localeCompare(a.lastAt) || b.lastSeq - a.lastSeq);
+  }
+  return views.map((view) => view.threads);
+}
+
 /**
  * List only threads attributable to the current identity:
  * - new DMs: explicit to_identity;
@@ -168,23 +271,5 @@ export function listInboxThreads(
   context: InboxIdentityContext,
   env: NodeJS.ProcessEnv = process.env,
 ): InboxThread[] {
-  const identities = new Set(context.identities);
-  const mentionNames = new Set(context.mentionNames);
-  const threads: InboxThread[] = [];
-  for (const channel of listChannels(env)) {
-    const messages = readRoutedMessages(channel, { env });
-    if (messages.length === 0) continue;
-    const unread = unreadInChannel(channel, messages, context, env, identities, mentionNames);
-    const last = unread.at(-1);
-    if (last === undefined) continue;
-    threads.push({
-      channel,
-      unread: unread.length,
-      lastSeq: last.seq,
-      lastFrom: last.from,
-      lastAt: last.ts,
-    });
-  }
-  threads.sort((a, b) => b.lastAt.localeCompare(a.lastAt) || b.lastSeq - a.lastSeq);
-  return threads;
+  return listInboxThreadsFor([context], env)[0]!;
 }

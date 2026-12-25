@@ -623,15 +623,22 @@ export function readRoutedMessages(
   channel: string,
   options: ReadOptions = {},
 ): RoutedOcsMessage[] {
+  const raw = readChannelLog(channel, options.env);
+  return raw === null ? [] : parseRoutedMessages(raw.toString("utf8"), options.since);
+}
+
+/** 频道日志原始内容；还没有这个频道返回 null。 */
+export function readChannelLog(channel: string, env?: NodeJS.ProcessEnv): Buffer | null {
   if (!CHANNEL_RE.test(channel)) throw new Error(`invalid channel: ${channel}`);
-  let raw: string;
   try {
-    raw = readFileSync(channelLogPath(channel, options.env), "utf8");
+    return readFileSync(channelLogPath(channel, env));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
-  const since = options.since ?? 0;
+}
+
+export function parseRoutedMessages(raw: string, since: number = 0): RoutedOcsMessage[] {
   const seenMessages = new Set<number>();
   const pendingRoutes = new Map<number, OcsRouteFrame>();
   const pendingLevels = new Map<number, MessageLevel>();

@@ -33,6 +33,10 @@ export function seenKey(channel: string, seq: number): string {
   return `${channel}\u0000${seq}`;
 }
 
+export function seenKeyChannel(key: string): string {
+  return key.slice(0, key.lastIndexOf("\0"));
+}
+
 const HEADER_EN = /^\[ocs wake\] (?:\S+ mentioned you in|New mention in) #([A-Za-z0-9._-]+) \(seq (\d+)[,)]/;
 const HEADER_ZH = /^\[ocs 唤醒\] (?:\S+ 在 )?#([A-Za-z0-9._-]+) 提到了你（seq (\d+)[，）]/;
 const TRUNCATED_RE = /^… \(\d+ bytes total; full text: /m;
