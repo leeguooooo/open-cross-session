@@ -80,7 +80,7 @@ const en = {
   lastHumanUnknown: "Unclear: this session's record does not say whether its last input was typed there.",
   // spawned / unwatch
   spawnedNone: "No sessions opened with ocs spawn from here (--all lists every one).",
-  spawnedState: { starting: "starting", working: "working", done: "done", "needs-user": "waiting for the user", blocked: "blocked", unknown: "idle, state unclear", exited: "exited" } as Record<string, string>,
+  spawnedState: { starting: "starting", working: "working", done: "done", "needs-user": "waiting for the user", blocked: "blocked", unknown: "state unclear", exited: "exited" } as Record<string, string>,
   spawnedLine: (address: string, state: string, age: string, host: string, dir: string) => `  ${address}  ${state}  ${age}  ${host}  ${dir}`,
   spawnedPrompt: "a permission or startup prompt is open in its terminal",
   spawnedUnwatched: "nobody watches it now, so no notices (sessions from an older ocs, or the watcher could not be restarted)",
@@ -166,7 +166,7 @@ const zh: typeof en = {
   lastHumanNone: "读到的这段记录里，没有在那个会话里亲手输入的内容。",
   lastHumanUnknown: "不清楚：这个会话的记录分不出最近一条输入是不是亲手打的。",
   spawnedNone: "这里没有用 ocs spawn 开过会话（--all 列出全部）。",
-  spawnedState: { starting: "正在启动", working: "在干活", done: "做完", "needs-user": "等用户", blocked: "卡住", unknown: "空闲，状态不清楚", exited: "已退出" },
+  spawnedState: { starting: "正在启动", working: "在干活", done: "做完", "needs-user": "等用户", blocked: "卡住", unknown: "状态不清楚", exited: "已退出" },
   spawnedLine: (address, state, age, host, dir) => `  ${address}  ${state}  ${age}  ${host}  ${dir}`,
   spawnedPrompt: "它的终端里开着权限提示或启动提示",
   spawnedUnwatched: "现在没有进程在盯它，不会有通知（旧版 ocs 开的会话，或者没能重新盯上）",

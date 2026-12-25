@@ -34,7 +34,7 @@ The spawner is told each time the session finishes a round, not only the first t
 
 - The task asks the session to end every turn with that status line. ocs does not guess: without the line it never says "done".
 - "Already told the spawner" means a message that reached the spawner in this round and was marked `--as-decision` or `--as-result`, or any message sent less than 2 minutes before the round ended. An early "started" does not count. A result sent earlier does not hide a later `needs-user` or `blocked`. Messages sent with `--as <name>` (other programs) do not count.
-- `ocs spawned` lists the sessions you opened: state, how long each has been idle, and what it waits for (`--all`: every spawner's, and sessions that exited more than a day ago; `--json`). `ocs unwatch <session>` stops the notices for one of them; it stays in the list.
+- `ocs spawned` lists the sessions you opened: state, how long each has been idle, and what it waits for (`--all`: every spawner's, and sessions that exited more than a day ago; `--json`). `ocs unwatch <session>` stops the notices for one of them; it stays in the list. A session whose process is gone is listed as exited. For about 10 seconds after a Rex tab closes (up to a minute if the pane stays open) the state is unclear, because Rex may be bringing the session back.
 - A notice can be late. If the small background process that watches a session dies (for example, someone kills it), `ocs spawned`, or the next message sent to that session, starts a new one, which also reports a round that was missed. Headless runs, Windows and sessions opened by an older ocs cannot get a new one; `ocs spawned` says nobody watches them.
 
 ## After a Rex restart

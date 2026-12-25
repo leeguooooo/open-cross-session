@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ocs spawned` lists a session whose tab was closed as exited. Sessions opened by ocs 0.9.51 or earlier were shown as "waiting for the user" with a prompt open, even after they were closed. When ocs cannot tell, it now says the state is unclear.
+
 ## 0.9.53
 
 - The session that ran `ocs spawn` is now told every time the new session finishes a round, not only the first time. Each notice says done, waiting for the user, blocked, or unclear when the session did not say. There is no notice when the session already reported that round itself. `ocs spawned` lists the sessions you opened with their state, idle time and what they wait for, and `ocs unwatch <session>` stops the notices for one. Sessions already open when you upgrade keep the old behaviour (#150).
