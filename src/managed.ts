@@ -89,6 +89,8 @@ async function worker(db: Database, r: Run) {
     "CLAUDECODE",
     "CLAUDE_CODE_SESSION_ID",
     "PI_SESSION_ID",
+    "AGENT_HOST",
+    "AGENT_SESSION_ID",
   ])
     delete env[key];
   const runner = process.env.OCS_MANAGED_RUNNER;

@@ -58,6 +58,8 @@ export const SESSION_ENV_KEYS = [
   "HERMES_SESSION_ID",
   "HERMES_SESSION_SOURCE",
   "GROK_SESSION_ID",
+  "AGENT_HOST",
+  "AGENT_SESSION_ID",
 ] as const;
 
 export function stripSessionEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

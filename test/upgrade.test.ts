@@ -336,7 +336,7 @@ describe("每日新版本提示（use-family 升级约定 §2）", () => {
       writeFileSync(join(cache, "ocs", "update-check.json"), JSON.stringify(entry));
     }
     // 显式打开检查（preload 里默认关着），CI 变量也清掉
-    return { XDG_CACHE_HOME: cache, OCS_NO_UPDATE_CHECK: "", USE_NO_UPDATE_CHECK: "", CI: "" };
+    return { XDG_CACHE_HOME: cache, OCS_NO_UPDATE_CHECK: "", USE_NO_UPDATE_CHECK: "", USE_NO_AUTOUPDATE: "", CI: "" };
   }
 
   test("缓存新鲜且更新：每次调用都提示，包含帮助和版本，stdout 不受影响", async () => {
@@ -354,7 +354,7 @@ describe("每日新版本提示（use-family 升级约定 §2）", () => {
     const json = await runCli(["upgrade", "--json"], { ...env, [OCS_UPGRADE_LATEST_URL_ENV]: gh.url });
     expect(json.stderr).toBe(notice(bump(OCS_VERSION, 1)));
     expect(JSON.parse(json.stdout)).toMatchObject({ update_available: true });
-    for (const disabled of [{ CI: "true" }, { OCS_NO_UPDATE_CHECK: "1" }, { USE_NO_UPDATE_CHECK: "1" }]) {
+    for (const disabled of [{ CI: "true" }, { OCS_NO_UPDATE_CHECK: "1" }, { USE_NO_UPDATE_CHECK: "1" }, { USE_NO_AUTOUPDATE: "1" }]) {
       expect((await runCli(["read", "c", "--as", "t", "--peek"], { ...env, ...disabled })).stderr).toBe("");
     }
   }, T);

@@ -126,7 +126,7 @@ export default {
     hooks.push(await ctx.shell.hook("create.before", (event) => {
       const id = scope.getStore();
       if (id) {
-        for (const key of ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "OCS_PI_SESSION_ID", "GROK_SESSION_ID", "HERMES_SESSION_ID", "HERMES_SESSION_SOURCE"]) event.env[key] = undefined;
+        for (const key of ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "OCS_PI_SESSION_ID", "GROK_SESSION_ID", "HERMES_SESSION_ID", "HERMES_SESSION_SOURCE", "AGENT_HOST", "AGENT_SESSION_ID"]) event.env[key] = undefined;
         event.env.OCS_OPENCODE_SESSION_ID = id;
         event.env.OCS_HOME = home;
       }

@@ -20,6 +20,7 @@ jobs:
       - run: bun install --frozen-lockfile || bun install
       # Allow for slow subprocess startup on the shared build Mac. Keep explicit test deadlines.
       - run: bun test --timeout 30000
+      - run: sh scripts/test-release-assets.sh
       - run: bunx tsc --noEmit
       - name: build, sign, and smoke test binary
         run: |

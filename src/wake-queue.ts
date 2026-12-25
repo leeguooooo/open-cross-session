@@ -164,6 +164,8 @@ export const SESSION_ENV_KEYS = [
   "OPENCODE_SESSION_ID",
   "HERMES_SESSION_ID",
   "HERMES_SESSION_SOURCE",
+  "AGENT_HOST",
+  "AGENT_SESSION_ID",
 ];
 
 export type SpawnWatcher = (key: string, env: NodeJS.ProcessEnv) => void;

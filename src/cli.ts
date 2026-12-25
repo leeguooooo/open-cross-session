@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { applyAgentEnv, genericAgentName } from "./agent-env.ts";
 import { listOpenCodeSessions, selfOpenCodeSessionId, opencodeSessionIdFromTarget, opencodeTargetName, openCodeShortId } from "./opencode.ts";
 import { SKILL_TARGETS, activeTargets, parseTargets, rememberTargets, rememberedTargets, toolInstalled, type SkillTarget } from "./skill-targets.ts";
 import { installOpenCodeIntegration, openCodePluginCurrent, openCodePluginPath, openCodeSkillPath } from "./opencode-plugin.ts";
@@ -1408,7 +1409,13 @@ function cmdWhoami(parsed: Parsed): void {
     console.log(name);
     return;
   }
-  if (owner === null) fail(M.whoamiUnknown);
+  if (owner === null) {
+    const name = resolveSelfName();
+    if (name === null || name !== genericAgentName(process.env)) fail(M.whoamiUnknown);
+    const host = process.env.AGENT_HOST?.trim().toLowerCase() || "agent";
+    console.log(JSON.stringify({ host, id: name, name: null, session: null, addresses: [name] }));
+    return;
+  }
   if (owner.kind === "pi") warnIfUnregisteredPi(piTargetName(owner.id));
   if (owner.kind === "antigravity" && selfAgyRegistration === null) console.error(M.agyWindowNotRegistered);
   const name = ocsNameFor(owner, listOcsNames())?.name ?? null;
@@ -2577,6 +2584,7 @@ export function commandHelp(help: string, topic: string): string {
 }
 
 async function main(): Promise<void> {
+  applyAgentEnv(process.env);
   const argv = process.argv.slice(2);
   // 人在 shell 中常把身份覆盖写在子命令前；仍由目标命令的 schema 校验，
   // 不把 --as 静默应用到 who/doctor 等不接受它的命令。
