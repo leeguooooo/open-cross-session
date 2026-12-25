@@ -391,7 +391,9 @@ describe("已配对对端的请求", () => {
       expect(note).toContain("A or B?");
       expect(note).toContain("still watching");
       await dm("plain", "urgent!!");
-      expect(content(await waitFor(() => worker.frames[1]))).toContain("plain");
+      const plain = content(await waitFor(() => worker.frames[1]));
+      expect(plain).toContain("(seq 3)"); // 首行没有多出认不得的轻重
+      expect(plain).toContain("plain");
       expect(readRoutedMessages(fyi.reply.channel, { env: a.env }).map((m) => m.level)).toEqual(["fyi", "decision", undefined]);
     } finally {
       worker.close();
