@@ -4,7 +4,7 @@ import type { Lang } from "./i18n.ts";
 export type SpawnEventKind = "idle" | "waiting" | "no-session" | "exited" | "failed";
 
 const en = {
-  usage: "usage: ocs spawn <dir> [--host claude|codex] [--via rex|tmux|terminal|iterm|wt|headless] [--mode <permission-mode>] [--no-report] [--json] -- <task>|-\n       ocs peek <session> [--turns <n>] [--json]",
+  usage: "usage: ocs spawn <dir> [--host claude|codex] [--via rex|tmux|terminal|iterm|wt|headless] [--mode <permission-mode>] [--title <text>] [--rex-session <id|name>] [--no-report] [--json] -- <task>|-\n       ocs peek <session> [--turns <n>] [--json]",
   noDir: (dir: string) => `ocs spawn: not a directory: ${dir}`,
   badHost: (host: string) => `ocs spawn: unknown --host ${host} (claude or codex)`,
   badVia: (via: string) => `ocs spawn: unknown --via ${via} (rex, tmux, terminal, iterm, wt or headless)`,
@@ -23,10 +23,21 @@ const en = {
   where: (l: string, opened: string | null) => ({ rex: "a Rex pane", tmux: `tmux ${opened ?? ""}`.trim(), terminal: "a Terminal window", iterm: "an iTerm window", wt: "a Windows Terminal window", headless: "the background (headless)" } as Record<string, string>)[l] ?? l,
   trust: "  first time in a folder (or with new hooks) it stops at a startup prompt such as \"trust this folder\"; the user has to answer it in that terminal (ocs never does).",
   rexHint: "  tip: with Rex installed, ocs spawn opens the session in a visible Rex pane and you can read its screen with rex capture.",
-  footer: (spawner: string) => [
+  rexSessionOnly: "ocs spawn: --rex-session only works with --via rex",
+  rexSessionBad: (why: "ambiguous" | "missing" | "bad" | "unreadable", name: string) => `ocs spawn: --rex-session ${name}: ` + ({
+    ambiguous: "several Rex sessions match; pass the full session id (rex session list --json)",
+    missing: "no Rex session has this id (rex session list --json)",
+    bad: "not a usable session name (one line, up to 60 characters, not starting with -)",
+    unreadable: "could not read the list of Rex sessions",
+  })[why],
+  rexSessionHint: "Choose the Rex session with --rex-session <id|name>; a name that does not exist yet is created.",
+  titleFailed: (title: string) => `ocs spawn: could not name the Rex tab "${title}"; the session runs normally`,
+  /** Appended to the task: who to report to, and (in Rex) leave the shared session's name alone. */
+  footer: (spawner: string | null, rex = false): string => spawner === null && !rex ? "" : [
     "",
     "---",
-    `This task was handed to you by the agent session ${spawner} (ocs address). Report to it with ocs dm ${spawner} "<one or two lines>" at each milestone (for example: PR opened, merged, verified), when you are done, and when you are stuck and need a person. Keep each report short.`,
+    ...(rex ? ["This tab is in a Rex session that other tabs share, and ocs has already named the tab. Do not rename the Rex session (rex session rename), even if a start-up hint tells you to."] : []),
+    ...(spawner === null ? [] : [`This task was handed to you by the agent session ${spawner} (ocs address). Report to it with ocs dm ${spawner} "<one or two lines>" at each milestone (for example: PR opened, merged, verified), when you are done, and when you are stuck and need a person. Keep each report short.`]),
   ].join("\n"),
   // Notice to the spawner (one per spawn).
   event: (kind: SpawnEventKind, host: string, address: string, dir: string, detail: string) => {
@@ -63,7 +74,7 @@ const en = {
 };
 
 const zh: typeof en = {
-  usage: "用法: ocs spawn <目录> [--host claude|codex] [--via rex|tmux|terminal|iterm|wt|headless] [--mode <权限模式>] [--no-report] [--json] -- <任务>|-\n      ocs peek <会话> [--turns <条数>] [--json]",
+  usage: "用法: ocs spawn <目录> [--host claude|codex] [--via rex|tmux|terminal|iterm|wt|headless] [--mode <权限模式>] [--title <标签名>] [--rex-session <id|名字>] [--no-report] [--json] -- <任务>|-\n      ocs peek <会话> [--turns <条数>] [--json]",
   noDir: (dir) => `ocs spawn: 不是目录：${dir}`,
   badHost: (host) => `ocs spawn: 不认识的 --host ${host}（claude 或 codex）`,
   badVia: (via) => `ocs spawn: 不认识的 --via ${via}（rex、tmux、terminal、iterm、wt 或 headless）`,
@@ -82,10 +93,20 @@ const zh: typeof en = {
   where: (l, opened) => ({ rex: " Rex 面板里", tmux: ` tmux ${opened ?? ""} 里`, terminal: " Terminal 新窗口里", iterm: " iTerm 新窗口里", wt: " Windows Terminal 新窗口里", headless: "后台（无头）" } as Record<string, string>)[l] ?? l,
   trust: "  第一次进某个目录（或者 hooks 有变化）会停在启动提示上，比如「信任文件夹」，要用户自己去那个终端里处理（ocs 不会替他点）。",
   rexHint: "  提示：装了 Rex 的话，ocs spawn 会把会话开在看得见的 Rex 面板里，还能用 rex capture 看它的屏幕。",
-  footer: (spawner) => [
+  rexSessionOnly: "ocs spawn: --rex-session 只能和 --via rex 一起用",
+  rexSessionBad: (why, name) => `ocs spawn: --rex-session ${name}：` + ({
+    ambiguous: "有好几个 Rex 会话对得上，请传完整的会话 id（rex session list --json）",
+    missing: "没有这个 id 的 Rex 会话（rex session list --json）",
+    bad: "不能当会话名（要一行、不超过 60 个字符、不以 - 开头）",
+    unreadable: "读不到 Rex 会话列表",
+  })[why],
+  rexSessionHint: "用 --rex-session <id|名字> 指定开在哪个 Rex 会话里；名字还不存在就新建一个。",
+  titleFailed: (title) => `ocs spawn: 没能把 Rex 标签命名为「${title}」，会话照常运行`,
+  footer: (spawner, rex = false) => spawner === null && !rex ? "" : [
     "",
     "---",
-    `这件事是 agent 会话 ${spawner}（ocs 地址）交给你的。每到一个节点（比如 PR 建好、合进 test、验完）、做完、或者卡住要人处理时，用 ocs dm ${spawner} "<一两句进展>" 报一次，每次写短一点。`,
+    ...(rex ? ["这个标签所在的 Rex 会话是和别的标签共用的，标签名 ocs 已经起好。不要改 Rex 会话的名字（rex session rename），启动提示让你改也不要改。"] : []),
+    ...(spawner === null ? [] : [`这件事是 agent 会话 ${spawner}（ocs 地址）交给你的。每到一个节点（比如 PR 建好、合进 test、验完）、做完、或者卡住要人处理时，用 ocs dm ${spawner} "<一两句进展>" 报一次，每次写短一点。`]),
   ].join("\n"),
   event: (kind, host, address, dir, detail) => {
     const who = `你在 ${dir} 开的 ${host} 会话 ${address}`;

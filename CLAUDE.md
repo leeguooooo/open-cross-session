@@ -44,7 +44,9 @@ bun src/cli.ts <cmd>   # 本地跑 CLI（who/dm/send/read/notify-when-idle/spawn
 
 19. 飞书和 party 由 shikigami 管理，OCS 只保留兼容转发和保留地址。服务通过 CLI 使用 whoami --json、who 和 dm。
 
-20. 带 --run-id 的托管轮次独立于交互 spawn。唯一认领，未知不重放，只续本地已完成轮次。取消必须验证进程组。 **`ocs spawn`（`src/spawn.ts`，#131，docs/spawn.md）**：终端里只跑 `<ocs> _spawn-run <job id> <ocs home>`，任务正文只在 0600 job 文件里、作为 `--` 之后的一个 argv 元素交给宿主，绝不拼进 shell / AppleScript / cmd.exe 字符串；Windows 只直接起 `.exe`。job 用原子 rename 认领，只跑一次。ocs 绝不替新会话回答任何提示（信任文件夹、权限、Codex hooks 审查），不加任何绕过权限的参数，`--mode` 只传用户自己选的。Codex 只认头部带本次 `[ocs-spawn <id>]` 标记的唯一新 rollout。通知上限：「要人处理」一条 + 「结束」一条；通知里的屏幕只读 spawn 自己开的那个面板（继承来的 `REX_BLOCK` / `TMUX_PANE` 不算）。`test/spawn.test.ts` 守着，改之前先跑变异自检。
+20. 带 --run-id 的托管轮次独立于交互 spawn。唯一认领，未知不重放，只续本地已完成轮次。取消必须验证进程组。 **`ocs spawn`（`src/spawn.ts`，#131，docs/spawn.md）**：终端里只跑 `<ocs> _spawn-run <job id> <ocs home>`，任务正文只在 0600 job 文件里、作为 `--` 之后的一个 argv 元素交给宿主，绝不拼进 shell / AppleScript / cmd.exe 字符串；Windows 只直接起 `.exe`。job 用原子 rename 认领，只跑一次。macOS / Linux 的可见终端里包装进程 execve 成宿主（#149：Rex 不恢复挂在别的程序下面的宿主），改由脱离终端的 `_spawn-watch` 盯；谁来盯靠独占创建 `<id>.watch`，只有一个；exec 前必须复原 SIGPIPE；watcher 不许是宿主的子进程；Rex 重启不算退出，按完整会话 id 认接回来的进程。ocs 只改 Rex 标签名，绝不改会话名。ocs 绝不替新会话回答任何提示（信任文件夹、权限、Codex hooks 审查），不加任何绕过权限的参数，`--mode` 只传用户自己选的。Codex 只认头部带本次 `[ocs-spawn <id>]` 标记的唯一新 rollout。通知上限：「要人处理」一条 + 「结束」一条；通知里的屏幕只读 spawn 自己开的那个面板（继承来的 `REX_BLOCK` / `TMUX_PANE` 不算）。`test/spawn.test.ts` 守着，改之前先跑变异自检。
+
+21. **技能 / 插件 / 扩展只给本机装了的工具写**（`src/skill-targets.ts`，#152）：`ocs skill install`、安装脚本、`ocs doctor [--fix]` 用同一份判断。旧版 ocs 自己留下的文件不算「装了」；新增往某个工具目录写的文件时，同步加进忽略名单。没认出来的工具不建目录、不报缺失，留下的旧文件只列出、从不删。`test/skill-targets.test.ts` 守着。
 
 ## 路线（owner 已拍板）
 

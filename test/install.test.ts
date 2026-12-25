@@ -90,7 +90,10 @@ printf '%s\\n' '#!/bin/sh' \\
   'case "$1" in' \\
   '  help) exit 0 ;;' \\
   '  version) echo "ocs \${TEST_BINARY_VERSION:-0.4.2}" ;;' \\
-  '  skill) echo "$*" >> "$INSTALL_TEST_BINARY_LOG" ;;' \\
+  '  skill) if [ "$2" = targets ]; then' \\
+  '      [ -z "\${INSTALL_TEST_OLD_BINARY:-}" ] || exit 1' \\
+  '      if [ "\${3:-}" = --for ]; then echo "$4" | tr , "\\n"; else printf "%s\\n" \${INSTALL_TEST_TARGETS-claude codex pi opencode grok}; fi; exit 0; fi' \\
+  '    echo "$*" >> "$INSTALL_TEST_BINARY_LOG" ;;' \\
   'esac' > "$dest/ocs"
 chmod +x "$dest/ocs"
 `);
@@ -149,6 +152,44 @@ describe("curl installer skill setup", () => {
     expect(existsSync(join(f.installDir, "ocs"))).toBe(true);
     expect(readFileSync(f.binaryLog, "utf8").trim()).toBe("skill install");
     expect(result.stderr).toContain("skills CLI failed; using the embedded skill installer");
+  });
+
+  test("#152: the skills CLI gets only the tools found here", async () => {
+    const f = fixture();
+    f.env.INSTALL_TEST_TARGETS = "codex grok";
+    const result = await run(f.env);
+    expect(result.code).toBe(0);
+    expect(readFileSync(f.npxLog, "utf8")).toContain("--global --agent codex --yes");
+    expect(readFileSync(f.binaryLog, "utf8").trim()).toBe("skill install");
+  });
+
+  test("#152: no tool found: the binary is installed and the skills CLI is not run", async () => {
+    const f = fixture();
+    f.env.INSTALL_TEST_TARGETS = "";
+    const result = await run(f.env);
+    expect(result.code).toBe(0);
+    expect(existsSync(join(f.installDir, "ocs"))).toBe(true);
+    expect(existsSync(f.npxLog)).toBe(false);
+  });
+
+  test("#152: OCS_SKILL_TARGETS names the tools", async () => {
+    const f = fixture();
+    f.env.OCS_SKILL_TARGETS = "pi,opencode";
+    const result = await run(f.env);
+    expect(result.code).toBe(0);
+    expect(readFileSync(f.npxLog, "utf8")).toContain("--global --agent pi --agent opencode --yes");
+    expect(readFileSync(f.binaryLog, "utf8").trim()).toBe("skill install --for pi,opencode");
+  });
+
+  test("#152: a pinned older release without \"skill targets\" keeps its own behaviour", async () => {
+    const f = fixture();
+    f.env.INSTALL_TEST_OLD_BINARY = "1";
+    f.env.OCS_SKILL_TARGETS = "pi";
+    const result = await run(f.env);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain("OCS_SKILL_TARGETS=pi is not usable");
+    expect(readFileSync(f.npxLog, "utf8")).toContain("--agent claude-code --agent codex --agent pi --agent opencode --yes");
+    expect(readFileSync(f.binaryLog, "utf8").trim()).toBe("skill install");
   });
 
   test("OCS_INSTALL_SKILLS=0 installs only the binary", async () => {

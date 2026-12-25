@@ -133,9 +133,15 @@ interface Catalog {
   doctorInboundFixFailed: (error: string) => string;
   doctorInboundBad: (value: string) => string;
   doctorSkills: string;
-  doctorSkillsOk: string;
+  doctorSkillsOk: (tools: string) => string;
+  /** A tool that is not on this computer: nothing to check or repair. */
+  doctorNotInstalled: (tool: string) => string;
+  skillNoTools: string;
+  skillSkipped: (tools: string) => string;
+  skillLeftovers: (paths: readonly string[]) => string;
+  skillBadTargets: (value: string) => string;
   doctorSkillsMissing: (n: number) => string;
-  doctorSkillsFixed: string;
+  doctorSkillsFixed: (tools: string) => string;
   doctorSkillsFixFailed: (detail: string) => string;
   doctorCodex: string;
   doctorCodexQueueOk: string;
@@ -365,8 +371,9 @@ Usage:
   ocs doctor [--fix]
       Health-check all wake paths; --fix safely repairs agent skills, the Pi extension,
       data-directory permissions, and crossSessionInbound (backing up settings first).
-  ocs skill install
-      Install agent skills, the Pi extension and the OpenCode 2.2.1+ local plugin.
+  ocs skill install [--for <tool,…>|all|auto]
+      Install the skill, Pi extension and OpenCode 2.2.1+ plugin for the tools found on this
+      computer. --for names tools it missed (remembered for upgrades); auto forgets them.
   ocs upgrade [--check]
       Upgrade the ocs binary to the latest GitHub Release. --check only reports.
 ${lanMessages("en").help}
@@ -521,10 +528,15 @@ Data directory: ~/.ocs (override with OCS_HOME). Language: OCS_LANG=en|zh.`,
     `crossSessionInbound = ${value} — injected messages queue for manual approval and are silently dropped after 5 minutes. ` +
     'Run `ocs doctor --fix` to set "accept" (backs up the file), or edit ~/.claude/settings.json yourself',
   doctorSkills: "Agent skills",
-  doctorSkillsOk: "version-matched ocs skill installed for Claude, Codex, Pi, OpenCode, and Grok",
+  doctorSkillsOk: (tools) => `version-matched ocs skill installed for ${tools}`,
+  doctorNotInstalled: (tool) => `${tool} was not found on this computer; skipped`,
+  skillNoTools: "no supported tool found on this computer, so no skill was installed. After installing one, run `ocs skill install`; if it was missed, name it: `ocs skill install --for claude,codex,pi,opencode,grok`",
+  skillSkipped: (tools) => `not found on this computer, skipped: ${tools}. Missed one? \`ocs skill install --for <tool>\``,
+  skillLeftovers: (paths) => `files from an earlier ocs for tools not found here (left alone, safe to delete if you don't use the tool): ${paths.join(", ")}`,
+  skillBadTargets: (value) => `--for ${value}: expected claude, codex, pi, opencode, grok (comma-separated), all or auto`,
   doctorSkillsMissing: (n) =>
     `${n} agent skill installation(s) missing or outdated — run \`ocs doctor --fix\``,
-  doctorSkillsFixed: "updated the ocs skill for Claude, Codex, Pi, OpenCode, and Grok",
+  doctorSkillsFixed: (tools) => `updated the ocs skill for ${tools}`,
   doctorSkillsFixFailed: (detail) => `integration repair failed: ${detail}`,
   doctorCodex: "Codex side (`codex queue` preferred; Desktop IPC is the fallback)",
   doctorCodexQueueOk:
@@ -832,8 +844,9 @@ const zh: Catalog = {
   ocs doctor [--fix]
       体检全部唤醒链；--fix 安全修复三端 skill、Pi 扩展、数据目录权限，
       并在备份后把 crossSessionInbound 设为 accept
-  ocs skill install
-      给各宿主安装 ocs skill、Pi 直投扩展和 OpenCode 2.2.1+ 插件
+  ocs skill install [--for <工具,…>|all|auto]
+      给本机装了的工具安装 ocs skill、Pi 直投扩展和 OpenCode 2.2.1+ 插件。
+      --for 指定漏认的工具（升级时也记得）；auto 清掉指定过的
   ocs upgrade [--check]
       把 ocs 二进制升级到最新 GitHub Release。--check 只报告不安装。
 ${lanMessages("zh").help}
@@ -975,9 +988,14 @@ ${lanMessages("zh").help}
     `crossSessionInbound = ${value} — 注入会进待审队列，5 分钟无人处理即静默丢弃。` +
     "跑 `ocs doctor --fix` 一键设为 accept（写前自动备份），或手动改 ~/.claude/settings.json",
   doctorSkills: "Agent 技能",
-  doctorSkillsOk: "Claude、Codex、Pi、Grok 都已安装版本匹配的 ocs skill",
+  doctorSkillsOk: (tools) => `已安装版本匹配的 ocs skill：${tools}`,
+  doctorNotInstalled: (tool) => `本机没找到 ${tool}，跳过`,
+  skillNoTools: "本机没找到支持的工具，没有安装技能。以后装了再运行 `ocs skill install`；没认出来就指定：`ocs skill install --for claude,codex,pi,opencode,grok`",
+  skillSkipped: (tools) => `本机没找到，跳过：${tools}。漏认了就用 \`ocs skill install --for <工具>\` 指定`,
+  skillLeftovers: (paths) => `旧版 ocs 给本机没找到的工具留下的文件（没有动，不用那个工具可以删）：${paths.join("、")}`,
+  skillBadTargets: (value) => `--for ${value}：只能是 claude、codex、pi、opencode、grok（逗号分隔）、all 或 auto`,
   doctorSkillsMissing: (n) => `${n} 处 agent skill 缺失或版本过旧——运行 \`ocs doctor --fix\``,
-  doctorSkillsFixed: "已更新 Claude、Codex、Pi、Grok 的 ocs skill",
+  doctorSkillsFixed: (tools) => `已更新 ocs skill：${tools}`,
   doctorSkillsFixFailed: (detail) => `集成修复失败：${detail}`,
   doctorCodex: "Codex 侧（首选 `codex queue`，Desktop IPC 为降级）",
   doctorCodexQueueOk:

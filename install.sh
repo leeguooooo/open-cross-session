@@ -178,17 +178,35 @@ case ":$PATH:" in
   *) echo "note: add $INSTALL_DIR to your PATH" ;;
 esac
 
-# Install the same versioned ocs skill for Claude Code, Codex, Pi, and OpenCode. The
+# Install the same versioned ocs skill for the tools found on this computer. The
 # skills CLI is optional: the binary has an embedded fallback and also installs
 # Pi's extension and OpenCode's local plugin, which SKILL.md alone cannot provide.
+# OCS_SKILL_TARGETS=codex,pi (or "all") names the tools instead of detecting them.
 if [ "${OCS_INSTALL_SKILLS:-1}" != "0" ]; then
+  # Releases before "skill targets" install for every tool; keep that when one is pinned.
+  if ! targets=$("$INSTALL_DIR/ocs" skill targets ${OCS_SKILL_TARGETS:+--for "$OCS_SKILL_TARGETS"} </dev/null 2>/dev/null); then
+    if [ -n "${OCS_SKILL_TARGETS:-}" ]; then
+      echo "warning: OCS_SKILL_TARGETS=$OCS_SKILL_TARGETS is not usable with this ocs; using its default" >&2
+      OCS_SKILL_TARGETS=
+    fi
+    targets=$("$INSTALL_DIR/ocs" skill targets </dev/null 2>/dev/null) || targets="claude codex pi opencode"
+  fi
+  set --
+  for target in $targets; do
+    case "$target" in
+      claude) set -- "$@" --agent claude-code ;;
+      codex|pi|opencode) set -- "$@" --agent "$target" ;;
+    esac
+  done
   ocs_version=$("$INSTALL_DIR/ocs" version | awk 'NR == 1 { print $2 }')
   skill_source="https://github.com/$REPO/tree/v$ocs_version/skills/ocs"
-  if command -v npx >/dev/null 2>&1; then
-    echo "installing ocs skill for Claude Code, Codex, Pi, and OpenCode"
+  if [ "$#" = 0 ]; then
+    : # nothing the skills CLI covers; the embedded installer below reports what it found
+  elif command -v npx >/dev/null 2>&1; then
+    echo "installing ocs skill for:" $targets
     if DISABLE_TELEMETRY=1 npx -y "skills@$SKILLS_CLI_VERSION" add "$skill_source" \
       --skill ocs --global \
-      --agent claude-code --agent codex --agent pi --agent opencode --yes </dev/null; then
+      "$@" --yes </dev/null; then
       echo "skill registered via skills CLI (source: v$ocs_version)"
     else
       echo "warning: skills CLI failed; using the embedded skill installer" >&2
@@ -196,7 +214,7 @@ if [ "${OCS_INSTALL_SKILLS:-1}" != "0" ]; then
   else
     echo "note: npx not found; using the embedded skill installer" >&2
   fi
-  if ! "$INSTALL_DIR/ocs" skill install </dev/null; then
+  if ! "$INSTALL_DIR/ocs" skill install ${OCS_SKILL_TARGETS:+--for "$OCS_SKILL_TARGETS"} </dev/null; then
     echo "warning: ocs installed, but skill/Pi extension/OpenCode plugin setup failed; rerun: ocs skill install" >&2
   fi
 else

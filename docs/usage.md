@@ -158,6 +158,14 @@ setup. To install only the binary:
 curl -fsSL https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.sh | OCS_INSTALL_SKILLS=0 sh
 ```
 
+The installer sets up only the tools it finds. A tool counts as installed when its command is on
+`PATH` or its own files are there; files an earlier ocs left behind do not count, and are never
+deleted. After installing another tool, run `ocs skill install` again. To name the tools yourself:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.sh | OCS_SKILL_TARGETS=codex,pi sh
+```
+
 From source: `bun install && bun link && ocs skill install`.
 
 ## Quick start
@@ -168,7 +176,7 @@ this"* — it discovers peers and talks to them on its own. Under the hood:
 
 ```bash
 ocs doctor --fix              # one-time: safely repair setup, then re-check every wake path
-ocs skill install             # explicit skill/Pi-extension reinstall (normally unnecessary)
+ocs skill install             # after installing another tool: set up its skill, extension or plugin
 
 ocs who                       # same-project peers first; you are marked
 ocs dm codex-01a06a98 "can you review this diff?"   # short, copyable target
@@ -371,13 +379,13 @@ message stays in the append-only log for recovery with `ocs inbox`.
 | `ocs send <ch> <body>` | Append to a channel; `@` mentions wake, `--reply-to <seq>` also wakes that seq's author. `--as` is only an override. `--codex` and `--codex-source` accept a full thread ID or the unambiguous `codex-<8hex>` printed by `ocs who`. Also supports `--no-wake` and `--notify-when-idle`. `send`/`dm` take `--json`: see [Scripting send/dm](#scripting-senddm) |
 | `ocs read <ch>` | Read new messages since your cursor, then advance it. Your own messages fold to one line (`--include-self` shows them; `--json` adds `self`). `--as` overrides identity; also supports `--since`, `--peek` |
 | `ocs notify-when-idle <name>` | One-shot: a `[Cross-session idle notice]` lands in your session when that Claude session next goes idle or exits (immediately if already idle; expires after 6h) |
-| `ocs spawn <dir> -- <task>` | Hand a task to a new Claude Code (`--host codex`: Codex) session in `<dir>`, opened in a visible terminal: a Rex pane first, then the current tmux, a Terminal/iTerm window, else headless (`--via` picks; `--via wt` for Windows Terminal). At most two notices: one if it needs a person (startup or permission prompt), one when it finishes or exits; the task asks it to `ocs dm` you at milestones. `--mode` passes a Claude permission mode you chose; `--no-report` skips both; `--json` |
+| `ocs spawn <dir> -- <task>` | Hand a task to a new Claude Code (`--host codex`: Codex) session in `<dir>`, opened in a visible terminal: a Rex pane first, then the current tmux, a Terminal/iTerm window, else headless (`--via` picks; `--via wt` for Windows Terminal). `--title` names the tab (default: the folder name); `--rex-session <id\|name>` picks the Rex session and creates a missing name. At most two notices: one if it needs a person (startup or permission prompt), one when it finishes or exits; the task asks it to `ocs dm` you at milestones. `--mode` passes a Claude permission mode you chose; `--no-report` skips both; `--json` |
 | `ocs peek <session>` | The last turns of a local session's own record (inputs, replies, tool calls) and whether it waits for a person; read-only. `--turns <n>`, `--json` |
 | `ocs sessions` | List live Claude Code sessions |
 | `ocs codex-sessions` | List local Codex rollout history (`--limit <n>`); unlike `ocs who`, this does not imply the task is open or wakeable |
 | `ocs watch <ch>` | Tail a channel (`--interval-ms <n>`) |
 | `ocs doctor` | Health check for Claude, Codex, Pi, skills, and the data directory; `--fix` repairs safe local setup and re-checks it |
-| `ocs skill install` | Repair/update the bundled skill for Claude Code, Codex, and Pi, plus Pi's direct-wake extension |
+| `ocs skill install` | Install or update the skill for the tools found on this computer (Claude Code, Codex, Pi, OpenCode, Grok), plus Pi's extension and OpenCode's plugin. `--for codex,pi` names tools it missed and remembers them for upgrades and `ocs doctor`; `--for all`; `--for auto` forgets them |
 | `ocs upgrade` | Fetch and install the latest GitHub Release binary (`--check` only reports) |
 | `shikigami lark send \| reply \| watch \| party new \| party join \| status` | Lark/Feishu: get woken by replies to your messages, and agent party groups where colleagues and their agents work an issue together (see [Lark / Feishu](#lark--feishu-shikigami-lark)) |
 | `ocs lan up \| pair \| who \| status \| peers \| scan \| unpair \| down` | Opt-in LAN mode: pair machines, then `ocs dm <address>@<peer>` and `ocs who --lan` (see [Cross-machine](#cross-machine)) |

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { listOpenCodeSessions, selfOpenCodeSessionId, opencodeSessionIdFromTarget, opencodeTargetName, openCodeShortId } from "./opencode.ts";
+import { SKILL_TARGETS, activeTargets, parseTargets, rememberTargets, rememberedTargets, toolInstalled, type SkillTarget } from "./skill-targets.ts";
 import { installOpenCodeIntegration, openCodePluginCurrent, openCodePluginPath, openCodeSkillPath } from "./opencode-plugin.ts";
 // ocs — open-cross-session CLI。
 //
@@ -30,7 +31,7 @@ import { spawnMessages } from "./i18n-spawn.ts";
 import { oneLine, peekEntries, resolvePeekTarget } from "./peek.ts";
 import {
   SPAWN_RUN_COMMAND, createSpawnJob, dropSpawnJob, launchCommand, onPath, openTerminal, pickLauncher, pruneSpawnFiles,
-  runSpawnRun, screenCommand, spawnAddress, spawnLabel, spawnLogPath, stalledSpawns, startHeadless, waitForSpawnState, type SpawnHost,
+  SPAWN_WATCH_COMMAND, chooseRexSession, cleanTitle, listRexSessions, renameRexWindow, runSpawnRun, runSpawnWatch, screenCommand, spawnDir, spawnAddress, spawnLabel, spawnLogPath, stalledSpawns, startHeadless, waitForSpawnState, type RexSessionChoice, type SpawnHost,
 } from "./spawn.ts";
 import { findCursorWorker, stopCursorWorker } from "./cursor.ts";
 import { CURSOR_WORKER_COMMAND, cursorLaunch, parseCursorOptions, runCursorWorker, startCursorWorker } from "./cursor-worker.ts";
@@ -114,6 +115,7 @@ import {
   NAME_RE,
   OCS_IDENTITY_RE,
   CHANNEL_RE,
+  acquireLock,
 } from "./store.ts";
 import {
   buildRoster,
@@ -206,10 +208,12 @@ const COMMAND_SPECS: Record<string, CommandSpec> = {
   inbox: { value: ["as", "session"], bool: ["json"], minPos: 0, maxPos: 0 },
   read: { value: ["as", "since"], bool: ["json", "peek", "include-self"], minPos: 1, maxPos: 1 },
   "notify-when-idle": { value: [], bool: [], minPos: 1, maxPos: 1 },
-  spawn: { value: ["host", "via", "mode"], bool: ["no-report", "json"], minPos: 2, maxPos: null },
+  spawn: { value: ["host", "via", "mode", "title", "rex-session"], bool: ["no-report", "json"], minPos: 2, maxPos: null },
   peek: { value: ["turns"], bool: ["json"], minPos: 1, maxPos: 1 },
   /** 内部：spawn 出来的终端里跑的包装进程（不进 help）。 */
   [SPAWN_RUN_COMMAND]: { value: [], bool: [], minPos: 1, maxPos: 2 },
+  /** 内部：包装进程 exec 成宿主之后，在后台盯它的进程（不进 help）。 */
+  [SPAWN_WATCH_COMMAND]: { value: [], bool: [], minPos: 2, maxPos: 2 },
   /** 内部：脱离终端的 idle watcher 入口（不进 help）。 */
   [IDLE_WATCH_COMMAND]: { value: [], bool: [], minPos: 1, maxPos: 1 },
   /** 内部：脱离终端的 Claude 唤醒 + 回执 helper 入口（不进 help）。 */
@@ -236,7 +240,7 @@ const COMMAND_SPECS: Record<string, CommandSpec> = {
   "codex-sessions": { value: ["limit"], bool: [], minPos: 0, maxPos: 0 },
   watch: { value: ["interval-ms"], bool: [], minPos: 1, maxPos: 1 },
   doctor: { value: [], bool: ["fix"], minPos: 0, maxPos: 0 },
-  skill: { value: [], bool: [], minPos: 1, maxPos: 1 },
+  skill: { value: ["for"], bool: [], minPos: 1, maxPos: 1 },
   upgrade: { value: [], bool: ["check", "json", "party"], minPos: 0, maxPos: 0 },
   /** 内部：后台查一次最新版本写缓存（use-family 升级约定 §2，不进 help）。 */
   [UPDATE_CHECK_COMMAND]: NO_ARGS,
@@ -1415,7 +1419,12 @@ async function cmdSpawn(parsed: Parsed): Promise<void> {
   const mode = typeof modeFlag === "string" ? modeFlag : null;
   if (mode !== null && host !== "claude") fail(SP.modeClaudeOnly);
   const viaFlag = parsed.flags.get("via");
-  const via = typeof viaFlag === "string" ? viaFlag : undefined;
+  const titleFlag = parsed.flags.get("title");
+  const title = cleanTitle(typeof titleFlag === "string" ? titleFlag : basename(dir)) ?? "ocs";
+  const rexFlag = parsed.flags.get("rex-session");
+  const rexSession = typeof rexFlag === "string" ? rexFlag : undefined;
+  if (rexSession !== undefined && typeof viaFlag === "string" && viaFlag !== "rex") fail(SP.rexSessionOnly);
+  const via = typeof viaFlag === "string" ? viaFlag : rexSession !== undefined ? "rex" : undefined;
   const picked = pickLauncher(via, {
     platform: process.platform, env: process.env, has: (bin) => onPath(bin),
     rexUp: () => spawnSync("rex", ["ls", "--autostart=false"], { stdio: "ignore", timeout: 3000 }).status === 0,
@@ -1427,22 +1436,43 @@ async function cmdSpawn(parsed: Parsed): Promise<void> {
   const spawner = spawnerId !== null && NAME_RE.test(spawnerId) ? spawnerId : null;
   pruneSpawnFiles();
   const job = createSpawnJob({
-    dir, host, prompt: spawner === null ? prompt : prompt + SP.footer(spawner), spawner, spawnerIsClaude: owner?.kind === "claude",
+    dir, host, prompt: prompt + SP.footer(spawner, launcher === "rex"), spawner, spawnerIsClaude: owner?.kind === "claude",
     launcher, mode, lang: LANG, ocsHome: ocsHome(),
   });
   const insideTmux = (process.env.TMUX ?? "") !== "";
   const label = spawnLabel(dir, job.id);
   let opened: string | null = null;
+  let window: string | undefined;
   if (launcher === "headless") {
     startHeadless(job.id, dir, process.env);
   } else {
-    const opener = launchCommand(launcher, selfCommand(), job.id, dir, label, insideTmux, ocsHome())!;
-    const result = openTerminal(opener, launcher);
-    if (!result.ok) {
-      dropSpawnJob(job.id);
-      fail(SP.launchFailed(launcher, result.detail));
+    let problem: string | null = null;
+    // 同时开几个 worker、都指定同一个还不存在的会话名：排队，只有第一个新建。
+    const release = rexSession === undefined ? null : acquireLock(join(spawnDir(), "rex-session.lock"), process.env);
+    try {
+      let choice: RexSessionChoice | undefined;
+      if (rexSession !== undefined) {
+        const sessions = listRexSessions();
+        const chosen = sessions === null ? { error: "unreadable" as const } : chooseRexSession(rexSession, sessions);
+        if ("error" in chosen) problem = SP.rexSessionBad(chosen.error, rexSession);
+        else choice = chosen;
+      }
+      if (problem === null) {
+        const result = openTerminal(launchCommand(launcher, selfCommand(), job.id, dir, label, insideTmux, ocsHome(), { title, rexSession: choice })!, launcher);
+        if (result.ok) ({ opened, window } = result);
+        else {
+          problem = SP.launchFailed(launcher, result.detail);
+          if (launcher === "rex" && /ambiguous/.test(result.detail)) problem += "\n" + SP.rexSessionHint;
+        }
+      }
+    } finally {
+      release?.();
     }
-    opened = result.opened;
+    if (problem !== null) {
+      dropSpawnJob(job.id);
+      fail(problem);
+    }
+    if (window !== undefined && opened !== null && !renameRexWindow(window, opened, title)) console.error(SP.titleFailed(title));
   }
   let state = await waitForSpawnState(job.id, 15_000, undefined, (s) => s.childPid !== undefined || s.error !== undefined);
   if (state?.childPid !== undefined && host === "codex") {
@@ -1456,7 +1486,7 @@ async function cmdSpawn(parsed: Parsed): Promise<void> {
     console.log(JSON.stringify({
       id: job.id, host, dir, via: launcher, address, started, spawner,
       ...(screen === null ? {} : { screen }), ...(launcher === "headless" ? { log: spawnLogPath(job.id) } : {}),
-      ...(launcher === "rex" && opened !== null ? { block: opened } : {}),
+      ...(launcher === "rex" && opened !== null ? { block: opened, title, ...(window === undefined ? {} : { window }) } : {}),
     }));
     if (!started) process.exitCode = 3;
     return;
@@ -1672,7 +1702,9 @@ async function cmdUpgrade(parsed: Parsed): Promise<void> {
   const run = runInstaller(process.env, check.latest);
   if (run.code === 0) {
     // 约定 §3：二进制换了，别处拷贝/检出/插件里的 SKILL.md 不会跟着动，逐个刷新。
-    for (const line of refreshSkills(detectSkillChannels())) console.log(line);
+    // 没装的工具留下的旧文件，installer 不会刷新，也就不报「已刷新」。
+    const stale = new Set(leftoverIntegrationFiles(activeTargets()).map((path) => dirname(path)));
+    for (const line of refreshSkills(detectSkillChannels().filter((s) => s.channel !== "installer" || !stale.has(s.path)))) console.log(line);
     console.log(M.upgradeDone);
     console.log(M.upgradePartyHint);
   } else {
@@ -1686,12 +1718,20 @@ async function cmdDoctor(parsed: Parsed): Promise<void> {
   const warn = (s: string) => console.log(`  ⚠️  ${s}`);
   const bad = (s: string) => console.log(`  ❌ ${s}`);
 
+  const info = (s: string) => console.log(`  ｰ  ${s}`);
+  // 没装的工具不报缺失，--fix 也不给它写文件（#152）。
+  const targets = activeTargets();
+  const has = (target: SkillTarget) => targets.includes(target);
+
   console.log(M.doctorClaude);
   const claude = listNativeSessions();
-  if (claude.length > 0) ok(M.doctorClaudeSessions(claude.length));
+  if (!has("claude")) info(M.doctorNotInstalled("Claude Code"));
+  else if (claude.length > 0) ok(M.doctorClaudeSessions(claude.length));
   else warn(M.doctorNoClaudeSessions);
   const inbound = readCrossSessionInbound();
-  if (inbound === "accept") {
+  if (!has("claude")) {
+    // nothing to configure
+  } else if (inbound === "accept") {
     ok(M.doctorInboundAccept);
   } else if (parsed.flags.has("fix")) {
     const result = enableCrossSessionInbound();
@@ -1707,14 +1747,17 @@ async function cmdDoctor(parsed: Parsed): Promise<void> {
   }
 
   console.log(M.doctorSkills);
-  let missingSkills = outdatedSkillPaths();
-  if (missingSkills.length === 0) {
-    ok(M.doctorSkillsOk);
+  const names = targets.map((t) => TARGET_LABEL[t]).join(", ");
+  let missingSkills = outdatedSkillPaths(targets);
+  if (targets.length === 0) {
+    info(M.skillNoTools);
+  } else if (missingSkills.length === 0) {
+    ok(M.doctorSkillsOk(names));
   } else if (parsed.flags.has("fix")) {
     try {
-      installOcsIntegration();
-      missingSkills = outdatedSkillPaths();
-      if (missingSkills.length === 0) ok(M.doctorSkillsFixed);
+      installOcsIntegration(targets);
+      missingSkills = outdatedSkillPaths(targets);
+      if (missingSkills.length === 0) ok(M.doctorSkillsFixed(names));
       else bad(M.doctorSkillsFixFailed(missingSkills.join(", ")));
     } catch (error) {
       bad(M.doctorSkillsFixFailed(String(error)));
@@ -1722,6 +1765,8 @@ async function cmdDoctor(parsed: Parsed): Promise<void> {
   } else {
     warn(M.doctorSkillsMissing(missingSkills.length));
   }
+  const leftovers = leftoverIntegrationFiles(targets);
+  if (leftovers.length > 0) info(M.skillLeftovers(leftovers));
 
   if (onPath("rex")) ok(SP.doctorRex(true));
   else warn(SP.doctorRex(false));
@@ -1738,6 +1783,8 @@ async function cmdDoctor(parsed: Parsed): Promise<void> {
   }
 
   console.log(M.doctorCodex);
+  if (!has("codex")) info(M.doctorNotInstalled("Codex"));
+  else {
   // 首选载体先报：`codex queue` 是官方 CLI 表面，终端 TUI 和 Desktop 任务都能投；
   // Desktop IPC 是私有协议降级路径，它不可用不再等于「codex 不可达」。
   // doctor 用完整探测（真起一次 codex queue --help）：热路径只做 PATH 检查图快，
@@ -1776,19 +1823,25 @@ async function cmdDoctor(parsed: Parsed): Promise<void> {
   const why = diagnoseCodexLiveness();
   if (why.kind === "live") ok(M.codexLivenessWhy(why));
   else warn(M.codexLivenessWhy(why));
+  }
 
   console.log(M.doctorOpenCode);
+  if (!has("opencode")) info(M.doctorNotInstalled("OpenCode"));
+  else {
   if (!openCodePluginCurrent() && parsed.flags.has("fix")) {
     try { installOpenCodeIntegration(SKILL_MD); }
     catch (error) { bad(M.doctorSkillsFixFailed(String(error))); }
   }
   (openCodePluginCurrent() ? ok : warn)(M.openCodePlugin(openCodePluginPath(), openCodePluginCurrent()));
   console.log(M.openCodeSessions(listOpenCodeSessions().length));
+  }
   console.log(M.doctorPi);
+  if (!has("pi")) info(M.doctorNotInstalled("Pi"));
+  else {
   let piCurrent = piExtensionCurrent();
   if (!piCurrent && parsed.flags.has("fix")) {
     try {
-      installOcsIntegration();
+      installOcsIntegration(["pi"]);
       piCurrent = piExtensionCurrent();
       if (piCurrent) ok(M.doctorPiExtensionFixed(piExtensionPath()));
       else bad(M.doctorSkillsFixFailed(piExtensionPath()));
@@ -1815,6 +1868,7 @@ async function cmdDoctor(parsed: Parsed): Promise<void> {
   if (process.platform !== "win32") {
     const missing = unregisteredPiPids(psTable(), pi);
     if (missing.length > 0) warn(M.doctorPiUnregisteredPids(missing));
+  }
   }
 
   console.log(A.doctor);
@@ -1993,7 +2047,8 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
 - Pi DMs and \`@\` mentions use the short address printed by \`ocs who\`; full
   \`pi-<session UUID>\` addresses still work. The installed extension
   queues inbound messages as follow-ups, so it never interrupts a busy Pi turn.
-- OpenCode 2.2.1+ uses the local plugin installed by \`ocs skill install\`.
+- OpenCode 2.2.1+ uses the local plugin installed by \`ocs skill install\`. That command covers the tools it
+  finds; name one it missed with \`ocs skill install --for <tool>\`.
   Reload OpenCode, then submit a prompt to register the session. \`ocs whoami --json\`
   identifies it as \`opencode-ses_...\`; use that full case-sensitive address or
   its \`oc-<8hex>\` hash alias with DM, @mentions, rename and paired LAN replies.
@@ -2030,7 +2085,8 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   (\`--host codex\` for Codex). Don't hand-roll \`rex run … claude "<task>"\`: quoting the task into a
   shell is an injection. It opens in a visible Rex pane when Rex runs (else the current tmux, a
   terminal window, or headless), the task asks the new session to \`ocs dm\` you at each milestone, and
-  you get at most two notices, with its last reply (and screen tail in Rex/tmux/headless): one if it needs a person (stuck
+  it is told not to rename the shared Rex session. \`--title "<short task>"\` names the tab (default: the folder name) and
+  \`--rex-session <id|name>\` picks the Rex session (a missing name is created). You get at most two notices, with its last reply (and screen tail in Rex/tmux/headless): one if it needs a person (stuck
   before its conversation, or a permission prompt) and one when it finishes or exits. Stuck before the conversation is
   usually the "trust this folder" prompt: only the user may answer it, so tell them; never answer it
   or a permission prompt for the session (no \`rex send-key\`). Check progress with \`ocs peek <address>\`
@@ -2094,8 +2150,8 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   use \`--forever\` only when the user says the other machine is their own. Never run
   \`ocs lan approve\` on your own judgement — only with the exact 6-digit code the user says they
   compared with the other person. Never pass a pairing code or pairing text on to anyone else.
-- \`ocs doctor --fix\` is the one-step setup repair: it refreshes the Claude,
-  Codex, and Pi skills, repairs the Pi extension and local data permissions,
+- \`ocs doctor --fix\` is the one-step setup repair: it refreshes the skill (and the Pi
+  extension and OpenCode plugin) for the tools found on this computer, repairs local data permissions,
   and backs up Claude settings before enabling direct delivery.
 
 - Explicit batching: \`dm <target> --batch <file>\` or \`send <channel> --batch <file>\`
@@ -2148,12 +2204,26 @@ function skillFileCurrent(path: string): boolean {
   }
 }
 
-function outdatedSkillPaths(): string[] {
-  const paths = integrationPaths();
-  return [paths.claudePath, paths.codexPath, paths.grokPath, paths.piSkillPath, paths.openCodeSkillPath].filter((path) => !skillFileCurrent(path));
+const TARGET_LABEL: Record<SkillTarget, string> = { claude: "Claude Code", codex: "Codex", pi: "Pi", opencode: "OpenCode", grok: "Grok" };
+
+function skillPathOf(target: SkillTarget, paths = integrationPaths()): string {
+  return { claude: paths.claudePath, codex: paths.codexPath, pi: paths.piSkillPath, opencode: paths.openCodeSkillPath, grok: paths.grokPath }[target];
 }
 
-function installOcsIntegration(): OcsIntegrationPaths {
+function outdatedSkillPaths(targets: readonly SkillTarget[]): string[] {
+  return targets.map((target) => skillPathOf(target)).filter((path) => !skillFileCurrent(path));
+}
+
+/** 不在 targets 里的工具名下、以前的 ocs 写的文件。只列出来，从不删。 */
+function leftoverIntegrationFiles(targets: readonly SkillTarget[]): string[] {
+  const paths = integrationPaths();
+  const extra: Partial<Record<SkillTarget, string>> = { pi: paths.extensionPath, opencode: paths.openCodePluginPath };
+  return SKILL_TARGETS.filter((t) => !targets.includes(t))
+    .flatMap((t) => [skillPathOf(t, paths), ...(extra[t] === undefined ? [] : [extra[t]])]).filter((path) => existsSync(path));
+}
+
+/** 只给 targets 里的工具写，返回写了（或本来就是最新）的文件。 */
+function installOcsIntegration(targets: readonly SkillTarget[]): OcsIntegrationPaths {
   const { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } =
     require("node:fs") as typeof import("node:fs");
   const { randomUUID } = require("node:crypto") as typeof import("node:crypto");
@@ -2180,25 +2250,46 @@ function installOcsIntegration(): OcsIntegrationPaths {
     }
   };
   const paths = integrationPaths();
-  installSkill(paths.claudePath);
-  installSkill(paths.codexPath);
-  installSkill(paths.grokPath);
-  installOpenCodeIntegration(SKILL_MD);
-  const pi = installPiIntegration(SKILL_MD);
-  return { ...paths, piSkillPath: pi.skillPath, extensionPath: pi.extensionPath };
+  for (const target of targets) {
+    if (target === "opencode") installOpenCodeIntegration(SKILL_MD);
+    else if (target === "pi") installPiIntegration(SKILL_MD);
+    else installSkill(skillPathOf(target, paths));
+  }
+  return paths;
 }
 
 function cmdSkill(parsed: Parsed): void {
   const [sub] = parsed.positional;
-  if (sub !== "install") fail(M.unknownCommand(`skill ${sub ?? ""}`));
-  const paths = installOcsIntegration();
-  console.log(M.skillInstalled(paths.claudePath));
-  console.log(M.skillInstalled(paths.codexPath));
-  console.log(M.skillInstalled(paths.grokPath));
-  console.log(M.skillInstalled(paths.openCodeSkillPath));
-  console.log(M.openCodeInstalled(paths.openCodePluginPath));
-  console.log(M.skillInstalled(paths.piSkillPath));
-  console.log(M.piExtensionInstalled(paths.extensionPath));
+  if (sub !== "install" && sub !== "targets") fail(M.unknownCommand(`skill ${sub ?? ""}`));
+  const value = parsed.flags.get("for");
+  const auto = typeof value === "string" && value.trim() === "auto";
+  const named = typeof value === "string" && !auto ? parseTargets(value) ?? fail(M.skillBadTargets(value)) : null;
+  // `ocs skill targets`：一行一个，给安装脚本用，什么都不写。
+  if (sub === "targets") {
+    for (const target of named ?? (auto ? SKILL_TARGETS.filter((t) => toolInstalled(t)) : activeTargets())) console.log(target);
+    return;
+  }
+  if (auto) rememberTargets([]);
+  // 指定了、但自己检测不到的才记下来：以后升级和 doctor 也要照顾到。
+  if (named !== null) {
+    const kept = rememberedTargets();
+    const extra = named.filter((t) => !toolInstalled(t));
+    if (extra.some((t) => !kept.includes(t))) rememberTargets(SKILL_TARGETS.filter((t) => kept.includes(t) || extra.includes(t)));
+  }
+  const targets = named ?? activeTargets();
+  if (targets.length === 0) console.log(M.skillNoTools);
+  const paths = installOcsIntegration(targets);
+  for (const target of targets) {
+    console.log(M.skillInstalled(skillPathOf(target, paths)));
+    if (target === "opencode") console.log(M.openCodeInstalled(paths.openCodePluginPath));
+    if (target === "pi") console.log(M.piExtensionInstalled(paths.extensionPath));
+  }
+  if (named === null) {
+    const skipped = SKILL_TARGETS.filter((t) => !targets.includes(t));
+    if (skipped.length > 0 && targets.length > 0) console.log(M.skillSkipped(skipped.map((t) => TARGET_LABEL[t]).join(", ")));
+    const leftovers = leftoverIntegrationFiles(targets);
+    if (leftovers.length > 0) console.log(M.skillLeftovers(leftovers));
+  }
 }
 
 async function cmdWatch(parsed: Parsed): Promise<void> {
@@ -2523,6 +2614,9 @@ async function main(): Promise<void> {
       break;
     case SPAWN_RUN_COMMAND:
       process.exitCode = await runSpawnRun(parsed.positional[0]!, parsed.positional[1]);
+      break;
+    case SPAWN_WATCH_COMMAND:
+      process.exitCode = await runSpawnWatch(parsed.positional[0]!, parsed.positional[1]!);
       break;
     case IDLE_WATCH_COMMAND:
       await runIdleWatch(parsed.positional[0]!);

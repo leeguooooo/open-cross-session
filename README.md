@@ -154,6 +154,7 @@ From an agent session, point `spawn` at an existing repository or worktree.
 
 ```sh
 ocs spawn ../web-client --host codex -- "Add a regression test for expired login links"
+ocs spawn ../web-client --title "login links" --rex-session workers -- "Fix the failing login test"
 ```
 
 OCS prefers a running Rex session, where you can watch the work and answer prompts. Other options include tmux, Terminal, iTerm, Windows Terminal (`--via wt`) and headless execution. OCS can report when startup needs your attention and when the session finishes. Only you can approve a folder trust prompt.

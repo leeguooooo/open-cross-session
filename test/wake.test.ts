@@ -373,10 +373,10 @@ describe("findSelfClaudePid：ps 缺失也不许炸", () => {
     expect(r.stdout).toBe("tester");
   }, 30_000);
 
-  test("PATH 指向空目录（无 ps）：不崩——有 /proc 的 Linux 照样认出，否则明确说认不出", () => {
+  test("PATH 指向空目录（无 ps）：不崩——有 /proc 的 Linux 与用 Toolhelp 快照的 Windows 照样认出，否则明确说认不出", () => {
     const r = whoami(tempDir("ocs-empty-bin-"));
     expect(r.stderr).not.toContain("TypeError");
-    if (existsSync("/proc/self/stat")) {
+    if (existsSync("/proc/self/stat") || process.platform === "win32") {
       expect(r.code).toBe(0);
       expect(r.stdout).toBe("tester");
     } else {

@@ -142,6 +142,13 @@ Claude Code、Codex、Pi 注册与二进制同版本的 ocs skill：有 `npx` �
 curl -fsSL https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.sh | OCS_INSTALL_SKILLS=0 sh
 ```
 
+安装脚本只管本机装了的工具：命令在 `PATH` 里，或者有它自己的文件，就算装了。旧版 ocs 留下的文件不算，
+也不会被删。以后装了新工具，再运行一次 `ocs skill install`。也可以自己指定：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/leeguooooo/open-cross-session/main/install.sh | OCS_SKILL_TARGETS=codex,pi sh
+```
+
 源码方式：`bun install && bun link && ocs skill install`。
 
 ## 上手
@@ -160,7 +167,7 @@ curl 安装时会自动装好 skill。重启已打开的 Pi 会话后，对 Clau
 
 ```bash
 ocs doctor --fix              # 一次性：安全修复安装，再复检全部唤醒链
-ocs skill install             # 显式重装 skill/Pi 扩展（通常不需要再单独跑）
+ocs skill install             # 装了新工具之后跑一次：给它装 skill、扩展或插件
 
 ocs who                       # 当前项目优先的全机花名册（你自己会被标出）
 ocs dm codex-01a06a98 "帮我审下这个 diff"   # 短地址，可直接复制
@@ -333,13 +340,13 @@ fail closed，IPC 结果未知时绝不降级。没有安全载体时，消息�
 | `ocs send <ch> <body>` | 追加消息，`@` 触发唤醒，`--reply-to <seq>` 同时唤醒那条的作者；`--as` 只用于覆盖自动身份。`--codex` 与 `--codex-source` 接受完整 thread ID，也接受 `ocs who` 给出的唯一 `codex-<8hex>` 短地址。另支持 `--no-wake`、`--notify-when-idle`。`send`/`dm` 支持 `--json`，见[脚本调用 send/dm](#脚本调用-senddm) |
 | `ocs read <ch>` | 从游标读新消息并推进。自己发的折叠成一行（`--include-self` 完整显示；`--json` 带 `self`）；`--as` 覆盖身份。另支持 `--since`、`--peek` |
 | `ocs notify-when-idle <名字>` | 一次性：那个 Claude 会话下次空闲或退出时，你的会话收到一条 `[跨会话空闲通知]`（已空闲则立即；6 小时后过期） |
-| `ocs spawn <目录> -- <任务>` | 把一件事交给 `<目录>` 里的新 Claude Code 会话（`--host codex` 用 Codex），开在看得见的终端里：优先 Rex 面板，其次当前 tmux、Terminal/iTerm 窗口，都没有才无头（`--via` 可指定，Windows Terminal 用 `--via wt`）。最多通知两次：要人处理（启动提示、权限提示）时一次，做完或退出时一次；任务里会让它每到一个节点就 `ocs dm` 你。`--mode` 传你选的 Claude 权限模式；`--no-report` 两样都不要；`--json` |
+| `ocs spawn <目录> -- <任务>` | 把一件事交给 `<目录>` 里的新 Claude Code 会话（`--host codex` 用 Codex），开在看得见的终端里：优先 Rex 面板，其次当前 tmux、Terminal/iTerm 窗口，都没有才无头（`--via` 可指定，Windows Terminal 用 `--via wt`）。`--title` 指定标签名（默认用目录名）；`--rex-session <id\|名字>` 指定开在哪个 Rex 会话里，名字还不存在就新建。最多通知两次：要人处理（启动提示、权限提示）时一次，做完或退出时一次；任务里会让它每到一个节点就 `ocs dm` 你。`--mode` 传你选的 Claude 权限模式；`--no-report` 两样都不要；`--json` |
 | `ocs peek <会话>` | 看本机会话自己的记录最后几轮（输入、回复、工具调用），以及是否在等人处理；只读。`--turns <条数>`、`--json` |
 | `ocs sessions` | 列活着的 Claude Code 会话 |
 | `ocs codex-sessions` | 列本机 Codex rollout 历史（`--limit <n>`）；不同于 `ocs who`，不代表 task 正在打开或可唤醒 |
 | `ocs watch <ch>` | 跟踪频道（`--interval-ms <n>`） |
 | `ocs doctor` | 体检 Claude、Codex、Pi、三端 skill 和数据目录；`--fix` 安全修复本地安装并复检 |
-| `ocs skill install` | 修复或更新 Claude Code、Codex、Pi 的内置 skill，并安装 Pi 直投扩展 |
+| `ocs skill install` | 给本机装了的工具（Claude Code、Codex、Pi、OpenCode、Grok）安装或更新 skill，以及 Pi 扩展、OpenCode 插件。`--for codex,pi` 指定没认出来的工具，以后升级和 `ocs doctor` 都会算上；`--for all` 全装；`--for auto` 清掉指定过的 |
 | `ocs upgrade` | 下载并安装最新的 GitHub Release 二进制（`--check` 只报告） |
 | `ocs lan up \| pair \| who \| status \| peers \| scan \| unpair \| down` | 局域网模式（默认关闭）：配对机器后 `ocs dm <地址>@<对端>`、`ocs who --lan`（见[跨机器](#跨机器)） |
 | `ocs version` | 打印版本 |

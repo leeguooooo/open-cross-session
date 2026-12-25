@@ -154,6 +154,7 @@ CI 程序用 `ocs read ci-184 --as ci --peek --json` 读取记录，按发送方
 
 ```sh
 ocs spawn ../web-client --host codex -- "给过期登录链接补一个回归测试"
+ocs spawn ../web-client --title "登录链接" --rex-session workers -- "修好失败的登录测试"
 ```
 
 OCS 优先在已运行的 Rex 里打开新会话，方便你随时查看进度或接手。还支持 tmux、Terminal、iTerm、Windows Terminal（`--via wt`）和无界面运行。

@@ -158,7 +158,8 @@ try {
   }
 
   if ($env:OCS_INSTALL_SKILLS -ne "0") {
-    & $Target skill install
+    # OCS_SKILL_TARGETS=codex,pi (or "all") names the tools instead of detecting them.
+    if ($env:OCS_SKILL_TARGETS) { & $Target skill install --for $env:OCS_SKILL_TARGETS } else { & $Target skill install }
     if ($LASTEXITCODE -ne 0) { Write-Warning "ocs installed, but skill setup failed; rerun: ocs skill install" }
   }
   if ($RestartLan) {
