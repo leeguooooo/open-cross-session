@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.53
+
 - The session that ran `ocs spawn` is now told every time the new session finishes a round, not only the first time. Each notice says done, waiting for the user, blocked, or unclear when the session did not say. There is no notice when the session already reported that round itself. `ocs spawned` lists the sessions you opened with their state, idle time and what they wait for, and `ocs unwatch <session>` stops the notices for one. Sessions already open when you upgrade keep the old behaviour (#150).
 - Messages can be marked `--as-decision`, `--as-result` or `--as-fyi` on `ocs dm` and `ocs send`. Decisions and unmarked messages wake at once, as before. A result waits for a busy receiver to finish its turn (at most about 2 minutes); an FYI comes with the next wake (at the latest in about 5 minutes). Waiting messages arrive as one wake. An older ocs on a paired computer ignores the mark and wakes at once (#154).
 - `ocs peek <session> --last-human` shows the last input typed in a Claude Code session and when. It is for checking only, not an approval (#154).
