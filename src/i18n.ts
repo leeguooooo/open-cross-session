@@ -4,6 +4,7 @@
 import type { CodexDaemonDiagnosis } from "./codex-daemon.ts";
 import { lanMessages } from "./i18n-lan.ts";
 import type { CodexLivenessDiagnosis } from "./codex-queue.ts";
+import type { MessageLevel } from "./store.ts";
 
 export type Lang = "en" | "zh";
 
@@ -61,7 +62,17 @@ interface Catalog {
     ago?: string;
     /** 合并唤醒（§1.1）：这条之前还有几条未读、从哪个 seq 起。 */
     earlier?: { count: number; firstSeq: number };
+    level?: MessageLevel;
   }) => string;
+  levelTag: Record<MessageLevel, string>;
+  /** 一起到的消息（§8）。 */
+  wakeAlsoHeader: (count: number) => string;
+  wakeAlsoLine: (from: string, head: string, read: string, level: MessageLevel | undefined, maybe: boolean) => string;
+  wakeAlsoMore: (count: number) => string;
+  /** 先不叫醒，进了接收方的待叫醒清单。 */
+  wakeQueued: (label: string, level: MessageLevel, wait: string) => string;
+  failLevel: string;
+  failLevelNotify: string;
   /** Codex 正忙，插进当前回合（§1.1）。 */
   codexSteered: (thread: string, turnId: string) => string;
   codexSteerSkipped: (thread: string, reason: string, detail: string) => string;
@@ -309,8 +320,10 @@ Usage:
   ocs who [--verbose | --json]
       Roster of every reachable agent: Claude sessions, Codex tasks, Pi sessions, terminals,
       plus pending idle notifications. Same-project peers come first; --verbose shows raw IDs/paths.
-  ocs dm <name-or-id> <text> [--as <name>] [--project <project>] [--inherit <old-dm-channel>] [--notify-when-idle] [--no-wake] [--batch <tasks.json>] [--json]
+  ocs dm <name-or-id> <text> [--as <name>] [--project <project>] [--inherit <old-dm-channel>] [--notify-when-idle] [--no-wake] [--as-decision | --as-result | --as-fyi] [--batch <tasks.json>] [--json]
       Message + wake one agent. Channel is auto-derived; nothing to set up.
+      --as-decision (needs an answer) wakes at once. --as-result waits for a busy receiver to finish its turn (at most
+      about 2 min). --as-fyi comes with its next wake, at the latest in about 5 min. Waiting messages arrive as one wake.
       codex.<project> / pi.<project> / claude.<project> picks the one live session of that kind working in
       <project> (\`ocs who\` shows [project]); none or several → refused, nothing stored.
       --project <project> refuses, before anything is stored, a target that is not a live session in <project>.
@@ -319,7 +332,7 @@ Usage:
       List unread threads attributable to this identity; reading still uses the existing ocs read command.
       --session resolves one Claude session by id (for status bars outside Claude's process tree).
   ocs send <channel> <body> [--as <name>] [--reply-to <seq>] [--no-wake] [--batch <tasks.json>] [--json]
-           [--notify-when-idle] [--codex <thread-id|codex-8hex>]
+           [--notify-when-idle] [--as-decision | --as-result | --as-fyi] [--codex <thread-id|codex-8hex>]
            [--codex-source <thread-id|codex-8hex>]
       --json (send/dm): one JSON line {v, stored, channel, seq, wake, exit, lines}; same exit codes.
       Append to a channel. @<session-name> wakes a live Claude session;
@@ -342,11 +355,16 @@ Usage:
   ocs spawn <dir> [--host claude|codex] [--via rex|tmux|terminal|iterm|wt|headless] [--mode <mode>] [--no-report] [--json] -- <task>|-
       Hand a task to a NEW session in <dir>, opened in a visible terminal (a Rex pane first, then
       the current tmux, a terminal window, else headless; --via wt for Windows Terminal). The task asks it to ocs dm you at each
-      milestone; you get at most two notices: one if it needs a person (a startup prompt such as
-      "trust this folder", which only the user answers, or a permission prompt), one when it finishes.
-  ocs peek <session> [--turns <n>] [--json]
+      milestone; you get a notice when it finishes a round without having told you itself (done, waiting for the
+      user, blocked or unclear), and when it stops at a prompt only the user can answer (such as "trust this folder").
+  ocs spawned [--all] [--json]
+      The sessions you opened with ocs spawn: state, idle time and what each is waiting for.
+  ocs unwatch <session>
+      No more notices about that spawned session.
+  ocs peek <session> [--turns <n> | --last-human] [--json]
       The last turns of a local session's own record (inputs, replies, tool calls) and whether it
-      waits for a person. Read-only; does not wake or disturb it.
+      waits for a person. --last-human: the last input typed in that session, and when. Read-only; it never
+      wakes or disturbs the session, and what it shows is not an approval.
   ocs rename <name> [--force] | ocs rename --clear
       Give this session a memorable address. Its short id (claude-/codex-/pi-<8hex>) keeps
       working too; both go anywhere an address does (dm, @mention, notify-when-idle).
@@ -412,17 +430,25 @@ Data directory: ~/.ocs (override with OCS_HOME). Language: OCS_LANG=en|zh.`,
     `The message is still in the channel log; ${target} will see it on \`ocs inbox\` / \`ocs read ${channel}\`. Do not resend.\n` +
     `Fix on the receiving side: \`ocs doctor --fix\` (sets "crossSessionInbound": "accept" in ~/.claude/settings.json). A repo-level setting can still force hold.`,
   readDelivery: (target, status) => `[wake → ${target}: ${status}]`,
-  wakeNoteHeader: ({ sender, channel, seq, replyTo, ago, earlier }) => {
+  wakeNoteHeader: ({ sender, channel, seq, replyTo, ago, earlier, level }) => {
     const parts = [`seq ${seq}`];
     if (replyTo !== undefined) parts.push(`reply to seq ${replyTo}`);
     if (earlier !== undefined) {
       parts.push(`plus ${earlier.count} earlier unread from seq ${earlier.firstSeq} — read the thread first`);
     }
     if (ago !== undefined) parts.push(ago);
+    if (level !== undefined) parts.push(en.levelTag[level]);
     return sender === null
       ? `[ocs wake] New mention in #${channel} (${parts.join(", ")})`
       : `[ocs wake] ${sender} mentioned you in #${channel} (${parts.join(", ")})`;
   },
+  levelTag: { decision: "needs a decision", result: "result", fyi: "FYI" },
+  wakeAlsoHeader: (count) => `Also waiting for you (${count}, most important first):`,
+  wakeAlsoLine: (from, head, read, level, maybe) => `${from}${level === undefined ? "" : ` (${en.levelTag[level]})`}${maybe ? " (you may have been told already)" : ""}: ${head} … full text: ${read}`,
+  wakeAlsoMore: (count) => `… and ${count} more: ocs inbox`,
+  wakeQueued: (label, level, wait) => `wake: queued → ${label} (${en.levelTag[level]}; arrives with its next wake, at the latest in about ${wait})`,
+  failLevel: "use only one of --as-decision, --as-result, --as-fyi",
+  failLevelNotify: "--notify-when-idle cannot be combined with --as-result or --as-fyi: the wake may arrive later",
   wakeNoteReply: (command) => `Reply: ${command}`,
   wakeNoteThread: (command) => `Thread: ${command}`,
   idleNoticeIdle: (target, duration) =>
@@ -786,8 +812,10 @@ const zh: Catalog = {
   ocs who [--verbose | --json]
       全机 agent 花名册：Claude 会话、Codex 任务、Pi 会话、终端，都在一张表里，
       外加待触发的空闲通知；当前项目优先，--verbose 显示底层 ID/路径
-  ocs dm <名字或id> <内容> [--as <name>] [--project <项目>] [--inherit <旧dm频道>] [--notify-when-idle] [--no-wake] [--batch <tasks.json>] [--json]
+  ocs dm <名字或id> <内容> [--as <name>] [--project <项目>] [--inherit <旧dm频道>] [--notify-when-idle] [--no-wake] [--as-decision | --as-result | --as-fyi] [--batch <tasks.json>] [--json]
       给一个 agent 发消息并唤醒；频道自动派生，什么都不用建
+      --as-decision（要决定）立刻叫醒；--as-result（结果）在对方正忙时等它这一轮结束，最多约 2 分钟；
+      --as-fyi（仅供知晓）跟着它下一次叫醒一起到，最晚约 5 分钟。等着的几条合成一次叫醒
       codex.<项目> / pi.<项目> / claude.<项目> 选中该项目里唯一在线的这类会话（\`ocs who\` 显示 [项目]）；
       没有或有多个都拒发，什么都不存
       --project <项目>：目标不是该项目里的在线会话就拒发，什么都不存
@@ -796,7 +824,7 @@ const zh: Catalog = {
       列出能可靠归属给当前身份的未读线程；读取仍复用现有 ocs read 命令
       --session 按 id 解析指定 Claude 会话（给不在 Claude 进程树里的状态栏用）
   ocs send <channel> <body> [--as <name>] [--reply-to <seq>] [--no-wake] [--batch <tasks.json>] [--json]
-           [--notify-when-idle] [--codex <thread-id|codex-8hex>]
+           [--notify-when-idle] [--as-decision | --as-result | --as-fyi] [--codex <thread-id|codex-8hex>]
            [--codex-source <thread-id|codex-8hex>]
       --json（send/dm）：只输出一行 JSON {v, stored, channel, seq, wake, exit, lines}，退出码不变
       往频道追加消息；@<会话名> 唤醒活 Claude 会话，@pi-<session-id>
@@ -817,10 +845,15 @@ const zh: Catalog = {
       send/dm 也可带 --notify-when-idle（先发消息再订阅）
   ocs spawn <目录> [--host claude|codex] [--via rex|tmux|terminal|iterm|wt|headless] [--mode <权限模式>] [--no-report] [--json] -- <任务>|-
       把一件事交给 <目录> 里的新会话，开在看得见的终端里（优先 Rex 面板，其次当前 tmux、终端窗口，
-      都没有才无头；Windows Terminal 用 --via wt）。任务里会让它每到一个节点就 ocs dm 你；你最多收到两条
-      通知：要人处理时一条（「信任文件夹」这类启动提示只有用户能点，或者权限提示），做完或退出时一条
-  ocs peek <会话> [--turns <条数>] [--json]
-      看本机一个会话自己的记录最后几轮（输入、回复、工具调用），以及它是不是在等人处理。只读，不打扰它
+      都没有才无头；Windows Terminal 用 --via wt）。任务里会让它每到一个节点就 ocs dm 你；它每干完
+      一轮、自己又没跟你说过时通知你（做完、等用户、卡住或不清楚），停在要用户处理的提示上时也通知
+  ocs spawned [--all] [--json]
+      你用 ocs spawn 开的会话：状态、空闲多久、各自在等什么
+  ocs unwatch <会话>
+      不再通知那个会话的情况
+  ocs peek <会话> [--turns <条数> | --last-human] [--json]
+      看本机一个会话自己的记录最后几轮（输入、回复、工具调用），以及它是不是在等人处理。
+      --last-human：最近一条在那个会话里亲手输入的内容和时间。只读，不打扰它，看到的也不是授权
   ocs rename <名字> [--force] | ocs rename --clear
       给当前会话起个好记的地址。原来的短 id（claude-/codex-/pi-<8hex>）照样能用，
       两者在 dm、@提及、notify-when-idle 里通用。名字被别的会话占着时拒绝；--force 接管
@@ -879,15 +912,23 @@ ${lanMessages("zh").help}
     `消息还在频道日志里，${target} 跑 \`ocs inbox\` / \`ocs read ${channel}\` 能看到。请勿重发。\n` +
     `根治：在接收端跑 \`ocs doctor --fix\`（把 ~/.claude/settings.json 的 "crossSessionInbound" 设为 "accept"）。仓库级设置仍可能强制 hold。`,
   readDelivery: (target, status) => `[唤醒 → ${target}: ${status}]`,
-  wakeNoteHeader: ({ sender, channel, seq, replyTo, ago, earlier }) => {
+  wakeNoteHeader: ({ sender, channel, seq, replyTo, ago, earlier, level }) => {
     const parts = [`seq ${seq}`];
     if (replyTo !== undefined) parts.push(`回复 seq ${replyTo}`);
     if (earlier !== undefined) parts.push(`前面还有 ${earlier.count} 条未读（从 seq ${earlier.firstSeq} 起），先读线程`);
     if (ago !== undefined) parts.push(ago);
+    if (level !== undefined) parts.push(zh.levelTag[level]);
     return sender === null
       ? `[ocs 唤醒] #${channel} 提到了你（${parts.join("，")}）`
       : `[ocs 唤醒] ${sender} 在 #${channel} 提到了你（${parts.join("，")}）`;
   },
+  levelTag: { decision: "要决定", result: "结果", fyi: "仅供知晓" },
+  wakeAlsoHeader: (count) => `还有 ${count} 条一起到（要紧的在前）：`,
+  wakeAlsoLine: (from, head, read, level, maybe) => `${from}${level === undefined ? "" : `（${zh.levelTag[level]}）`}${maybe ? "（可能已经通知过）" : ""}：${head} … 读全文：${read}`,
+  wakeAlsoMore: (count) => `… 另外还有 ${count} 条：ocs inbox`,
+  wakeQueued: (label, level, wait) => `唤醒：已排队 → ${label}（${zh.levelTag[level]}；跟着它下一次叫醒一起到，最晚约 ${wait} 后）`,
+  failLevel: "--as-decision、--as-result、--as-fyi 只能用一个",
+  failLevelNotify: "--notify-when-idle 不能和 --as-result / --as-fyi 一起用：这两种可能晚一点才叫醒",
   wakeNoteReply: (command) => `回复：${command}`,
   wakeNoteThread: (command) => `线程：${command}`,
   idleNoticeIdle: (target, duration) => `[跨会话空闲通知] ${target} 现在空闲了（忙了 ${duration}）。`,

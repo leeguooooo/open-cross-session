@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { setWakeQueueCommand } from "../src/wake-queue.ts";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
@@ -363,6 +364,35 @@ describe("已配对对端的请求", () => {
         from_identity: `lan:${b.identity.fingerprint}:claude-12345678`,
         to_identity: "claude:ae38e21b-1111-2222-3333-444455556666",
       });
+    } finally {
+      worker.close();
+      await server.close();
+    }
+  }, T);
+
+  test("#154：远端 DM 带轻重：要决定立刻到并写明，仅供知晓先排队，不认识的值当没标", async () => {
+    const a = machine("mini");
+    const b = machine("laptop");
+    const server = await serve(a);
+    const worker = fakeClaude(a, "worker-a", "ae38e21b-1111-2222-3333-444455556666");
+    setWakeQueueCommand(["true"]); // 守护进程里由 CLI 入口设好；这里不需要真的计时
+    try {
+      await pairMachines(a, b, server, "lap");
+      const peer = findPeer("srv", b.env)!;
+      const dm = (body: string, level: string) => sendRemoteDm(peer, b.identity, {
+        from: "alice", from_key: "claude-12345678", to: "worker-a", body, lang: "en", level: level as "fyi",
+      }, b.env) as Promise<{ delivered: boolean; reply: { ok: boolean; channel: string } }>;
+      const fyi = await dm("still watching", "fyi");
+      expect(fyi).toMatchObject({ delivered: true, reply: { ok: true } });
+      expect(worker.frames).toHaveLength(0);
+      await dm("A or B?", "decision");
+      const note = content(await waitFor(() => worker.frames[0]));
+      expect(note).toContain("needs a decision");
+      expect(note).toContain("A or B?");
+      expect(note).toContain("still watching");
+      await dm("plain", "urgent!!");
+      expect(content(await waitFor(() => worker.frames[1]))).toContain("plain");
+      expect(readRoutedMessages(fyi.reply.channel, { env: a.env }).map((m) => m.level)).toEqual(["fyi", "decision", undefined]);
     } finally {
       worker.close();
       await server.close();

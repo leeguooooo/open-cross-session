@@ -1,13 +1,13 @@
-// `ocs spawn`（#131）：把一件事交给另一个目录里的新 agent 会话，开在看得见的终端里，并在它空闲、等人处理、
-// 退出或没起来时通知发起方一次。
+// `ocs spawn`（#131）：把一件事交给另一个目录里的新 agent 会话，开在看得见的终端里，并在它每轮干完、等人处理、
+// 退出或没起来时通知发起方。
 //
 // 安全形状：所有终端（rex / tmux / Terminal / iTerm / wt / 无头）只运行 `<ocs> _spawn-run <uuid>`。任务正文只
 // 落在 0600 的任务文件里，由这个包装进程按 argv 数组交给宿主——永远不拼进 shell、AppleScript 或 cmd.exe 字符串。
 // 任务文件靠原子 rename 认领，终端恢复、重开都不会把同一件事跑第二遍。
 //
-// 通知只发一次（铁律 8）：盯宿主的会话状态，第一次出现「做完后空闲 / 等人处理 / 一直没进入对话 / 退出 /
-// 没起来」就 `ocs dm` 发起方，之后只等宿主退出。Claude 用 --session-id 预先定下会话 id，按完整 id + 宿主 pid
-// 认会话，绝不按「这个目录里最新的会话」去猜。
+// 通知（#150）：盯到会话退出为止，每干完一轮最多一条，每停在一个权限提示上最多一条。worker 这轮已经自己报过的
+// 不再发（见 suppressedByReport）。Claude 用 --session-id 预先定下会话 id，按完整 id + 宿主 pid 认会话，绝不按
+// 「这个目录里最新的会话」去猜。
 //
 // 谁来盯（#149）：macOS / Linux 的可见终端里，包装进程先派出一个脱离终端的 `_spawn-watch`，再 execve 成宿主
 // 本身——宿主直接挂在 shell 下面，Rex 重启后才接得回来（它拒绝恢复挂在别的程序下面的宿主）。无头、Windows、
@@ -15,7 +15,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { accessSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, appendFileSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, delimiter, isAbsolute, join } from "node:path";
 import { stripSessionEnv } from "./claude-channel.ts";
 import { listNativeSessions, resolveSessionSocketByPid } from "./claude-inject.ts";
@@ -25,9 +25,10 @@ import type { Lang } from "./i18n.ts";
 import { spawnMessages, type SpawnEventKind, type SpawnMessages } from "./i18n-spawn.ts";
 import { formatDuration, selfCommand } from "./idle.ts";
 import { claudeShortId } from "./names.ts";
-import { codexTaskState, lastAssistantText } from "./peek.ts";
+import { codexTaskState, lastAssistantText, oneLine } from "./peek.ts";
 import { readRecordTail, sessionRecordPath } from "./seen-wakes.ts";
-import { ocsHome } from "./store.ts";
+import { acquireLock, ocsHome, type MessageLevel } from "./store.ts";
+import { lastTurn, parseTurnStatus, type LastTurn, type TurnStatus } from "./turn-state.ts";
 import { neutralizeWakeBody, truncateUtf8 } from "./wake.ts";
 
 export const SPAWN_RUN_COMMAND = "_spawn-run";
@@ -77,6 +78,13 @@ export interface SpawnState {
   exitCode?: number | null;
   screen?: SpawnScreen;
   log?: string;
+  /** 干完几轮了、最近一轮的标识（watcher 重起后靠它知道漏没漏）。 */
+  rounds?: number;
+  turnId?: string;
+  /** 最近一轮结束时 worker 自己报的状态，和它写的那句原因（对方可控的数据）。 */
+  turn?: TurnStatus;
+  why?: string;
+  turnAt?: number;
 }
 
 const ID_RE = /^[0-9a-f-]{36}$/;
@@ -89,6 +97,9 @@ const runPath = (id: string, env?: NodeJS.ProcessEnv) => join(spawnDir(env), `${
 const statePath = (id: string, env?: NodeJS.ProcessEnv) => join(spawnDir(env), `${id}.state.json`);
 const watchPath = (id: string, env?: NodeJS.ProcessEnv) => join(spawnDir(env), `${id}.watch`);
 export const spawnLogPath = (id: string, env?: NodeJS.ProcessEnv) => join(spawnDir(env), `${id}.log`);
+
+const mutePath = (id: string, env?: NodeJS.ProcessEnv) => join(spawnDir(env), `${id}.mute`);
+const reportsPath = (id: string, env?: NodeJS.ProcessEnv) => join(spawnDir(env), `${id}.reports`);
 
 function writePrivate(path: string, value: unknown): void {
   const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
@@ -185,6 +196,53 @@ export function pruneSpawnFiles(env?: NodeJS.ProcessEnv, now = Date.now()): void
       unlinkSync(path);
     } catch { /* gone */ }
   }
+}
+
+export interface SpawnRecord { job: SpawnJob; state: SpawnState }
+
+/** 全部 spawn（任务文件还在、已经起来的），新的在前。 */
+export function listSpawns(env: NodeJS.ProcessEnv = process.env): SpawnRecord[] {
+  let files: string[];
+  try { files = readdirSync(spawnDir(env)); } catch { return []; }
+  return files.filter((f) => f.endsWith(".state.json")).flatMap((f) => {
+    const state = loadSpawnState(f.slice(0, 36), env);
+    const job = state === null ? null : readClaimedJob(state.id, env);
+    return state === null || job === null ? [] : [{ job, state }];
+  }).sort((a, b) => b.state.started - a.state.started);
+}
+
+export const spawnMuted = (id: string, env?: NodeJS.ProcessEnv) => existsSync(mutePath(id, env));
+/** `ocs unwatch`：不再通知；状态照记，`ocs spawned` 里仍看得到。 */
+export function muteSpawn(id: string, env?: NodeJS.ProcessEnv): void {
+  writeFileSync(mutePath(id, env), "", { mode: 0o600 });
+}
+
+export interface WorkerReport { at: number; level?: MessageLevel }
+
+/** worker 自己给发起方发了一条、而且送到了（由发送命令当场记下，不去日志里猜是谁发的）。 */
+export function recordWorkerReport(id: string, report: WorkerReport, env?: NodeJS.ProcessEnv): void {
+  appendFileSync(reportsPath(id, env), JSON.stringify(report) + "\n", { mode: 0o600 });
+}
+
+function workerReports(id: string, env?: NodeJS.ProcessEnv): WorkerReport[] {
+  try {
+    return readFileSync(reportsPath(id, env), "utf8").split("\n").flatMap((line) => {
+      try { const r = JSON.parse(line) as WorkerReport; return typeof r?.at === "number" ? [r] : []; } catch { return []; }
+    });
+  } catch { return []; }
+}
+
+/** 离这一轮结束不到这么久的消息，就当它是在报这一轮的结果。 */
+export const REPORT_NEAR_END_MS = 2 * 60_000;
+
+/**
+ * 这一轮要不要省掉通知。开头说一句「开始了」不算报过；发过「要决定」、发过「结果」、或者最后一条紧挨着结束才算。
+ * 状态是等用户 / 卡住时，早先发过的「结果」不算数：那不是在说它现在卡住了。
+ */
+export function suppressedByReport(reports: readonly WorkerReport[], from: number, end: number, status: TurnStatus): boolean {
+  const stuck = status === "needs-user" || status === "blocked";
+  return reports.some((r) => r.at >= from && r.at <= end + REPORT_NEAR_END_MS &&
+    (r.level === "decision" || (r.level === "result" && !stuck) || end - r.at < REPORT_NEAR_END_MS));
 }
 
 function fileHead(path: string, bytes: number): string {
@@ -442,33 +500,45 @@ export interface SpawnWatch {
   busySince?: number;
   waitingSince?: number;
   idleSince?: number;
+  /** 第一轮已经报过：之后只在又干过活时才报，「一直没干活」不再算。 */
+  later?: boolean;
+  /** 这次停下已经报过；离开 waiting 就清掉，下一个提示重新报。 */
+  told?: boolean;
 }
 
 export type SpawnObs = { exited: true; code: number | null } | { exited: false; session: "none" | "busy" | "idle" | "waiting" | "other" };
 
 /**
- * 一步判定。第一次满足下面任一条就返回要发的通知（调用方发完不再调用）：
- * 退出；一直没有会话（信任文件夹？）；waiting 持续一会儿；干过活之后空闲稳定下来；一直没干活也一直空闲。
+ * 一步判定。满足下面任一条就返回要发的通知：退出；一直没有会话（信任文件夹？）；waiting 持续一会儿；
+ * 干过活之后空闲稳定下来；一直没干活也一直空闲。报完空闲由调用方用 nextRound 重新开始。
  */
 export function spawnStep(w: SpawnWatch, obs: SpawnObs, now: number): { watch: SpawnWatch; fire: SpawnEventKind | null } {
   if (obs.exited) return { watch: w, fire: "exited" };
   const s = obs.session;
-  if (s === "none") return { watch: w, fire: w.seenSince === undefined && now - w.since >= NO_SESSION_MS ? "no-session" : null };
-  const keep = { since: w.since, worked: w.worked, seenSince: w.seenSince ?? now, ...(w.busySince === undefined ? {} : { busySince: w.busySince }) };
+  if (s === "none") {
+    const fire = w.seenSince === undefined && w.told !== true && now - w.since >= NO_SESSION_MS;
+    return { watch: fire ? { ...w, told: true } : w, fire: fire ? "no-session" : null };
+  }
+  const keep = { since: w.since, worked: w.worked, seenSince: w.seenSince ?? now, ...(w.busySince === undefined ? {} : { busySince: w.busySince }), ...(w.later === true ? { later: true } : {}) };
   if (s === "busy") return { watch: { ...keep, worked: true, busySince: w.busySince ?? now }, fire: null };
   if (s === "waiting") {
     const waitingSince = w.waitingSince ?? now;
-    return { watch: { ...keep, worked: true, waitingSince }, fire: now - waitingSince >= WAITING_MS ? "waiting" : null };
+    const told = w.waitingSince !== undefined && w.told === true;
+    const fire = !told && now - waitingSince >= WAITING_MS;
+    return { watch: { ...keep, worked: true, waitingSince, busySince: w.busySince ?? now, ...(told || fire ? { told: true } : {}) }, fire: fire ? "waiting" : null };
   }
   if (s === "idle") {
-    if (!w.worked) return { watch: keep, fire: now - keep.seenSince >= NEVER_WORKED_MS ? "idle" : null };
+    if (!w.worked) return { watch: keep, fire: w.later !== true && now - keep.seenSince >= NEVER_WORKED_MS ? "idle" : null };
     const idleSince = w.idleSince ?? now;
     return { watch: { ...keep, idleSince }, fire: now - idleSince >= IDLE_SETTLE_MS ? "idle" : null };
   }
   return { watch: keep, fire: null };
 }
 
-/** 「要人处理」的通知（停在启动提示上 / 权限提示）最多一条；「结束」的通知（做完后空闲、退出、没起来）最多一条。 */
+/** 报完一轮空闲：等它再干活。 */
+export const nextRound = (now: number): SpawnWatch => ({ since: now, seenSince: now, worked: false, later: true });
+
+/** 停在启动提示上 / 权限提示：只有用户能处理。 */
 export const PERSON_EVENTS: ReadonlySet<SpawnEventKind> = new Set(["no-session", "waiting"]);
 
 /** 屏幕尾巴：rex / tmux 能读就读，失败就没有。 */
@@ -490,11 +560,16 @@ const quote = (text: string, bytes: number) => truncateUtf8(neutralizeWakeBody(t
 
 /** 发给发起方的那一条通知（≤4096B：唤醒正文逐字内联的上限）。 */
 export function spawnNotice(M: SpawnMessages, kind: SpawnEventKind, p: {
-  host: SpawnHost; address: string | null; dir: string; detail: string; canWatch: boolean; reply: string | null; screen: string | null;
+  host: SpawnHost; address: string | null; dir: string; detail: string; reply: string | null; screen: string | null;
   /** 会话已经登记（ocs peek 才找得到它）。 */
   registered?: boolean;
+  /** 空闲时：它自己报的状态和原因。 */
+  status?: TurnStatus;
+  why?: string;
 }): string {
-  const parts = [M.event(kind, p.host, p.address ?? M.noAddress, p.dir, p.detail), M.once(p.registered === false ? null : p.address, p.canWatch, PERSON_EVENTS.has(kind))];
+  const parts = [M.event(kind, p.host, p.address ?? M.noAddress, p.dir, p.detail, p.status ?? "unknown")];
+  if (p.why !== undefined && p.why.trim() !== "") parts.push(quote(oneLine(p.why, 300), 900));
+  parts.push(kind === "exited" || kind === "failed" ? M.last(p.registered === false ? null : p.address) : M.more(p.registered === false ? null : p.address));
   if (p.reply !== null && p.reply.trim() !== "") parts.push("", M.lastReply, quote(p.reply, 1200));
   if (p.screen !== null && p.screen.trim() !== "") parts.push("", M.lastScreen, quote(p.screen, 1200));
   return truncateUtf8(parts.join("\n"), 3900);
@@ -503,7 +578,9 @@ export function spawnNotice(M: SpawnMessages, kind: SpawnEventKind, p: {
 export interface SpawnRunDeps {
   /** 观测宿主会话（测试替换）。 */
   observe?: (job: SpawnJob, state: SpawnState) => "none" | "busy" | "idle" | "waiting" | "other";
-  notify?: (spawner: string, body: string, env: NodeJS.ProcessEnv) => Promise<number | null>;
+  notify?: (spawner: string, body: string, env: NodeJS.ProcessEnv, level: MessageLevel) => Promise<number | null>;
+  /** 最近一轮（测试替换）。 */
+  turn?: (job: SpawnJob, state: SpawnState) => LastTurn | null;
   pollMs?: number;
   /** Rex 面板还在不在（测试替换）。 */
   rexBlock?: (block: string) => "open" | "closed" | "down";
@@ -533,13 +610,16 @@ function observeCodex(job: SpawnJob, state: SpawnState, known: ReadonlySet<strin
   return codexTaskState(readRecordTail(path, 256 * 1024)) ?? "other";
 }
 
-function lastReply(job: SpawnJob, state: SpawnState, env: NodeJS.ProcessEnv): string | null {
+function spawnRecordPath(job: SpawnJob, state: SpawnState, env: NodeJS.ProcessEnv): string | null {
   const source = job.host === "claude"
     ? (job.sessionId === null ? null : { kind: "claude" as const, sessionId: job.sessionId })
     : (state.threadId === undefined ? null : { kind: "codex" as const, threadId: state.threadId });
-  if (source === null) return null;
-  const path = sessionRecordPath(source, env);
-  return path === null ? null : lastAssistantText(source.kind, readRecordTail(path, 256 * 1024));
+  return source === null ? null : sessionRecordPath(source, env);
+}
+
+function lastReply(job: SpawnJob, state: SpawnState, env: NodeJS.ProcessEnv): string | null {
+  const path = spawnRecordPath(job, state, env);
+  return path === null ? null : lastAssistantText(job.host, readRecordTail(path, 256 * 1024));
 }
 
 export function spawnAddress(job: Pick<SpawnJob, "host" | "sessionId">, state: Pick<SpawnState, "threadId"> | null): string | null {
@@ -548,46 +628,54 @@ export function spawnAddress(job: Pick<SpawnJob, "host" | "sessionId">, state: P
 }
 
 /** `ocs dm --as spawn`：普通投递规则（落盘、回执、停靠）都照旧。 */
-function notifyByDm(spawner: string, body: string, env: NodeJS.ProcessEnv): Promise<number | null> {
+function notifyByDm(spawner: string, body: string, env: NodeJS.ProcessEnv, level: MessageLevel): Promise<number | null> {
   const [cmd, ...args] = selfCommand();
   return new Promise((resolve) => {
-    const child = spawn(cmd!, [...args, "dm", "--as", "spawn", "--json", "--", spawner, body], { env, stdio: "ignore", windowsHide: true });
+    const child = spawn(cmd!, [...args, "dm", "--as", "spawn", "--as-" + level, "--json", "--", spawner, body], { env, stdio: "ignore", windowsHide: true });
     const timer = setTimeout(() => { child.kill(); resolve(null); }, 90_000);
     child.on("error", () => { clearTimeout(timer); resolve(null); });
     child.on("close", (code) => { clearTimeout(timer); resolve(code); });
   });
 }
 
-type Notify = (kind: SpawnEventKind, detail: string) => Promise<void>;
+interface NoticeInfo { status?: TurnStatus; why?: string; reply?: string | null }
+type Notify = (kind: SpawnEventKind, detail: string, level: MessageLevel, info?: NoticeInfo) => Promise<void>;
 
-/** 「要人处理」最多一条、「结束」最多一条；发之前先落盘。 */
-function noticeSender(job: SpawnJob, state: SpawnState, env: NodeJS.ProcessEnv, deps: SpawnRunDeps): { notify: Notify; done: () => boolean } {
+/** 发之前先落盘。不发给谁（--no-report、ocs unwatch）也照样记状态。 */
+function noticeSender(job: SpawnJob, state: SpawnState, env: NodeJS.ProcessEnv, deps: SpawnRunDeps): Notify {
   const M = spawnMessages(job.lang);
-  let firedPerson = false;
-  let fired = false;
-  const notify: Notify = async (kind, detail) => {
-    if (fired) return;
-    if (PERSON_EVENTS.has(kind)) {
-      if (firedPerson) return;
-      firedPerson = true;
-    } else {
-      fired = true;
-    }
+  return async (kind, detail, level, info = {}) => {
     state.notice = kind;
     saveSpawnState(state, env);
-    if (job.spawner === null) return;
+    if (job.spawner === null || spawnMuted(job.id, env)) return;
     const screen = state.screen !== undefined ? captureScreen(state.screen)
       : state.log !== undefined ? (() => { try { return readFileSync(state.log, "utf8").slice(-8000); } catch { return null; } })() : null;
     const body = spawnNotice(M, kind, {
       host: job.host, address: spawnAddress(job, state), dir: job.dir, detail, registered: kind !== "no-session" && kind !== "failed",
-      canWatch: job.spawnerIsClaude && job.host === "claude" && (kind === "idle" || kind === "waiting"),
-      reply: kind === "failed" || kind === "no-session" ? null : lastReply(job, state, env),
+      ...(info.status === undefined ? {} : { status: info.status }), ...(info.why === undefined ? {} : { why: info.why }),
+      reply: kind === "failed" || kind === "no-session" ? null : info.reply ?? lastReply(job, state, env),
       screen: screen === null ? null : tailLines(screen),
     });
-    state.noticeExit = await (deps.notify ?? notifyByDm)(job.spawner, body, env);
+    state.noticeExit = await (deps.notify ?? notifyByDm)(job.spawner, body, env, level);
     saveSpawnState(state, env);
   };
-  return { notify, done: () => fired };
+}
+
+/** 读最近一轮；记录没变就不重读。 */
+function turnReader(job: SpawnJob, state: SpawnState, env: NodeJS.ProcessEnv, deps: SpawnRunDeps): () => LastTurn | null {
+  if (deps.turn !== undefined) return () => deps.turn!(job, state);
+  let stamp = "";
+  let turn: LastTurn | null = null;
+  return () => {
+    const path = spawnRecordPath(job, state, env);
+    if (path === null) return null;
+    try {
+      const st = statSync(path);
+      const now = `${path}:${st.size}:${st.mtimeMs}`;
+      if (now !== stamp) { turn = lastTurn(job.host, readRecordTail(path, 1024 * 1024), job.prompt); stamp = now; }
+    } catch { return null; }
+    return turn;
+  };
 }
 
 /**
@@ -595,34 +683,56 @@ function noticeSender(job: SpawnJob, state: SpawnState, env: NodeJS.ProcessEnv, 
  * `exit()`：宿主已退出就返回 { code }，"unsure" 是进程没了但可能马上接回来（Rex 重启）；`exited` 只用来提前醒来，没有就按 pollMs 轮询。
  */
 async function watchHost(job: SpawnJob, state: SpawnState, known: ReadonlySet<string>, env: NodeJS.ProcessEnv, deps: SpawnRunDeps,
-  sender: { notify: Notify; done: () => boolean }, exit: () => { code: number | null } | "unsure" | null, exited?: Promise<void>): Promise<number | null> {
+  notify: Notify, exit: () => { code: number | null } | "unsure" | null, exited?: Promise<void>): Promise<number | null> {
   const M = spawnMessages(job.lang);
   const pollMs = deps.pollMs ?? 2000;
-  let watch: SpawnWatch = { since: Date.now(), worked: false };
+  const readTurn = turnReader(job, state, env, deps);
+  // 重新起来的 watcher 接着数，不把第一轮再报一遍。
+  let watch: SpawnWatch = (state.rounds ?? 0) > 0 ? nextRound(Date.now()) : { since: Date.now(), worked: false };
   let gone = exit();
   while (gone === null || gone === "unsure") {
     const tick = new Promise<void>((r) => setTimeout(r, pollMs));
     await (exited === undefined ? tick : Promise.race([exited, tick]));
     gone = exit();
-    if (sender.done() || gone === "unsure") continue;
+    if (gone !== null) continue;
     const now = Date.now();
-    const obs: SpawnObs = gone !== null ? { exited: true, code: gone.code }
-      : { exited: false, session: deps.observe !== undefined ? deps.observe(job, state)
-        : job.host === "claude" ? observeClaude(job, state, env) : observeCodex(job, state, known, env) };
-    // 退得太快、还没认出是哪份 Codex 记录：发通知前再认一次，通知里才有地址和最后的回复。
-    if (obs.exited && job.host === "codex" && state.threadId === undefined && deps.observe === undefined) observeCodex(job, state, known, env);
-    const step = spawnStep(watch, obs, now);
+    const session = deps.observe !== undefined ? deps.observe(job, state)
+      : job.host === "claude" ? observeClaude(job, state, env) : observeCodex(job, state, known, env);
+    // 两次查看之间就跑完的一轮看不到 busy：记录里多了一条回复也算干过活。
+    if (session === "idle" && watch.later === true && !watch.worked) {
+      const turn = readTurn();
+      if (turn !== null && turn.id !== null && turn.id !== state.turnId) watch = { ...watch, worked: true, busySince: turn.startedAt ?? now };
+    }
+    const step = spawnStep(watch, { exited: false, session }, now);
     watch = step.watch;
-    if (step.fire !== null) {
-      const detail = step.fire === "idle" ? (watch.busySince === undefined ? "" : M.busyFor(formatDuration(now - watch.busySince)))
-        : step.fire === "no-session" ? formatDuration(now - watch.since)
-        : step.fire === "exited" ? M.exitCode(obs.exited ? obs.code : null) : "";
-      await sender.notify(step.fire, detail);
+    if (step.fire === "waiting") await notify("waiting", "", "decision");
+    else if (step.fire === "no-session") await notify("no-session", formatDuration(now - watch.since), "decision");
+    else if (step.fire === "idle") {
+      const turn = readTurn();
+      const { status, why } = parseTurnStatus(turn?.reply ?? null);
+      const from = watch.busySince ?? watch.since;
+      const detail = watch.busySince === undefined ? "" : M.busyFor(formatDuration(now - from));
+      const first = (state.rounds ?? 0) === 0;
+      state.rounds = (state.rounds ?? 0) + 1;
+      state.turn = status;
+      state.why = why;
+      state.turnAt = watch.idleSince ?? now;
+      if (turn?.id != null) state.turnId = turn.id;
+      saveSpawnState(state, env);
+      if (!suppressedByReport(workerReports(job.id, env), from - 5_000, state.turnAt, status)) {
+        // 用户自己在那个标签里聊的一轮：他就在场，不用立刻叫醒发起方。
+        const level = turn?.human === true && !first ? "fyi" : status === "needs-user" || status === "blocked" ? "decision" : "result";
+        await notify("idle", detail, level, { status, why, reply: turn?.reply ?? null });
+      }
+      watch = nextRound(Date.now());
     }
   }
-  if (!sender.done()) await sender.notify("exited", M.exitCode(gone.code));
+  // 上一轮已经报过、之后没再干活：关掉标签不值得再说一次。退得太快的 Codex 先认出是哪份记录，通知里才有地址和回复。
+  if (job.host === "codex" && state.threadId === undefined && deps.observe === undefined) observeCodex(job, state, known, env);
+  if (watch.later !== true || watch.worked) await notify("exited", M.exitCode(gone.code), "result");
   state.exited = true;
   state.exitCode = gone.code;
+  state.turnAt = Date.now();
   saveSpawnState(state, env);
   return gone.code;
 }
@@ -659,7 +769,7 @@ function restoreSigpipe(): boolean {
 }
 
 /** 派出 `_spawn-watch`，等它认领。经 sh 转一手让它归 init 管：直接派的话，exec 之后它就成了宿主的子进程。 */
-async function startSpawnWatcher(id: string, home: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+async function startSpawnWatcher(id: string, home: string, env: NodeJS.ProcessEnv, orWatchHere = true): Promise<boolean> {
   const started = await new Promise<boolean>((resolve) => {
     const child = spawnDetached("/bin/sh", ["-c", '"$@" </dev/null >/dev/null 2>&1 &', "sh", ...selfCommand(), SPAWN_WATCH_COMMAND, id, home], { cwd: "/", env, stdio: "ignore" });
     child.once("error", () => resolve(false));
@@ -670,7 +780,7 @@ async function startSpawnWatcher(id: string, home: string, env: NodeJS.ProcessEn
     await new Promise((r) => setTimeout(r, 20));
   }
   // 超时：自己抢下「盯」的位置，晚到的 watcher 认领不到就退出。抢不到说明它刚好到了。
-  return !claimSpawnWatch(id, env);
+  return orWatchHere ? !claimSpawnWatch(id, env) : false;
 }
 
 /** `ocs _spawn-watch <id> <home>`：脱离终端，盯已经 exec 成宿主的那个 pid，规则和父进程模式一样。 */
@@ -707,6 +817,29 @@ export async function runSpawnWatch(id: string, home: string, baseEnv: NodeJS.Pr
 }
 
 /**
+ * 盯的进程没了（电脑重启、被杀）、会话还在：重新派一个。先在锁里确认占位文件写的就是那个死掉的 pid 再挪开，
+ * 所以同时来几个也只会有一个新的。没有 watcher 的（无头、Windows，包装进程自己盯）救不了。
+ */
+export async function reviveSpawnWatch(id: string, env: NodeJS.ProcessEnv = process.env, start: typeof startSpawnWatcher = startSpawnWatcher): Promise<boolean> {
+  const needed = (): boolean => {
+    const state = loadSpawnState(id, env);
+    if (state === null || state.exited === true || state.watcherPid === undefined || pidAlive(state.watcherPid)) return false;
+    if (!pidAlive(state.childPid ?? 0) && !listNativeSessions(env).some((s) => s.sessionId !== null && s.sessionId === state.sessionId)) return false;
+    try { return readFileSync(watchPath(id, env), "utf8") === String(state.watcherPid); } catch { return false; }
+  };
+  if (process.platform === "win32" || !needed()) return false;
+  let unlock: () => void;
+  try { unlock = acquireLock(join(spawnDir(env), `${id}.revive.lock`), env); } catch { return false; }
+  try {
+    if (!needed()) return false;
+    unlinkSync(watchPath(id, env));
+    return await start(id, ocsHome(env), spawnChildEnv(env, ocsHome(env)), false);
+  } finally {
+    unlock();
+  }
+}
+
+/**
  * 宿主没了之后还等多久。面板已关就是真退出，但 Rex 关停途中也会先报面板没了再断开（真机见过），所以过几秒
  * 再认；面板还在，等 Rex 把它接回来；Rex 没在跑，等它起来。
  */
@@ -740,8 +873,7 @@ export async function runSpawnRun(id: string, home: string | undefined, baseEnv:
   };
   const known = new Set(job.host === "codex" ? listCodexRolloutFiles(codexSessionsRoot(env)).map((f) => f.threadId) : []);
   saveSpawnState(state, childEnv);
-  const sender = noticeSender(job, state, childEnv, deps);
-  const { notify } = sender;
+  const notify = noticeSender(job, state, childEnv, deps);
 
   const argv = hostArgv(job);
   if (process.platform === "win32") {
@@ -752,7 +884,7 @@ export async function runSpawnRun(id: string, home: string | undefined, baseEnv:
       state.error = detail;
       saveSpawnState(state, childEnv);
       console.error(M.failedInPane(detail));
-      await notify("failed", detail);
+      await notify("failed", detail, "decision");
       return 1;
     }
     argv[0] = exe;
@@ -790,7 +922,7 @@ export async function runSpawnRun(id: string, home: string | undefined, baseEnv:
     state.error = started.message;
     saveSpawnState(state, childEnv);
     console.error(M.failedInPane(started.message));
-    await notify("failed", started.message);
+    await notify("failed", started.message, "decision");
     for (const sig of SIGNALS) process.off(sig, ignore);
     return 1;
   }
@@ -802,10 +934,36 @@ export async function runSpawnRun(id: string, home: string | undefined, baseEnv:
   }
   let exit: { code: number | null } | null = null;
   const exited = new Promise<void>((resolve) => child.once("exit", (code) => { exit = { code }; resolve(); }));
-  const code = await watchHost(job, state, known, childEnv, deps, sender, () => exit, exited);
+  const code = await watchHost(job, state, known, childEnv, deps, notify, () => exit, exited);
   for (const sig of SIGNALS) process.off(sig, ignore);
   if (forwardTerm !== null) process.off("SIGTERM", forwardTerm);
   return code ?? 1;
+}
+
+export type SpawnedState = "starting" | "working" | "exited" | TurnStatus;
+export interface SpawnedEntry {
+  id: string; address: string | null; host: SpawnHost; dir: string; state: SpawnedState;
+  /** 它在等什么：worker 自己写的那句（对方可控的数据）；prompt = 终端里开着提示。 */
+  why: string; prompt: boolean;
+  /** 进入现在这个状态多久了；不知道为 null。 */
+  sinceMs: number | null;
+  rounds: number; watching: boolean; muted: boolean; spawner: string | null;
+}
+
+/** `ocs spawned` 的一行：此刻的忙闲看宿主，空闲时的状态看最近一轮记下的。 */
+export function spawnedEntry({ job, state }: SpawnRecord, env: NodeJS.ProcessEnv = process.env, now = Date.now(), observe?: SpawnRunDeps["observe"]): SpawnedEntry {
+  const alive = state.exited !== true && state.childPid !== undefined && (pidAlive(state.childPid) || pidAlive(state.watcherPid ?? 0));
+  const session = !alive ? null : observe !== undefined ? observe(job, state) : job.host === "claude" ? observeClaude(job, state, env)
+    : state.threadId === undefined ? "none" : observeCodex(job, state, new Set(), env);
+  const prompt = session === "waiting" || (session === "none" && now - state.started >= NO_SESSION_MS && (state.rounds ?? 0) === 0);
+  const current: SpawnedState = session === null ? "exited" : prompt ? "needs-user" : session === "none" ? "starting"
+    : session === "idle" ? (state.rounds ?? 0) === 0 ? "starting" : state.turn ?? "unknown" : "working";
+  return {
+    id: job.id, address: spawnAddress(job, state), host: job.host, dir: job.dir, state: current,
+    why: session === "idle" ? oneLine(state.why ?? "", 300) : "", prompt,
+    sinceMs: session === "idle" || session === null ? (state.turnAt === undefined ? null : now - state.turnAt) : null,
+    rounds: state.rounds ?? 0, watching: alive && pidAlive(state.watcherPid ?? state.wrapperPid), muted: spawnMuted(job.id, env), spawner: job.spawner,
+  };
 }
 
 /** `ocs who`：包装进程还在、但宿主还没进入对话的 spawn（多半停在信任文件夹确认上）。 */

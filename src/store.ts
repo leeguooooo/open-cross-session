@@ -144,6 +144,30 @@ export interface OcsRouteFrame {
 export interface RoutedOcsMessage extends OcsMessage {
   from_identity?: string;
   to_identity?: string;
+  /** 发送方标的轻重（#154）；没标就没有。 */
+  level?: MessageLevel;
+}
+
+/**
+ * 消息轻重旁车帧（#154，docs/wake-protocol.md §8）。和 route 一样写在消息**之前**的独立一行：
+ * 旧二进制跳过它，照常读到消息。它只影响什么时候叫醒，是发送方的自述，不是授权。
+ */
+export const MESSAGE_LEVELS = ["decision", "result", "fyi"] as const;
+export type MessageLevel = (typeof MESSAGE_LEVELS)[number];
+export const isMessageLevel = (value: unknown): value is MessageLevel => (MESSAGE_LEVELS as readonly unknown[]).includes(value);
+
+export interface OcsLevelFrame {
+  v: 1;
+  type: "level";
+  seq: number;
+  level: MessageLevel;
+}
+
+export function isOcsLevelFrame(value: unknown): value is OcsLevelFrame {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const rec = value as Record<string, unknown>;
+  return Object.keys(rec).sort().join(",") === "level,seq,type,v" && rec.v === 1 && rec.type === "level" &&
+    typeof rec.seq === "number" && Number.isInteger(rec.seq) && rec.seq >= 1 && isMessageLevel(rec.level);
 }
 
 export function isOcsRouteFrame(value: unknown): value is OcsRouteFrame {
@@ -375,6 +399,7 @@ export interface AppendInput {
   to_identity?: string;
   body: string;
   reply_to?: number;
+  level?: MessageLevel;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -438,6 +463,10 @@ export function appendMessage(input: AppendInput): OcsMessage {
         // Writing metadata after a committed message would create a window where
         // the CLI reports failure and a human retry duplicates the message.
         appendFileSync(logPath, `${JSON.stringify(route)}\n`, { mode: 0o600 });
+      }
+      if (input.level !== undefined) {
+        const level: OcsLevelFrame = { v: 1, type: "level", seq: message.seq, level: input.level };
+        appendFileSync(logPath, `${JSON.stringify(level)}\n`, { mode: 0o600 });
       }
       appendFileSync(logPath, `${line}\n`, { mode: 0o600 });
       if (firstLineWithSeq(logPath, message.seq) === line) return message;
@@ -605,6 +634,7 @@ export function readRoutedMessages(
   const since = options.since ?? 0;
   const seenMessages = new Set<number>();
   const pendingRoutes = new Map<number, OcsRouteFrame>();
+  const pendingLevels = new Map<number, MessageLevel>();
   const messages: RoutedOcsMessage[] = [];
   for (const line of raw.split("\n")) {
     if (line === "") continue;
@@ -618,21 +648,23 @@ export function readRoutedMessages(
       if (!seenMessages.has(value.seq)) {
         seenMessages.add(value.seq);
         const pending = pendingRoutes.get(value.seq);
+        const level = pendingLevels.get(value.seq);
         if (value.seq > since) {
-          messages.push(pending === undefined
-            ? value
-            : {
-                ...value,
-                from_identity: pending.from_identity,
-                to_identity: pending.to_identity,
-              });
+          messages.push({
+            ...value,
+            ...(pending === undefined ? {} : { from_identity: pending.from_identity, to_identity: pending.to_identity }),
+            ...(level === undefined ? {} : { level }),
+          });
         }
       }
       pendingRoutes.delete(value.seq);
+      pendingLevels.delete(value.seq);
       continue;
     }
     if (isOcsRouteFrame(value) && !seenMessages.has(value.seq)) {
       pendingRoutes.set(value.seq, value);
+    } else if (isOcsLevelFrame(value) && !seenMessages.has(value.seq)) {
+      pendingLevels.set(value.seq, value.level);
     }
   }
   messages.sort((a, b) => a.seq - b.seq);
@@ -864,6 +896,7 @@ export interface AppendDmInput {
   fromIdentity?: string;
   toIdentity?: string;
   body: string;
+  level?: MessageLevel;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -888,6 +921,7 @@ export function appendDmMessage(input: AppendDmInput): AppendDmResult {
       ...(input.fromIdentity === undefined ? {} : { from_identity: input.fromIdentity }),
       ...(input.toIdentity === undefined ? {} : { to_identity: input.toIdentity }),
       body: input.body,
+      ...(input.level === undefined ? {} : { level: input.level }),
       env: input.env,
     });
     return { channel: input.fallbackChannel, message, bindingCreated: false };
@@ -950,6 +984,7 @@ export function appendDmMessage(input: AppendDmInput): AppendDmResult {
       ...(input.fromIdentity === undefined ? {} : { from_identity: input.fromIdentity }),
       ...(input.toIdentity === undefined ? {} : { to_identity: input.toIdentity }),
       body: input.body,
+      ...(input.level === undefined ? {} : { level: input.level }),
       env: input.env,
     });
     return { channel, message, bindingCreated };

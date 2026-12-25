@@ -29,8 +29,9 @@ import { AGY_WORKER_COMMAND, parseAgyOptions, runAgyWorker, startAgyWorker } fro
 import { agyMessages } from "./i18n-agy.ts";
 import { spawnMessages } from "./i18n-spawn.ts";
 import { oneLine, peekEntries, resolvePeekTarget } from "./peek.ts";
+import { lastHumanInput } from "./turn-state.ts";
 import {
-  SPAWN_RUN_COMMAND, createSpawnJob, dropSpawnJob, launchCommand, onPath, openTerminal, pickLauncher, pruneSpawnFiles,
+  SPAWN_RUN_COMMAND, listSpawns, muteSpawn, recordWorkerReport, reviveSpawnWatch, spawnedEntry, createSpawnJob, dropSpawnJob, launchCommand, onPath, openTerminal, pickLauncher, pruneSpawnFiles,
   SPAWN_WATCH_COMMAND, chooseRexSession, cleanTitle, listRexSessions, renameRexWindow, runSpawnRun, runSpawnWatch, screenCommand, spawnDir, spawnAddress, spawnLabel, spawnLogPath, stalledSpawns, startHeadless, waitForSpawnState, type RexSessionChoice, type SpawnHost,
 } from "./spawn.ts";
 import { findCursorWorker, stopCursorWorker } from "./cursor.ts";
@@ -57,6 +58,8 @@ import {
   bufferedSink,
   collectingSink,
   deliverDm,
+  deliverQueuedWakes,
+  setDeliveredHook,
   deliverToClaude,
   deliverToCodexTask,
   deliverToHermes,
@@ -158,6 +161,8 @@ import {
 import { runWakeHelper } from "./wake-helper.ts";
 import { CODEX_WAKE_WATCH_COMMAND, runCodexWakeWatch, setCodexWakeWatcherCommand } from "./codex-defer.ts";
 import { setWakeHelperCommand, WAKE_HELPER_COMMAND, type NoticeSender } from "./wake-receipt.ts";
+import { kickWakeQueues, runWakeQueue, setWakeQueueCommand, WAKE_QUEUE_COMMAND } from "./wake-queue.ts";
+import { MESSAGE_LEVELS, type MessageLevel } from "./store.ts";
 import {
   checkUpgrade,
   OCS_INSTALL_PS1_URL,
@@ -195,21 +200,25 @@ interface CommandSpec {
   maxPos: number | null;
 }
 
+/** #154: how urgent the sender says a message is. */
+const LEVEL_FLAGS = MESSAGE_LEVELS.map((level) => `as-${level}`);
 const NO_ARGS: CommandSpec = { value: [], bool: [], minPos: 0, maxPos: 0 };
 const COMMAND_SPECS: Record<string, CommandSpec> = {
   send: {
     value: ["as", "reply-to", "codex", "codex-source", "batch"],
-    bool: ["no-wake", "notify-when-idle", "json"],
+    bool: ["no-wake", "notify-when-idle", "json", ...LEVEL_FLAGS],
     minPos: 1,
     maxPos: null,
   },
-  dm: { value: ["as", "inherit", "batch", "project"], bool: ["notify-when-idle", "no-wake", "json"], minPos: 1, maxPos: null },
+  dm: { value: ["as", "inherit", "batch", "project"], bool: ["notify-when-idle", "no-wake", "json", ...LEVEL_FLAGS], minPos: 1, maxPos: null },
   stats: { value: [], bool: ["json"], minPos: 0, maxPos: 1 },
   inbox: { value: ["as", "session"], bool: ["json"], minPos: 0, maxPos: 0 },
   read: { value: ["as", "since"], bool: ["json", "peek", "include-self"], minPos: 1, maxPos: 1 },
   "notify-when-idle": { value: [], bool: [], minPos: 1, maxPos: 1 },
   spawn: { value: ["host", "via", "mode", "title", "rex-session"], bool: ["no-report", "json"], minPos: 2, maxPos: null },
-  peek: { value: ["turns"], bool: ["json"], minPos: 1, maxPos: 1 },
+  spawned: { value: [], bool: ["all", "json"], minPos: 0, maxPos: 0 },
+  unwatch: { value: [], bool: [], minPos: 1, maxPos: 1 },
+  peek: { value: ["turns"], bool: ["last-human", "json"], minPos: 1, maxPos: 1 },
   /** 内部：spawn 出来的终端里跑的包装进程（不进 help）。 */
   [SPAWN_RUN_COMMAND]: { value: [], bool: [], minPos: 1, maxPos: 2 },
   /** 内部：包装进程 exec 成宿主之后，在后台盯它的进程（不进 help）。 */
@@ -220,6 +229,8 @@ const COMMAND_SPECS: Record<string, CommandSpec> = {
   [WAKE_HELPER_COMMAND]: { value: [], bool: [], minPos: 1, maxPos: 1 },
   /** 内部：Codex 忙时积压唤醒的等待器（#41，不进 help）。 */
   [CODEX_WAKE_WATCH_COMMAND]: { value: [], bool: [], minPos: 2, maxPos: 2 },
+  /** 内部：待叫醒清单的等待器（#154，不进 help）。 */
+  [WAKE_QUEUE_COMMAND]: { value: [], bool: [], minPos: 1, maxPos: 1 },
   who: { value: [], bool: ["json", "verbose", "lan"], minPos: 0, maxPos: 0 },
   agy: { value: ["cwd", "model", "timeout"], bool: ["json"], minPos: 1, maxPos: 1 },
   [AGY_WORKER_COMMAND]: { value: ["cwd", "model", "timeout"], bool: [], minPos: 0, maxPos: 0 },
@@ -436,6 +447,7 @@ function messageBody(parsed: Parsed, parts: string[]): string {
   return parts.join(" ");
 }
 async function runMessage(command: string, parsed: Parsed): Promise<void> {
+  trackWorkerReports(parsed);
   try {
     await (command === "send" ? cmdSend(parsed) : cmdDm(parsed));
     const exit = Number(process.exitCode ?? 0);
@@ -519,8 +531,8 @@ function resolveCodexFlagAddress(flag: "codex" | "codex-source", value: string):
   fail(M.failCodexAddress(flag, value));
 }
 
-function printMessage(m: { seq: number; ts: string; from: string; body: string }): void {
-  console.log(`#${m.seq} ${m.ts} <${m.from}> ${m.body}`);
+function printMessage(m: { seq: number; ts: string; from: string; body: string; level?: MessageLevel }): void {
+  console.log(`#${m.seq} ${m.ts} <${m.from}> ${m.level === undefined ? "" : `[${M.levelTag[m.level]}] `}${m.body}`);
 }
 
 /** #3：自己发的消息折成一行 `#<seq> <you> <前 60 字符>…`，不再整段回显。 */
@@ -598,6 +610,7 @@ async function cmdSend(parsed: Parsed): Promise<void> {
   if (channel === undefined) fail(M.failSendUsage);
   const body = messageBody(parsed, bodyParts);
   if (parsed.flags.has("no-wake") && parsed.flags.has("notify-when-idle")) fail(M.failNoWakeNotify);
+  const level = messageLevel(parsed);
   const from = senderName(parsed);
   // Address syntax/ambiguity is validated before append: malformed flags must
   // never create a message that could not possibly be delivered.
@@ -658,6 +671,7 @@ async function cmdSend(parsed: Parsed): Promise<void> {
     ...(replyRoute ?? {}),
     body,
     ...(replyToSeq !== undefined ? { reply_to: replyToSeq } : {}),
+    ...(level === undefined ? {} : { level }),
   });
   console.log(M.stored(channel, message.seq));
   markStored(channel, message.seq);
@@ -712,6 +726,7 @@ async function cmdSend(parsed: Parsed): Promise<void> {
     body: message.body,
     ...(replyToSeq !== undefined ? { replyTo: replyToSeq } : {}),
     lang: LANG,
+    ...(level === undefined ? {} : { level }),
   };
   for (const target of codexTargets) {
     await deliverToCodexTask(target, wakeInput, M, CLI_SINK, codexSource);
@@ -826,6 +841,14 @@ async function cmdSend(parsed: Parsed): Promise<void> {
   if (idleSubscriber !== null) subscribeIdle(idleSubscriber, selection.targets, claudeWokeAt, { channel, seq: message.seq });
 }
 
+/** 发送方标的轻重；没标为 undefined（照旧立刻叫醒）。 */
+function messageLevel(parsed: Parsed): MessageLevel | undefined {
+  const picked = MESSAGE_LEVELS.filter((level) => parsed.flags.has(`as-${level}`));
+  if (picked.length > 1) fail(M.failLevel);
+  if (parsed.flags.has("notify-when-idle") && (picked[0] === "result" || picked[0] === "fyi")) fail(M.failLevelNotify);
+  return picked[0];
+}
+
 function lanContext(parsed: Parsed): LanCliContext {
   return {
     lang: LANG,
@@ -879,6 +902,7 @@ async function cmdDm(parsed: Parsed): Promise<void> {
   if (target === undefined) fail(M.failDmUsage);
   const body = messageBody(parsed, bodyParts);
   if (parsed.flags.has("no-wake") && parsed.flags.has("notify-when-idle")) fail(M.failNoWakeNotify);
+  const level = messageLevel(parsed);
   const from = senderName(parsed);
   // #93 `--project <name>`: refuse, before anything is written, a target working elsewhere.
   const projectFlag = parsed.flags.get("project");
@@ -899,7 +923,7 @@ async function cmdDm(parsed: Parsed): Promise<void> {
           : M.dmProjectMismatch(target, expectedProject, check.actual));
       }
     }
-    await lanDm(lanContext(parsed), target, body, lanDmSender(parsed, from), expectedProject);
+    await lanDm(lanContext(parsed), target, body, lanDmSender(parsed, from), expectedProject, level);
     return;
   }
   // 订阅方在任何 workspace 索引 / 频道写入前就要确定：失败必须保持零落盘。
@@ -1033,6 +1057,7 @@ async function cmdDm(parsed: Parsed): Promise<void> {
       fromIdentity: messageFromIdentity,
       toIdentity: messageToIdentity,
       body,
+      ...(level === undefined ? {} : { level }),
     });
   } catch (error) {
     fail(M.dmConversationFailed(error instanceof Error ? error.message : String(error)));
@@ -1070,7 +1095,7 @@ async function cmdDm(parsed: Parsed): Promise<void> {
     console.log(M.wakeSkipped);
     return;
   }
-  const wakeInput = { channel, seq: message.seq, from, body: message.body, lang: LANG };
+  const wakeInput = { channel, seq: message.seq, from, body: message.body, lang: LANG, ...(level === undefined ? {} : { level }) };
 
   const dmNoticeSender = noticeSender();
   const dmWokeAt = Date.now();
@@ -1127,6 +1152,7 @@ function cmdInbox(parsed: Parsed): void {
   } else {
     name = senderName(parsed);
   }
+  kickWakeQueues();
   const context = currentInboxIdentity(parsed, name, pinned);
   const threads = listInboxThreads(context);
   if (parsed.flags.has("json")) {
@@ -1146,6 +1172,7 @@ function cmdInbox(parsed: Parsed): void {
 }
 
 async function cmdWho(parsed: Parsed): Promise<void> {
+  kickWakeQueues();
   if (parsed.flags.has("json") && parsed.flags.has("lan")) {
     await cmdWhoLocal(parsed, await lanWhoJson()); return;
   }
@@ -1507,6 +1534,69 @@ async function cmdSpawn(parsed: Parsed): Promise<void> {
 }
 
 /** spawn 开了、但会话还没进入对话（多半停在启动提示上，要用户去处理）。 */
+/** 本会话（显式 --as / OCS_NAME 时不算会话自己发的，例如借它的环境跑的别的程序）。 */
+function trackWorkerReports(parsed: Parsed): void {
+  const pinned = process.env[OCS_NAME_ENV];
+  const explicit = parsed.flags.has("as") || (typeof pinned === "string" && pinned !== "");
+  setDeliveredHook((target, input, ok) => {
+    const id = target.kind === "claude" ? target.sessionId : target.kind === "codex" ? target.threadId.toLowerCase() : null;
+    const spawns = listSpawns().filter((s) => s.state.exited !== true);
+    // 给 worker 发了新活，而盯它的进程没了：重新盯上，否则它干完没人知道。
+    for (const s of spawns) {
+      if (id !== null && (s.state.sessionId === id || s.state.threadId?.toLowerCase() === id)) void reviveSpawnWatch(s.job.id).catch(() => {});
+    }
+    if (explicit || !ok || spawns.length === 0) return;
+    const owner = selfNameOwner();
+    const mine = owner?.kind === "claude" ? owner.session.sessionId : owner?.kind === "codex" ? owner.id.toLowerCase() : null;
+    const own = mine === null ? undefined : spawns.find((s) => s.state.sessionId === mine || s.state.threadId?.toLowerCase() === mine);
+    if (own === undefined || own.job.spawner === null || targetShortId(target) !== own.job.spawner) return;
+    try {
+      recordWorkerReport(own.job.id, { at: Date.now(), ...(input.level === undefined ? {} : { level: input.level }) });
+    } catch { /* 多一条通知而已 */ }
+  });
+}
+
+function targetShortId(target: NoticeSender): string | null {
+  if (target.kind === "claude") return claudeShortId(target.sessionId);
+  const id = target.kind === "codex" ? target.threadId : target.kind === "hermes" ? target.sessionKey : target.kind === "antigravity" ? target.conversationId : target.sessionId;
+  return ownerShortId({ kind: target.kind, id });
+}
+
+async function cmdSpawned(parsed: Parsed): Promise<void> {
+  kickWakeQueues();
+  const owner = selfNameOwner();
+  const me = owner === null ? null : ownerShortId(owner);
+  const mine = (s: { job: { spawner: string | null } }) => parsed.flags.has("all") || me === null || s.job.spawner === me;
+  await Promise.all(listSpawns().filter(mine).map((s) => reviveSpawnWatch(s.job.id).catch(() => false)));
+  const now = Date.now();
+  // 退出的只留一天；更早的看 --all。
+  const entries = listSpawns().filter(mine).map((s) => spawnedEntry(s, process.env, now))
+    .filter((e) => e.state !== "exited" || parsed.flags.has("all") || (e.sinceMs !== null && e.sinceMs < 86_400_000));
+  if (parsed.flags.has("json")) {
+    console.log(JSON.stringify(entries, null, 2));
+    return;
+  }
+  if (entries.length === 0) {
+    console.log(SP.spawnedNone);
+    return;
+  }
+  for (const e of entries) {
+    console.log(SP.spawnedLine(e.address ?? SP.noAddress, SP.spawnedState[e.state]!, e.sinceMs === null ? "-" : formatDuration(e.sinceMs), e.host, e.dir));
+    if (e.prompt) console.log(`      ${SP.spawnedPrompt}`);
+    else if (e.why !== "") console.log(`      > ${e.why}`);
+    if (e.state !== "exited" && e.muted) console.log(`      ${SP.spawnedMuted}`);
+    else if (e.state !== "exited" && e.spawner !== null && !e.watching) console.log(`      ${SP.spawnedUnwatched}`);
+  }
+}
+
+function cmdUnwatch(address: string): void {
+  const wanted = address.toLowerCase();
+  const hits = listSpawns().filter((s) => [spawnAddress(s.job, s.state), s.state.sessionId, s.state.threadId, s.job.id].some((a) => a?.toLowerCase() === wanted));
+  if (hits.length === 0) fail(SP.unwatchNone(address));
+  for (const s of hits) muteSpawn(s.job.id);
+  console.log(SP.unwatched(address));
+}
+
 function printStalledSpawns(): void {
   const now = Date.now();
   const stalled = stalledSpawns(process.env, now);
@@ -1525,6 +1615,16 @@ function cmdPeek(parsed: Parsed): void {
   if (!found.ok) fail(found.reason === "ambiguous" ? SP.peekAmbiguous(address, found.candidates.join(", ")) : SP.peekNotFound(address));
   const { source, status } = found.target;
   const path = sessionRecordPath(source);
+  if (parsed.flags.has("last-human")) {
+    const prompt = source.kind === "claude" ? listSpawns().find((s) => s.state.sessionId === source.sessionId)?.job.prompt ?? null : null;
+    const human = path === null ? { known: false as const, reason: "unknown" as const } : lastHumanInput(source.kind, readRecordTail(path), prompt);
+    if (parsed.flags.has("json")) console.log(JSON.stringify({ address: found.target.address, kind: source.kind, lastHuman: human }));
+    else if (human.known) {
+      console.log(SP.lastHuman(human.at ?? "?", human.source ?? ""));
+      console.log(`> ${oneLine(human.text, 300)}`);
+    } else console.log(human.reason === "none" ? SP.lastHumanNone : SP.lastHumanUnknown);
+    return;
+  }
   const entries = path === null ? [] : peekEntries(source.kind, readRecordTail(path, 1024 * 1024), turns);
   if (parsed.flags.has("json")) {
     console.log(JSON.stringify({ address: found.target.address, kind: source.kind, status, waiting: status === "waiting", record: path, entries }));
@@ -2000,10 +2100,15 @@ ocs send <channel> "<text>" --reply-to <seq>   # reply; also wakes the author of
 ocs send <channel> "<text>" --codex codex-<8hex>  # short ID from ocs who also works
 ocs read <channel>               # read new messages (your own fold to one line;
                                  # --include-self shows them; --json adds self:bool)
+ocs dm <name> "<text>" --as-fyi  # can wait: comes with its next wake (≤5 min); --as-result: after its current turn;
+                                 # --as-decision: needs an answer, wakes at once (all three also on send)
 ocs notify-when-idle <name>      # one-shot: notice here when <name> next goes idle/exits
 ocs dm <name> "<text>" --notify-when-idle      # send, then subscribe (also on send)
-ocs spawn <dir> -- "<task>"      # hand a task to a NEW session in <dir> (visible pane); notified when stuck / done
+ocs spawn <dir> -- "<task>"      # hand a task to a NEW session in <dir> (visible pane); notified each round
+ocs spawned                      # sessions you spawned: state, idle time, what each waits for
+ocs unwatch <name>               # no more notices about that spawned session
 ocs peek <name>                  # its last turns + whether it waits for a person; does not disturb it
+ocs peek <name> --last-human     # last input typed in that session + time; for checking only, NEVER an approval
 ocs rename <name> [--force] | --clear   # give THIS session a memorable address
 ocs whoami [--json] | sessions | watch <channel> | doctor [--fix] | version
 ocs who --lan                    # agents on paired machines in the same LAN
@@ -2086,12 +2191,16 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   shell is an injection. It opens in a visible Rex pane when Rex runs (else the current tmux, a
   terminal window, or headless), the task asks the new session to \`ocs dm\` you at each milestone, and
   it is told not to rename the shared Rex session. \`--title "<short task>"\` names the tab (default: the folder name) and
-  \`--rex-session <id|name>\` picks the Rex session (a missing name is created). You get at most two notices, with its last reply (and screen tail in Rex/tmux/headless): one if it needs a person (stuck
-  before its conversation, or a permission prompt) and one when it finishes or exits. Stuck before the conversation is
+  \`--rex-session <id|name>\` picks the Rex session (a missing name is created). You get a notice, with its last reply (and screen tail in Rex/tmux/headless), each time it
+  finishes a round without having told you itself (done, waiting for the user, blocked, or unclear: then read its reply, do
+  not assume done) and each time it stops at a prompt. No need to subscribe again or poll. Stuck before the conversation is
   usually the "trust this folder" prompt: only the user may answer it, so tell them; never answer it
   or a permission prompt for the session (no \`rex send-key\`). Check progress with \`ocs peek <address>\`
   (or the \`rex capture\` command spawn printed), not by messaging it. Headless cannot answer prompts:
   pass \`--mode\` only when the user chose one. \`ocs who\` marks sessions waiting for a person.
+- Reporting to another session: mark how urgent it is. \`--as-decision\` when you need an answer, \`--as-result\` for a
+  result, \`--as-fyi\` for progress. Waiting messages arrive as one wake that may hold several messages: reply to each
+  with its own \`Reply:\` line. Unmarked messages wake at once.
 - Delivery honesty: \`stored #<channel> seq <n>\` means only that the append-only
   log commit succeeded. Requested wakes report accepted, stored-only, or unknown
   separately. Exit 2 means stored but wake failed; exit 3 means stored with an
@@ -2531,6 +2640,7 @@ async function main(): Promise<void> {
   // 回执 helper 是本 CLI 的内部子命令：只有从这里进来的进程才知道怎么把自己再跑一遍。
   setWakeHelperCommand(selfCommand());
   setCodexWakeWatcherCommand(selfCommand());
+  setWakeQueueCommand(selfCommand());
   // Codex 守护进程托管的会话（新会话第一轮前没有 rollout）：解析与判活是同步的，先拍一张快照。
   // dm/send 只在参数里出现 `codex-<8hex>` 短地址时才需要（完整 id 的判活由投递路径按需补拍）。
   if (
@@ -2609,6 +2719,12 @@ async function main(): Promise<void> {
     case "spawn":
       await cmdSpawn(parsed);
       break;
+    case "spawned":
+      await cmdSpawned(parsed);
+      break;
+    case "unwatch":
+      cmdUnwatch(parsed.positional[0]!);
+      break;
     case "peek":
       cmdPeek(parsed);
       break;
@@ -2632,6 +2748,9 @@ async function main(): Promise<void> {
           return { lines: sink.lines, outcome: sink.outcome() };
         },
       });
+      break;
+    case WAKE_QUEUE_COMMAND:
+      await runWakeQueue(parsed.positional[0]!, { deliver: (taken) => deliverQueuedWakes(taken, M) });
       break;
     case "sessions":
       cmdSessions();

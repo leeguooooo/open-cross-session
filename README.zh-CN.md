@@ -145,6 +145,7 @@ CI 程序用 `ocs read ci-184 --as ci --peek --json` 读取记录，按发送方
 | 找两位助手一起讨论 | `ocs send dev "可以合并了吗？@reviewer @webapp"` | OCS 会尝试唤醒被提到的会话 |
 | 旁听讨论 | `ocs watch dev` | 新消息陆续出现在终端里 |
 | 留个记录 | `ocs dm reviewer "最新提交已经修好" --no-wake` | 消息写进本机频道，等对方下次自己读 |
+| 发一条不急的消息 | `ocs dm reviewer "CI 过了" --as-fyi` | 跟着对方下一次被叫醒一起到，最晚约 5 分钟。`--as-result` 会等正忙的会话干完这一轮，`--as-decision` 立刻叫醒 |
 | 看一眼进度 | `ocs peek reviewer --turns 2` | 读取本机会话最近两轮记录，不打断对方 |
 | 等对方忙完 | `ocs notify-when-idle reviewer` | 会话空闲或退出时，收到一次通知 |
 
@@ -159,7 +160,7 @@ ocs spawn ../web-client --title "登录链接" --rex-session workers -- "修好�
 
 OCS 优先在已运行的 Rex 里打开新会话，方便你随时查看进度或接手。还支持 tmux、Terminal、iTerm、Windows Terminal（`--via wt`）和无界面运行。
 
-启动时如果卡在需要你确认的步骤，OCS 会通知你。会话结束时也会发来通知。首次打开目录时的信任提示需要你本人确认。
+启动时如果卡在需要你确认的步骤，OCS 会通知发起的那个会话。新会话每干完一轮、自己又没汇报过，也会通知：做完、等你处理、卡住，或者状态不清楚。`ocs spawned` 列出开过的会话和各自在等什么，`ocs unwatch` 关掉某一个的通知。首次打开目录时的信任提示需要你本人确认。
 
 [启动和查看会话](docs/spawn.md) · [托管后台任务](docs/spawn.md#managed-headless-runs-on-macos-and-linux) · [值班与执行分工](docs/session-roles.md)
 

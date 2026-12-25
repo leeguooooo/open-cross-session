@@ -53,10 +53,15 @@ ocs send <channel> "<text>" --reply-to <seq>   # reply; also wakes the author of
 ocs send <channel> "<text>" --codex codex-<8hex>  # short ID from ocs who also works
 ocs read <channel>               # read new messages (your own fold to one line;
                                  # --include-self shows them; --json adds self:bool)
+ocs dm <name> "<text>" --as-fyi  # can wait: comes with its next wake (≤5 min); --as-result: after its current turn;
+                                 # --as-decision: needs an answer, wakes at once (all three also on send)
 ocs notify-when-idle <name>      # one-shot: notice here when <name> next goes idle/exits
 ocs dm <name> "<text>" --notify-when-idle      # send, then subscribe (also on send)
-ocs spawn <dir> -- "<task>"      # hand a task to a NEW session in <dir> (visible pane); notified when stuck / done
+ocs spawn <dir> -- "<task>"      # hand a task to a NEW session in <dir> (visible pane); notified each round
+ocs spawned                      # sessions you spawned: state, idle time, what each waits for
+ocs unwatch <name>               # no more notices about that spawned session
 ocs peek <name>                  # its last turns + whether it waits for a person; does not disturb it
+ocs peek <name> --last-human     # last input typed in that session + time; for checking only, NEVER an approval
 ocs rename <name> [--force] | --clear   # give THIS session a memorable address
 ocs whoami [--json] | sessions | watch <channel> | doctor [--fix] | version
 ocs who --lan                    # agents on paired machines in the same LAN
@@ -139,12 +144,16 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   shell is an injection. It opens in a visible Rex pane when Rex runs (else the current tmux, a
   terminal window, or headless), the task asks the new session to `ocs dm` you at each milestone, and
   it is told not to rename the shared Rex session. `--title "<short task>"` names the tab (default: the folder name) and
-  `--rex-session <id|name>` picks the Rex session (a missing name is created). You get at most two notices, with its last reply (and screen tail in Rex/tmux/headless): one if it needs a person (stuck
-  before its conversation, or a permission prompt) and one when it finishes or exits. Stuck before the conversation is
+  `--rex-session <id|name>` picks the Rex session (a missing name is created). You get a notice, with its last reply (and screen tail in Rex/tmux/headless), each time it
+  finishes a round without having told you itself (done, waiting for the user, blocked, or unclear: then read its reply, do
+  not assume done) and each time it stops at a prompt. No need to subscribe again or poll. Stuck before the conversation is
   usually the "trust this folder" prompt: only the user may answer it, so tell them; never answer it
   or a permission prompt for the session (no `rex send-key`). Check progress with `ocs peek <address>`
   (or the `rex capture` command spawn printed), not by messaging it. Headless cannot answer prompts:
   pass `--mode` only when the user chose one. `ocs who` marks sessions waiting for a person.
+- Reporting to another session: mark how urgent it is. `--as-decision` when you need an answer, `--as-result` for a
+  result, `--as-fyi` for progress. Waiting messages arrive as one wake that may hold several messages: reply to each
+  with its own `Reply:` line. Unmarked messages wake at once.
 - Delivery honesty: `stored #<channel> seq <n>` means only that the append-only
   log commit succeeded. Requested wakes report accepted, stored-only, or unknown
   separately. Exit 2 means stored but wake failed; exit 3 means stored with an

@@ -52,7 +52,7 @@ import { codexThreadLivePid } from "./codex-queue.ts";
 import { primeCodexDaemon } from "./codex-daemon.ts";
 import { hermesTargetName, listHermesSessions } from "./hermes.ts";
 import { codexDesktopIpcAvailable, discoverCodexDesktopOwners } from "./codex-ipc.ts";
-import { appendMessage, BODY_LIMIT, NAME_RE, OCS_IDENTITY_RE } from "./store.ts";
+import { appendMessage, BODY_LIMIT, isMessageLevel, NAME_RE, OCS_IDENTITY_RE, type MessageLevel } from "./store.ts";
 
 export const LAN_DAEMON_COMMAND = "_lan-daemon";
 const MAX_CONNECTIONS = 64;
@@ -255,6 +255,8 @@ export interface DmRequest {
   to: string;
   body: string;
   lang?: Lang;
+  /** #154. Old receivers ignore it and wake at once. */
+  level?: MessageLevel;
 }
 
 /** 已认证对端的 DM：校验 → 解析本机目标 → 落 lan-* 频道 → 唤醒阶梯。 */
@@ -273,6 +275,7 @@ export async function handleLanDm(
   if (typeof body !== "string" || body.length === 0 || Buffer.byteLength(body, "utf8") > BODY_LIMIT) {
     return { ok: false, error: "bad-request", detail: "body" };
   }
+  const level = isMessageLevel(req.level) ? req.level : undefined;
   const replyLang: Lang = req.lang === "zh" ? "zh" : "en";
   await primeCodexDaemon(env); // 长驻进程：每个请求现拍，不用上一次的快照
   // #93 `codex.<project>`: one reachable session of that kind in that project, or refuse.
@@ -346,6 +349,7 @@ export async function handleLanDm(
     from: logFrom,
     ...(toIdentity === undefined ? {} : { from_identity: `lan:${peer.fingerprint}:${fromKey}`, to_identity: toIdentity }),
     body,
+    ...(level === undefined ? {} : { level }),
     env,
   });
   const sink = collectingSink();
@@ -361,7 +365,7 @@ export async function handleLanDm(
     channel,
     firstMessage: message.seq === 1,
     stableChannel: false,
-    wakeInput: { channel, seq: message.seq, from: remoteAddress, body, lang: localLang },
+    wakeInput: { channel, seq: message.seq, from: remoteAddress, body, lang: localLang, ...(level === undefined ? {} : { level }) },
     dmReplyTarget: remoteAddress,
     anyReplyTarget: remoteAddress,
     // 同一条带回执的唤醒；发送方在另一台机器上，第一阶段结果随应答回传，终态只记在本机

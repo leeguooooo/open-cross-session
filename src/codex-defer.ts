@@ -34,7 +34,7 @@ import { primeCodexDaemon } from "./codex-daemon.ts";
 import { isCodexThreadId } from "./codex-sessions.ts";
 import { identityCursorConsumer } from "./inbox.ts";
 import { listOcsNames } from "./names.ts";
-import { acquireLock, CHANNEL_RE, loadCursor, ocsHome, readMessages } from "./store.ts";
+import { acquireLock, CHANNEL_RE, loadCursor, ocsHome, readRoutedMessages } from "./store.ts";
 import type { WakeLang, WakeNoteInput } from "./wake.ts";
 
 export const CODEX_WAKE_WATCH_COMMAND = "_codex-wake-watch";
@@ -353,7 +353,7 @@ export function coalescedWakeInput(
   const alreadyRead = batch.filter((entry) => entry.seq <= cursor).map((entry) => entry.seq);
   if (unread.length === 0) return null;
   const latest = unread[unread.length - 1]!;
-  const message = readMessages(record.channel, { env }).find((m) => m.seq === latest.seq);
+  const message = readRoutedMessages(record.channel, { env }).find((m) => m.seq === latest.seq);
   if (message === undefined) return null; // 日志里没有这条（被手工删了）：没有可提醒的正文
   const sentAt = Date.parse(message.ts);
   return {
@@ -363,6 +363,7 @@ export function coalescedWakeInput(
       from: latest.from,
       body: message.body,
       lang: record.lang,
+      ...(message.level === undefined ? {} : { level: message.level }),
       ...(latest.replyTo !== undefined ? { replyTo: latest.replyTo } : {}),
       ...(latest.dmReplyTarget !== undefined ? { dmReplyTarget: latest.dmReplyTarget } : {}),
       ...(Number.isFinite(sentAt) ? { ago: formatAgo(now - sentAt, record.lang) } : {}),
