@@ -48,7 +48,7 @@ import { findAgyWorker } from "./agy.ts";
 import { findCursorWorker } from "./cursor.ts";
 import { grokTargetName, listGrokSessions } from "./grok.ts";
 import { agyWindowTargetName, listAgyWindows } from "./agy-session.ts";
-import { codexThreadLivePid } from "./codex-queue.ts";
+import { codexThreadLivePid, psTable } from "./codex-queue.ts";
 import { primeCodexDaemon } from "./codex-daemon.ts";
 import { hermesTargetName, listHermesSessions } from "./hermes.ts";
 import { codexDesktopIpcAvailable, discoverCodexDesktopOwners } from "./codex-ipc.ts";
@@ -172,7 +172,9 @@ export async function lanWhoEntries(env: NodeJS.ProcessEnv = process.env): Promi
   await primeCodexDaemon(env);
   const hermes = await listHermesSessions({ env });
   const grok = await listGrokSessions({ env });
-  const roster = buildRoster(env, hermes.available ? hermes.sessions : [], grok.sessions, listAgyWindows({ env }).windows);
+  const processes = psTable(env);
+  const roster = buildRoster(env, hermes.available ? hermes.sessions : [], grok.sessions,
+    listAgyWindows({ env, ancestors: () => processes }).windows, processes);
   const claimed = await desktopClaimed(
     roster.entries.flatMap((e) => (e.kind === "codex-task" && e.livePid === null ? [e.threadId] : [])),
     env,

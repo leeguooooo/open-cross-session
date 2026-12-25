@@ -600,6 +600,8 @@ export function psTable(env: NodeJS.ProcessEnv = process.env): Map<number, PsEnt
     env: lsofEnv(env), // ps 同样是系统工具，不看调用方的 PATH
   });
   const table = new Map<number, PsEntry>();
+  // 超时或被杀时可能已经吐了半张表。半张表会把活着的进程当成没有，所以按取不到算。
+  if (probe.error !== undefined || probe.signal !== null) return table;
   for (const line of (probe.stdout ?? "").split("\n")) {
     // comm 可能带空格（"Visual Studio Code"），所以只按前三列切，剩下全归 comm。
     const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);

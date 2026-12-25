@@ -23,7 +23,7 @@ import {
 } from "./claude-address.ts";
 import { listNativeSessions, type NativeClaudeSession } from "./claude-inject.ts";
 import { codexDesktopIpcAvailable } from "./codex-ipc.ts";
-import { codexHosts, codexQueueAvailable, codexThreadLivePids, psTable } from "./codex-queue.ts";
+import { codexHosts, codexQueueAvailable, codexThreadLivePids, psTable, type PsEntry } from "./codex-queue.ts";
 import { codexDaemonSnapshot } from "./codex-daemon.ts";
 import {
   codexSessionsRoot,
@@ -415,7 +415,9 @@ export interface Roster {
  * 不传就不列 Hermes。
  */
 export function buildRoster(env: NodeJS.ProcessEnv = process.env, hermes: readonly HermesSession[] = [], grok: readonly GrokSession[] = [],
-  agyWindows: readonly AgyWindow[] = []): Roster {
+  agyWindows: readonly AgyWindow[] = [],
+  /** 调用方已经取过的进程表；不传就现取一次。 */
+  processes?: ReadonlyMap<number, PsEntry>): Roster {
   const entries: RosterEntry[] = [];
   const agy = findAgyWorker(env);
   if (agy !== null) entries.push({ kind: "agy", target: "agy", pid: agy.pid, cwd: agy.cwd, status: agy.status, self: env.OCS_NAME === "agy", ocsName: "agy" });
@@ -457,7 +459,7 @@ export function buildRoster(env: NodeJS.ProcessEnv = process.env, hermes: readon
     : null;
   const root = codexSessionsRoot(env);
   const files = listCodexRolloutFiles(root);
-  const ps = psTable(env);
+  const ps = processes ?? psTable(env);
   // Check every rollout for liveness before limiting historical Desktop candidates.
   // Long-running threads can be days older than the ten newest, already-exited tasks.
   const codexLive = codexThreadLivePids(

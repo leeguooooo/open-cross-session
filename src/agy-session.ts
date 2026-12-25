@@ -325,7 +325,11 @@ export function listAgyWindows(deps: AgyWindowDeps = {}): { windows: AgyWindow[]
     windows.push({ conversationId: id, pid: p.pid, cwd: (deps.cwdOf ?? defaultCwd)(p.pid), registered, ...(acp ? { acp: true as const } : {}) });
   };
   const reasons: string[] = [];
-  if (isDir(presence)) {
+  // Only an agy process can own a window or an ACP session. Without one, the two system-wide lsof runs
+  // cannot find anything. An empty table means ps failed: then look anyway.
+  const table = deps.ancestors ? deps.ancestors() : psTable(env);
+  const possible = table.size === 0 || [...table.values()].some((entry) => isAgyExecutable(entry.comm));
+  if (possible && isDir(presence)) {
     const holders = (deps.lockHolders ?? defaultLockHolders)(presence);
     if (holders === null) reasons.push("lsof unavailable; cannot prove which agy windows are open");
     for (const [id, pids] of holders ?? []) {
@@ -335,7 +339,6 @@ export function listAgyWindows(deps: AgyWindowDeps = {}): { windows: AgyWindow[]
     }
   }
   const brains = new Set([brain]);
-  const table = deps.ancestors ? deps.ancestors() : psTable(env);
   for (const [pid, entry] of table) {
     if (!isAgyExecutable(entry.comm)) continue;
     const host = procOf(pid);
@@ -345,7 +348,7 @@ export function listAgyWindows(deps: AgyWindowDeps = {}): { windows: AgyWindow[]
   }
   const all = new Map<string, number[]>();
   for (const dir of brains) {
-    if (!isDir(dir)) continue;
+    if (!possible || !isDir(dir)) continue;
     const holders = (deps.brainHolders ?? defaultBrainHolders)(dir);
     if (holders === null) {
       if (!reasons.length) reasons.push("lsof unavailable; cannot prove which agy ACP sessions are open");

@@ -101,6 +101,17 @@ describe("agy interactive windows (#89)", () => {
     expect(wakeAgyWindow(CONV, "hi", deps)).toMatchObject({ ok: false, reason: "unavailable" });
   });
 
+  test("no agy process: no lsof; an empty process table still looks", () => {
+    let probes = 0;
+    const count = () => { probes++; return new Map<string, number[]>(); };
+    const { deps, env } = setup({ lockHolders: count, brainHolders: count, ancestors: () => new Map([[4242, { ppid: 1, comm: "/bin/zsh" }]]) });
+    mkdirSync(join(env.OCS_AGY_APP_DATA_DIR!, "brain"));
+    expect(listAgyWindows(deps)).toEqual({ windows: [] });
+    expect(probes).toBe(0);
+    listAgyWindows({ ...deps, ancestors: () => new Map() });
+    expect(probes).toBe(2);
+  });
+
   test("Windows is identify-nothing and never sends", () => {
     const { deps, runs } = setup({ platform: "win32" });
     expect(listAgyWindows(deps).windows).toEqual([]);

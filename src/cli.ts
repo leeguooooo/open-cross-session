@@ -1190,8 +1190,9 @@ async function cmdWho(parsed: Parsed): Promise<void> {
 async function cmdWhoLocal(parsed: Parsed, peers?: Awaited<ReturnType<typeof lanWhoJson>>): Promise<void> {
   const hermes = await listHermesSessions();
   const grok = await listGrokSessions();
-  const agyWindows = listAgyWindows();
-  const roster = buildRoster(process.env, hermes.available ? hermes.sessions : [], grok.sessions, agyWindows.windows);
+  const processes = psTable();
+  const agyWindows = listAgyWindows({ ancestors: () => processes });
+  const roster = buildRoster(process.env, hermes.available ? hermes.sessions : [], grok.sessions, agyWindows.windows, processes);
   const json = parsed.flags.has("json");
   if (roster.entries.length === 0 && !json) {
     console.log(M.whoEmpty);
