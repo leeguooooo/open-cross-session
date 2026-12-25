@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { setWakeQueueCommand } from "../src/wake-queue.ts";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { CLAUDE_NATIVE_SESSIONS_DIR_ENV } from "../src/claude-inject.ts";
@@ -75,12 +76,13 @@ function machine(name: string): Machine {
   return { env, identity: loadOrCreateIdentity(env), sessionsDir };
 }
 
-async function serve(m: Machine): Promise<LanServerHandle> {
+async function serve(m: Machine, log?: (line: string) => void): Promise<LanServerHandle> {
   return startLanServer({
     identity: m.identity,
     config: { name: "srv", port: 0, bind: "127.0.0.1", discover: false },
     lang: "en",
     env: m.env,
+    ...(log === undefined ? {} : { log }),
   });
 }
 
@@ -126,6 +128,12 @@ async function waitFor<T>(fn: () => T | undefined, ms = 4000): Promise<T> {
     await new Promise((r) => setTimeout(r, 20));
   }
 }
+
+/** 对端断开。本端还有没写完的数据时，Bun 有时只给 end、不给 close（#156），所以两个都认。要在写之前调用。 */
+const disconnected = (socket: Socket) => new Promise<void>((resolve) => {
+  socket.once("end", () => resolve());
+  socket.once("close", () => resolve());
+});
 
 async function pairMachines(a: Machine, b: Machine, server: LanServerHandle, label?: string) {
   const { token } = createPairOffer(label === undefined ? {} : { label }, a.env);
@@ -487,6 +495,20 @@ describe("资源上限", () => {
     }
   }, T);
 
+  test("FrameReader：只收到 end 也算断开；end 之前到的帧照样读得到（#156）", async () => {
+    const socket = new EventEmitter();
+    const reader = new FrameReader(socket as unknown as Socket, 64);
+    socket.emit("data", Buffer.from([0, 0, 0, 2, 111, 107]));
+    const next = async () => (await reader.next(1000)).toString();
+    socket.emit("end");
+    expect(await next()).toBe("ok");
+    await expect(next()).rejects.toThrow("connection closed");
+    const waiting = new EventEmitter();
+    const pending = new FrameReader(waiting as unknown as Socket, 64).next(1000);
+    waiting.emit("end");
+    await expect(pending).rejects.toThrow("connection closed");
+  }, T);
+
   test("FrameReader 按上限拒帧", async () => {
     const pair = await new Promise<{ a: Socket; b: Socket; server: Server }>((resolve) => {
       const server = createServer((b) => {
@@ -528,10 +550,12 @@ describe("安全审查回归（v0.6.0 发布前）", () => {
   test("未认证流水线灌帧：立即断开，服务不被卡住", async () => {
     const a = machine("mini");
     const b = machine("laptop");
-    const server = await serve(a);
+    const dropped: string[] = [];
+    const server = await serve(a, (line) => dropped.push(line));
+    let flood: Socket | undefined;
     try {
       await pairMachines(a, b, server);
-      const socket: Socket = connect({ host: "127.0.0.1", port: server.port });
+      const socket: Socket = flood = connect({ host: "127.0.0.1", port: server.port });
       await new Promise((r) => socket.once("connect", r));
       socket.on("error", () => {});
       // Drain the server hello so an unread readable side cannot hide its FIN.
@@ -539,12 +563,17 @@ describe("安全审查回归（v0.6.0 发布前）", () => {
       const hello = Buffer.from(JSON.stringify(clientHs().hello));
       const head = Buffer.alloc(4);
       head.writeUInt32BE(hello.length, 0);
+      const gone = disconnected(socket);
       socket.write(Buffer.concat([head, hello, Buffer.alloc(4 * 128 * 1024)])); // 12.8 万个零长帧
-      await new Promise<void>((resolve) => socket.once("close", () => resolve()));
+      await gone;
+      const reasons = dropped.filter((line) => line.includes(" dropped: "));
+      expect(reasons).toHaveLength(1);
+      expect(reasons[0]).not.toContain("timeout"); // 见到灌帧就断，不是等握手超时
       const started = Date.now();
       await remoteWho(findPeer("srv", b.env)!, b.identity, b.env);
       expect(Date.now() - started).toBeLessThan(1500);
     } finally {
+      flood?.destroy();
       await server.close();
     }
   }, T);
