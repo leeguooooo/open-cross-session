@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `ocs spawn --title <text>` names the Rex tab or tmux window; without it the tab gets the folder name instead of "Window 4ddce93e". `--rex-session <id|name>` picks the Rex session and creates a name that does not exist yet, so spawning from launchd works with several Rex sessions open. The new session is told not to rename the Rex session it shares (#148).
+- Claude Code sessions opened by `ocs spawn --via rex` come back in their conversation after a Rex restart (macOS and Linux). ocs no longer stays in the pane as the agent's parent, which Rex refuses to resume. Notices still arrive, and a Rex restart is not reported as an exit. The "exited" notice no longer has an exit code. Sessions opened by an older ocs are not covered (#149).
+- The installer, `ocs skill install` and `ocs doctor --fix` now set up only the tools found on this computer, and `ocs doctor` no longer reports the others as missing. Files an earlier ocs left for other tools do not count as installed and are not deleted. If a tool is missed, name it: `ocs skill install --for <tool>`, or `OCS_SKILL_TARGETS=codex,pi` for the installer. The choice is kept for upgrades (#152).
 - On Windows the LAN daemon no longer flashes a terminal window about once a minute. Finding a process's parent used to run Git's `ps.exe`, which opened a console window on every call (a visible Windows Terminal window when it is the default terminal). It now reads the Windows process snapshot that `ocs who` already uses, without starting a process.
 
 ## 0.9.51
