@@ -301,6 +301,19 @@ ocs dm <ocs-who给出的目标地址> "你好" --as human
 
 不管哪一种，消息都已经在频道日志里，对方跑 `ocs inbox` 能看到，不要重发。
 
+### 消息的轻重
+
+`ocs dm` 和 `ocs send` 可以给消息标轻重，不急的就不会马上打断对方：
+
+| 参数 | 意思 | 什么时候叫醒对方 |
+|---|---|---|
+| 不标 | 和以前一样 | 立刻 |
+| `--as-decision` | 要对方回答 | 立刻 |
+| `--as-result` | 结果 | 对方空闲就立刻；正忙就等它这一轮结束，最多约 2 分钟 |
+| `--as-fyi` | 仅供知晓 | 跟着它下一次叫醒一起到，最晚约 5 分钟 |
+
+等着的几条不管是谁发的，都合成一次叫醒：放得下的带全文，放不下的每条一行，附上读全文的命令。消息本身当场就存好了，`ocs inbox` 和 `ocs read` 马上看得到，等的只是提醒。负责计时的小进程要是没了，提醒会晚到：`ocs who`、`ocs inbox`、`ocs spawned` 和下一次叫醒都会把过点的补发出去。配对的电脑上如果是旧版 ocs，会忽略标记，立刻叫醒。
+
 ### 脚本调用 send/dm
 
 `ocs send … --json`、`ocs dm … --json` 在 stdout 只输出一行 JSON（人读行收进 `lines`），退出码不变：
@@ -313,7 +326,7 @@ ocs dm <ocs-who给出的目标地址> "你好" --as human
 | `wake` | 退出码 | 含义 |
 |---|---|---|
 | `accepted` | 0 | 每个唤醒都交给了载体，没报告失败。**不证明对方已读。** |
-| `deferred` | 0 | Codex 目标正在跑回合，唤醒并入积压，回合结束后发出。 |
+| `deferred` | 0 | 现在还没唤醒，稍后会：Codex 目标正在跑回合，或者消息标了 `--as-result` / `--as-fyi` 在排队（[消息的轻重](#消息的轻重)）。 |
 | `parked` | 0 | DM 目标没有活会话，消息留在频道里等对方读。 |
 | `none` | 0 | 没有要唤醒的人（非 DM 频道、没 `@`）。 |
 | `skipped` | 0 | `--no-wake`。 |
@@ -335,13 +348,15 @@ fail closed，IPC 结果未知时绝不降级。没有安全载体时，消息�
 | `ocs who` | 全机花名册，当前项目优先并标出你自己；`--verbose` 显示底层 ID/路径，`--json` 供程序读取 |
 | `ocs whoami` | 看自动识别出的发送者身份；`--json [--session <id>]` 描述宿主会话（`{host, id, name, session, addresses}`） |
 | `ocs rename <名字>` | 给当前会话起个好记的地址，短 id 照样能用。`--force` 接管别的会话占着的名字；`--clear` 删掉 |
-| `ocs dm <名字或id> <内容>` | 直发并唤醒一个 agent；唯一 Claude 工作区重启后继续使用同一频道。`--inherit <旧dm频道>` 一次性绑定 v0.3.4 前的历史；`--notify-when-idle` |
+| `ocs dm <名字或id> <内容>` | 直发并唤醒一个 agent；唯一 Claude 工作区重启后继续使用同一频道。`--inherit <旧dm频道>` 一次性绑定 v0.3.4 前的历史；`--notify-when-idle`；`--as-decision`、`--as-result`、`--as-fyi` 见[消息的轻重](#消息的轻重) |
 | `ocs inbox` | 只列能安全归属给当前身份的未读线程；`--json` 供自动化使用，`--session <claude-session-id>` 按 id 解析指定 Claude 会话（给不在 Claude 进程树里的状态栏用） |
 | `ocs send <ch> <body>` | 追加消息，`@` 触发唤醒，`--reply-to <seq>` 同时唤醒那条的作者；`--as` 只用于覆盖自动身份。`--codex` 与 `--codex-source` 接受完整 thread ID，也接受 `ocs who` 给出的唯一 `codex-<8hex>` 短地址。另支持 `--no-wake`、`--notify-when-idle`。`send`/`dm` 支持 `--json`，见[脚本调用 send/dm](#脚本调用-senddm) |
 | `ocs read <ch>` | 从游标读新消息并推进。自己发的折叠成一行（`--include-self` 完整显示；`--json` 带 `self`）；`--as` 覆盖身份。另支持 `--since`、`--peek` |
 | `ocs notify-when-idle <名字>` | 一次性：那个 Claude 会话下次空闲或退出时，你的会话收到一条 `[跨会话空闲通知]`（已空闲则立即；6 小时后过期） |
-| `ocs spawn <目录> -- <任务>` | 把一件事交给 `<目录>` 里的新 Claude Code 会话（`--host codex` 用 Codex），开在看得见的终端里：优先 Rex 面板，其次当前 tmux、Terminal/iTerm 窗口，都没有才无头（`--via` 可指定，Windows Terminal 用 `--via wt`）。`--title` 指定标签名（默认用目录名）；`--rex-session <id\|名字>` 指定开在哪个 Rex 会话里，名字还不存在就新建。最多通知两次：要人处理（启动提示、权限提示）时一次，做完或退出时一次；任务里会让它每到一个节点就 `ocs dm` 你。`--mode` 传你选的 Claude 权限模式；`--no-report` 两样都不要；`--json` |
-| `ocs peek <会话>` | 看本机会话自己的记录最后几轮（输入、回复、工具调用），以及是否在等人处理；只读。`--turns <条数>`、`--json` |
+| `ocs spawn <目录> -- <任务>` | 把一件事交给 `<目录>` 里的新 Claude Code 会话（`--host codex` 用 Codex），开在看得见的终端里：优先 Rex 面板，其次当前 tmux、Terminal/iTerm 窗口，都没有才无头（`--via` 可指定，Windows Terminal 用 `--via wt`）。`--title` 指定标签名（默认用目录名）；`--rex-session <id\|名字>` 指定开在哪个 Rex 会话里，名字还不存在就新建。它每干完一轮、自己又没跟你说过时通知你（做完、等用户、卡住或不清楚），每停在一个提示上也通知；任务里会让它每到一个节点就 `ocs dm` 你。`--mode` 传你选的 Claude 权限模式；`--no-report` 两样都不要；`--json` |
+| `ocs peek <会话>` | 看本机会话自己的记录最后几轮（输入、回复、工具调用），以及是否在等人处理；只读。`--turns <条数>`、`--json`。`--last-human`：最近一条在那个会话里亲手输入的内容和时间，只供查看，不是授权 |
+| `ocs spawned` | 你用 `ocs spawn` 开的会话：状态、空闲多久、各自在等什么。`--all`、`--json` |
+| `ocs unwatch <会话>` | 不再通知那个会话的情况 |
 | `ocs sessions` | 列活着的 Claude Code 会话 |
 | `ocs codex-sessions` | 列本机 Codex rollout 历史（`--limit <n>`）；不同于 `ocs who`，不代表 task 正在打开或可唤醒 |
 | `ocs watch <ch>` | 跟踪频道（`--interval-ms <n>`） |

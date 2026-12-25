@@ -1,5 +1,8 @@
-import { listOpenCodeSessions, wakeOpenCodeSession } from "./opencode.ts";
-import { startDeliveryObservation, type TrafficOutcome } from "./traffic.ts";
+import { listOpenCodeSessions, opencodeTargetName, wakeOpenCodeSession } from "./opencode.ts";
+import { startDeliveryObservation, writeTraffic, type TrafficOutcome } from "./traffic.ts";
+import { alsoMessages, enqueueWake, SESSION_ENV_KEYS, settleWakes, takeWakes, wakeTargetState, type TakenWakes } from "./wake-queue.ts";
+import { formatDuration } from "./idle.ts";
+import type { MessageLevel } from "./store.ts";
 // 投递阶梯（消息此前已落盘，这里只负责唤醒）。
 //
 // 本来内联在 cli.ts 里、直接 console.log + 改退出码；局域网守护进程收到远端 DM 后要走
@@ -7,7 +10,7 @@ import { startDeliveryObservation, type TrafficOutcome } from "./traffic.ts";
 // sink：CLI 的 sink 打印并设退出码，守护进程的 sink 收集行、算出总体结果回传。
 // 分支和措辞与原来逐字一致——两个入口共用一份，免得一边修了另一边漂。
 
-import { resolveSessionSocketByPid, type InjectResult, type NativeClaudeSession } from "./claude-inject.ts";
+import { listNativeSessions, resolveSessionSocketByPid, type InjectResult, type NativeClaudeSession } from "./claude-inject.ts";
 import { wakeAgy } from "./agy.ts";
 import { wakeCursor } from "./cursor.ts";
 import { cursorMessages } from "./i18n-cursor.ts";
@@ -39,8 +42,11 @@ export type StoredDeliveryFailure = "failed" | "unknown";
 
 export interface DeliverySink {
   log(line: string): void;
-  /** 已落盘但唤醒失败 / 结果未知。调用方据此设退出码或回传 outcome。 */
-  fail(outcome: StoredDeliveryFailure): void;
+  /**
+   * 已落盘但唤醒失败 / 结果未知。调用方据此设退出码或回传 outcome。
+   * `final`：对方的收件箱已经接手（被扣、被拒、超时），不是「没发出去」，再发一次可能重复。
+   */
+  fail(outcome: StoredDeliveryFailure, final?: boolean): void;
   /**
    * 已落盘、没失败、但也没唤醒：目标不在线只停靠（parked），或 Codex 回合中并入积压（deferred）。
    * 退出码不变（0）；只给 `send/dm --json` 区分用，别的 sink 可以不实现。
@@ -56,7 +62,7 @@ export async function trackDelivery<T>(channel: string, seq: number, sink: Deliv
   let outcome: TrafficOutcome = "accepted";
   const observed: DeliverySink = {
     log: (line) => sink.log(line),
-    fail: (state) => { if (state === "unknown" || outcome !== "unknown") outcome = state; sink.fail(state); },
+    fail: (state, final) => { if (state === "unknown" || outcome !== "unknown") outcome = state; sink.fail(state, final); },
     pending: (state) => { if (outcome !== "failed" && outcome !== "unknown") outcome = state; sink.pending?.(state); },
     skipped: () => { outcome = "none"; sink.skipped?.(); },
   };
@@ -85,7 +91,7 @@ export function bufferedSink(): DeliverySink & { flush(into: DeliverySink): void
   const events: Array<(into: DeliverySink) => void> = [];
   return {
     log: (line) => events.push((into) => into.log(line)),
-    fail: (outcome) => events.push((into) => into.fail(outcome)),
+    fail: (outcome, final) => events.push((into) => into.fail(outcome, final)),
     skipped: () => events.push((into) => into.skipped?.()),
     pending: (state) => events.push((into) => into.pending?.(state)),
     flush: (into) => { for (const event of events) event(into); },
@@ -96,6 +102,130 @@ export function bufferedSink(): DeliverySink & { flush(into: DeliverySink): void
 // send、dm、ocs 自己的通知、局域网守护进程都经这里：入口只负责把地址解析成目标，
 // 投递、措辞、退出码、「结果未知不重投」只写在这一处。Codex 见下方 deliverToCodexTask。
 
+/** 一条消息投给一个会话之后回调（cli 用来记「worker 这轮已经报过」）；outcome 为 ok 才算到了。 */
+export type DeliveredHook = (target: NoticeSender, input: { channel: string; seq: number; level?: MessageLevel }, ok: boolean) => void;
+let deliveredHook: DeliveredHook | null = null;
+export function setDeliveredHook(hook: DeliveredHook | null): void { deliveredHook = hook; }
+
+type QueueableInput = Pick<WakeInput, "channel" | "seq" | "from" | "replyTo" | "dmReplyTarget" | "lang" | "level" | "also" | "rawNote">;
+
+/**
+ * 各宿主投递的统一入口（#154，docs/wake-protocol.md §8）：「仅供知晓」和对方正忙时的「结果」先进待叫醒清单；
+ * 其余立刻发，并把清单里等着的一起带走。ocs 自己的通知（rawNote）不掺和。
+ */
+async function queued<I extends QueueableInput>(target: NoticeSender, label: string, input: I, M: Catalog, sink: DeliverySink, env: NodeJS.ProcessEnv,
+  send: (input: I, sink: DeliverySink) => Promise<boolean>): Promise<boolean> {
+  if (input.rawNote !== undefined) return send(input, sink);
+  if (input.level === "fyi" || input.level === "result") {
+    const state = await wakeTargetState(target, env);
+    if (state === "busy" || (state === "idle" && input.level === "fyi")) {
+      const wait = enqueueWake(target, {
+        channel: input.channel, seq: input.seq, from: input.from, level: input.level, lang: input.lang ?? "en",
+        ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
+        ...(input.dmReplyTarget === undefined ? {} : { dmReplyTarget: input.dmReplyTarget }),
+      }, env);
+      if (wait !== null) {
+        sink.log(M.wakeQueued(label, input.level, formatDuration(wait)));
+        sink.pending?.("deferred");
+        deliveredHook?.(target, input, true);
+        return true;
+      }
+    }
+  }
+  const taken = takeWakes(target, env);
+  const { sink: watched, outcome } = outcomeSink(sink);
+  let reached = false;
+  let result: "sent" | "failed" | "unknown" = "unknown";
+  try {
+    reached = await send(taken === null ? input : { ...input, also: alsoMessages(taken.items, env) }, watched);
+    result = !reached ? "failed" : outcome();
+  } finally {
+    if (taken !== null) settleWakes(taken, result, env);
+  }
+  deliveredHook?.(target, input, reached && result === "sent" && !watched.refused());
+  return reached;
+}
+
+/** 旁听一次投递的结果：sent = 交出去了；failed = 确定没发出去（或只并进了 Codex 自己的积压），可以再发。 */
+function outcomeSink(sink: DeliverySink): { sink: DeliverySink & { refused(): boolean }; outcome: () => "sent" | "failed" | "unknown" } {
+  let state: "sent" | "failed" | "unknown" = "sent";
+  let refused = false;
+  return {
+    sink: {
+      log: (line) => sink.log(line),
+      fail: (outcome, final) => {
+        refused = true;
+        if (outcome === "unknown") state = "unknown";
+        else if (final !== true && state !== "unknown") state = "failed";
+        sink.fail(outcome, final);
+      },
+      pending: (value) => { if (state === "sent") state = "failed"; sink.pending?.(value); },
+      skipped: () => { refused = true; if (state === "sent") state = "failed"; sink.skipped?.(); },
+      refused: () => refused,
+    },
+    outcome: () => state,
+  };
+}
+
+/** 清单到点：取走的一批合成一条，最要紧的那条当主消息。 */
+export async function deliverQueuedWakes(taken: TakenWakes, M: Catalog, env: NodeJS.ProcessEnv = process.env): Promise<"sent" | "failed" | "unknown"> {
+  const messages = alsoMessages(taken.items, env);
+  const lead = messages.find((m) => m.maybe !== true);
+  if (lead === undefined) return "sent"; // 日志里都没有了：没有可提醒的
+  const { maybe: _, ...main } = lead;
+  const input = { ...main, lang: taken.items[0]!.lang, also: messages.filter((m) => m !== lead) };
+  const lines = collectingSink();
+  const { sink, outcome } = outcomeSink(lines);
+  const target = taken.target;
+  const event = { v: 1 as const, kind: "coalesced" as const, channel: input.channel, seq: input.seq, at: new Date().toISOString(), outcome: "unknown" as const, items: messages.length };
+  const id = writeTraffic(event, env);
+  const result = await trackDelivery(input.channel, input.seq, sink, async (observed) =>
+    (await sendTo(target, input, M, observed, env)) ? outcome() : "failed" as const, env);
+  writeTraffic({ ...event, outcome: result === "sent" ? "accepted" : result }, env, id);
+  return result;
+}
+
+async function sendTo(target: NoticeSender, input: Omit<WakeNoteInput, "receiver">, M: Catalog, sink: DeliverySink, env: NodeJS.ProcessEnv): Promise<boolean> {
+  switch (target.kind) {
+    case "claude": {
+      const session = listNativeSessions(env).find((s) => s.sessionId === target.sessionId);
+      if (session === undefined) return false;
+      await sendToClaude(session, { ...input, env }, M, sink, { receipts: { sender: null, followUp: false } });
+      return true;
+    }
+    // 忙的时候只试着插进当前回合：并进 Codex 的积压会丢掉一起到的那几条，插不进就放回清单等它空闲。
+    case "codex": return deliverToCodexTaskImpl(target.threadId, input, M, sink, undefined, env, { steerOnly: true });
+    case "pi": {
+      const session = listPiSessions(env).find((s) => s.session_id.toLowerCase() === target.sessionId.toLowerCase());
+      if (session === undefined) return false;
+      await sendToPi(session, { receiver: session.target, label: session.target }, input, M, sink);
+      return true;
+    }
+    case "opencode": {
+      const session = listOpenCodeSessions(env).find((s) => s.session_id === target.sessionId);
+      if (session === undefined) return false;
+      const name = opencodeTargetName(target.sessionId);
+      await sendToOpenCode(session, { receiver: name, label: name }, input, M, sink);
+      return true;
+    }
+    case "hermes": {
+      const name = hermesTargetName(target.sessionKey);
+      await sendToHermes(target.sessionKey, { receiver: name, label: name }, input, M, sink, env);
+      return true;
+    }
+    case "grok": {
+      const name = grokTargetName(target.sessionId);
+      await sendToGrok(target.sessionId, { receiver: name, label: name }, input, M, sink, env);
+      return true;
+    }
+    case "antigravity": {
+      const name = agyWindowTargetName(target.conversationId);
+      reportAgyWindowWake(name, wakeAgyWindow(target.conversationId, wakeNote({ ...input, receiver: name, implicitReceiver: true }), { env }), M, sink);
+      return true;
+    }
+  }
+}
+
 export interface ClaudeDeliveryOptions {
   /** 带回执的唤醒（docs/wake-protocol.md §6）；不传 = 无回执路径（ocs 自己的通知必须如此）。 */
   receipts?: { sender: NoticeSender | null; followUp: boolean };
@@ -105,6 +235,16 @@ export interface ClaudeDeliveryOptions {
 
 /** Claude：channel（`ocs claude` 启动的）> 回执 helper > 收件箱 socket，见 wake.ts / wake-receipt.ts。 */
 export async function deliverToClaude(
+  session: NativeClaudeSession,
+  input: WakeInput,
+  M: Catalog,
+  sink: DeliverySink,
+  options: ClaudeDeliveryOptions = {},
+): Promise<void> {
+  await queued({ kind: "claude", pid: session.pid, sessionId: session.sessionId, name: session.name ?? `pid-${session.pid}` }, options.label ?? `${session.name ?? "?"}(pid ${session.pid})`, input, M, sink, input.env ?? process.env, async (next, watched) => { await sendToClaude(session, next, M, watched, options); return true; });
+}
+
+async function sendToClaude(
   session: NativeClaudeSession,
   input: WakeInput,
   M: Catalog,
@@ -123,6 +263,16 @@ export async function deliverToClaude(
 
 /** Pi：官方扩展 + 私有 socket，忙时排在本轮之后（follow-up）。 */
 export async function deliverToPi(
+  session: PiSessionRegistration,
+  names: { receiver: string; label: string },
+  wakeInput: Omit<WakeNoteInput, "receiver">,
+  M: Catalog,
+  sink: DeliverySink,
+): Promise<void> {
+  await queued({ kind: "pi", sessionId: session.session_id }, names.label, wakeInput, M, sink, process.env, async (next, watched) => { await sendToPi(session, names, next, M, watched); return true; });
+}
+
+async function sendToPi(
   session: PiSessionRegistration,
   names: { receiver: string; label: string },
   wakeInput: Omit<WakeNoteInput, "receiver">,
@@ -149,12 +299,33 @@ export async function deliverToHermes(
   sink: DeliverySink,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
+  await queued({ kind: "hermes", sessionKey }, names.label, wakeInput, M, sink, env, async (next, watched) => { await sendToHermes(sessionKey, names, next, M, watched, env); return true; });
+}
+
+async function sendToHermes(
+  sessionKey: string,
+  names: { receiver: string; label: string },
+  wakeInput: Omit<WakeNoteInput, "receiver">,
+  M: Catalog,
+  sink: DeliverySink,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
   const note = wakeNote({ ...wakeInput, receiver: names.receiver, implicitReceiver: true });
   reportHermesWake(names.label, await wakeHermesSession(sessionKey, note, { env }), M, sink);
 }
 
 /** OpenCode 2.2.1+：本地插件，原生持久队列 `delivery: "queue"`。 */
 export async function deliverToOpenCode(
+  session: Parameters<typeof wakeOpenCodeSession>[0],
+  names: { receiver: string; label: string },
+  wakeInput: Omit<WakeNoteInput, "receiver">,
+  M: Catalog,
+  sink: DeliverySink,
+): Promise<void> {
+  await queued({ kind: "opencode", sessionId: session.session_id }, names.label, wakeInput, M, sink, process.env, async (next, watched) => { await sendToOpenCode(session, names, next, M, watched); return true; });
+}
+
+async function sendToOpenCode(
   session: Parameters<typeof wakeOpenCodeSession>[0],
   names: { receiver: string; label: string },
   wakeInput: Omit<WakeNoteInput, "receiver">,
@@ -168,6 +339,17 @@ export async function deliverToOpenCode(
 
 /** Grok Build：已有 shared leader 的原生 IPC，sendNow:false 排队。 */
 export async function deliverToGrok(
+  sessionId: string,
+  names: { receiver: string; label: string },
+  wakeInput: Omit<WakeNoteInput, "receiver">,
+  M: Catalog,
+  sink: DeliverySink,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
+  await queued({ kind: "grok", sessionId }, names.label, wakeInput, M, sink, env, async (next, watched) => { await sendToGrok(sessionId, names, next, M, watched, env); return true; });
+}
+
+async function sendToGrok(
   sessionId: string,
   names: { receiver: string; label: string },
   wakeInput: Omit<WakeNoteInput, "receiver">,
@@ -223,7 +405,14 @@ function tryCodexCmuxFallback(
 export async function deliverToCodexTask(...args: Parameters<typeof deliverToCodexTaskImpl>) {
   const [target, input, catalog, sink, source, env = process.env, options] = args;
   return trackDelivery(input.channel, input.seq, sink,
-    (observed) => deliverToCodexTaskImpl(target, input, catalog, observed, source, env, options), env);
+    (observed) => codexQueued(target, input, catalog, observed, source, env, options), env);
+}
+
+function codexQueued(...[target, input, M, sink, source, env = process.env, options]: Parameters<typeof deliverToCodexTaskImpl>): Promise<boolean> {
+  const send = (next: typeof input, watched: DeliverySink) => deliverToCodexTaskImpl(target, next, M, watched, source, env, options);
+  // 给自己的不排队：下面会当成自我唤醒跳过。
+  if (env[CODEX_THREAD_ID_ENV]?.toLowerCase() === target.toLowerCase()) return send(input, sink);
+  return queued({ kind: "codex", threadId: target }, codexShortId(target), input, M, sink, env, send);
 }
 
 async function deliverToCodexTaskImpl(
@@ -233,7 +422,7 @@ async function deliverToCodexTaskImpl(
   sink: DeliverySink,
   sourceThreadId?: string,
   env: NodeJS.ProcessEnv = process.env,
-  options: { defer?: boolean; parkOffline?: boolean } = {},
+  options: { defer?: boolean; parkOffline?: boolean; /** 忙时只试插入当前回合，插不进就报没发出去。 */ steerOnly?: boolean } = {},
 ): Promise<boolean> {
   // 自我唤醒防回环：Claude（findSelfClaudePid）和 Pi（piWakeSelfSkipped）两条路都有，
   // codex 一直缺——以前 Desktop IPC 前置条件多不易触发，`codex queue` 又快又稳之后
@@ -287,6 +476,7 @@ async function deliverToCodexTaskImpl(
       }
       sink.log(M.codexSteerSkipped(targetThreadId, steered.reason, steered.detail ?? ""));
     }
+    if (options.steerOnly === true && (activeTurn !== null || backlog)) return false;
     const deferred = deferCodexWakeIfBusy({
       threadId: targetThreadId,
       wakeInput,
@@ -444,29 +634,11 @@ export function reportTrackedWake(
   }
   if (wake.status === "held") sink.log(M.wakeHeld(label, options.followUp));
   else sink.log(M.wakeNotDelivered(label, wake.status, wake.reason ?? ""));
-  sink.fail("failed");
+  sink.fail("failed", true);
 }
 
 /** 会话环境变量：通知发给「派出 helper 的那个会话」自己，不能让自我唤醒防回环把它吞掉。 */
-const SELF_ENV_KEYS = [
-  "GROK_SESSION_ID",
-  "ANTIGRAVITY_AGENT",
-  "ANTIGRAVITY_CONVERSATION_ID",
-  "ANTIGRAVITY_TRAJECTORY_ID",
-  "ANTIGRAVITY_SOURCE_METADATA",
-  "ANTIGRAVITY_LS_ADDRESS",
-  "ANTIGRAVITY_CSRF_TOKEN",
-  "CLAUDE_CODE_SESSION_ID",
-  "CLAUDE_CODE_MESSAGING_SOCKET",
-  "CODEX_THREAD_ID",
-  "OCS_NAME",
-  "OCS_PI_SESSION_ID",
-  "PI_SESSION_ID",
-  "OCS_OPENCODE_SESSION_ID",
-  "OPENCODE_SESSION_ID",
-  "HERMES_SESSION_ID",
-  "HERMES_SESSION_SOURCE",
-];
+const SELF_ENV_KEYS = SESSION_ENV_KEYS;
 
 function reportAgyWindowWake(label: string, result: AgyWindowWakeResult, M: Catalog, sink: DeliverySink): void {
   if (result.ok) sink.log(M.agyWindowWakeAccepted(label));
@@ -681,7 +853,7 @@ async function deliverDmImpl(
     return resolved.claude;
   }
   if (resolved.kind === "codex-task" && resolved.threadId !== undefined) {
-    await deliverToCodexTaskImpl(resolved.threadId, { ...input.wakeInput, ...anyReply }, M, sink, undefined, env, { parkOffline: true });
+    await codexQueued(resolved.threadId, { ...input.wakeInput, ...anyReply }, M, sink, undefined, env, { parkOffline: true });
     return null;
   }
   if (resolved.kind === "pi" && resolved.piSessionId !== undefined) {
@@ -716,8 +888,8 @@ async function deliverDmImpl(
       sink.skipped?.();
       return null;
     }
-    reportAgyWindowWake(resolved.name, wakeAgyWindow(resolved.agyConversationId,
-      wakeNote({ ...input.wakeInput, ...anyReply, receiver: resolved.name, implicitReceiver: true }), { env }), M, sink);
+    const target: NoticeSender = { kind: "antigravity", conversationId: resolved.agyConversationId };
+    await queued(target, resolved.name, { ...input.wakeInput, ...anyReply }, M, sink, env, (next, watched) => sendTo(target, next, M, watched, env));
     return null;
   }
   if (resolved.kind === "cmux" && resolved.cmuxRef !== undefined) {

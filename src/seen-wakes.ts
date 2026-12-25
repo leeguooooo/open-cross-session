@@ -58,6 +58,20 @@ export function parseSeenWake(
   return Number.isSafeInteger(seq) && seq > 0 ? { channel: match[1]!, seq } : null;
 }
 
+/** 一起到的消息各有自己的首行（协议 §8）；正文里的同形行在发送时已被中和，不会混进来。 */
+export function parseSeenWakes(text: string, options: { allowWrapper: boolean }): Array<{ channel: string; seq: number }> {
+  let note = text;
+  if (options.allowWrapper) {
+    const wrapper = WRAPPER_RE.exec(note);
+    if (wrapper !== null) note = note.slice(wrapper[0].length);
+  }
+  if (!HEADER_EN.test(note) && !HEADER_ZH.test(note)) return [];
+  return note.split(/^(?=\[ocs (?:wake|唤醒)\] )/m).flatMap((section) => {
+    const hit = parseSeenWake(section, { allowWrapper: false });
+    return hit === null ? [] : [hit];
+  });
+}
+
 function trustedFile(path: string): boolean {
   try {
     const stat = lstatSync(path);
@@ -153,8 +167,7 @@ export function seenWakesInLines(source: SeenSource["kind"], lines: readonly str
     if (typeof record !== "object" || record === null) continue;
     const { texts, wrapper } = conversationTexts(source, record as Record<string, unknown>);
     for (const text of texts) {
-      const hit = parseSeenWake(text, { allowWrapper: wrapper });
-      if (hit !== null) seen.add(seenKey(hit.channel, hit.seq));
+      for (const hit of parseSeenWakes(text, { allowWrapper: wrapper })) seen.add(seenKey(hit.channel, hit.seq));
     }
   }
   return seen;

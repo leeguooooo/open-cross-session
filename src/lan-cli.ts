@@ -41,7 +41,7 @@ import {
   LanStateError,
   type LanPeer,
 } from "./lan-store.ts";
-import { appendMessage, NAME_RE } from "./store.ts";
+import { appendMessage, NAME_RE, type MessageLevel } from "./store.ts";
 import { parseProjectAddress, sameProject } from "./project-address.ts";
 
 export interface LanCliContext {
@@ -829,7 +829,7 @@ export async function verifyLanProject(
   return lanProjectVerdict(entries, parsed.address, expected, peer.label);
 }
 
-export async function lanDm(ctx: LanCliContext, target: string, body: string, sender: LanDmSender, expectedProject: string | null = null): Promise<void> {
+export async function lanDm(ctx: LanCliContext, target: string, body: string, sender: LanDmSender, expectedProject: string | null = null, level?: MessageLevel): Promise<void> {
   const L = lanMessages(ctx.lang);
   const parsed = splitRemoteAddress(target);
   if (parsed === null) ctx.fail(L.dmAddressInvalid(target));
@@ -846,6 +846,7 @@ export async function lanDm(ctx: LanCliContext, target: string, body: string, se
       lang: ctx.lang,
       noWake: ctx.flags.has("no-wake"),
       ...(expectedProject === null ? {} : { project: expectedProject }),
+      ...(level === undefined ? {} : { level }),
     });
   } catch (error) {
     ctx.fail(isRejected(error) ? rejectedMessage(ctx.lang, peer) : describeClientError(ctx, peer.label, error));
@@ -876,6 +877,7 @@ export async function lanDm(ctx: LanCliContext, target: string, body: string, se
       from: sender.logFrom,
       ...(sender.identity === null || !NAME_RE.test(reply.to_key) ? {} : { from_identity: sender.identity, to_identity: toIdentity }),
       body,
+      ...(level === undefined ? {} : { level }),
     });
     console.log(L.dmLocalCopy(channel, copy.seq));
   } catch (error) {

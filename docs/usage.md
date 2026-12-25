@@ -337,6 +337,19 @@ Claude targets report back through Claude Code's own delivery receipts (macOS an
 
 In every case the message is already in the channel log and shows up in the peer's `ocs inbox`, so do not resend.
 
+### Urgency
+
+Mark a message on `ocs dm` or `ocs send` so it wakes the receiver only when it should:
+
+| Flag | Meaning | When the receiver is woken |
+|---|---|---|
+| none | as before | at once |
+| `--as-decision` | you need an answer | at once |
+| `--as-result` | a result | at once if idle; if busy, when its turn ends, at most about 2 minutes later |
+| `--as-fyi` | good to know | with its next wake, at the latest in about 5 minutes |
+
+Messages that wait, from any sender, arrive together in one wake: the full text of as many as fit, then one line with the read command for each of the rest. The message itself is stored at once, so `ocs inbox` and `ocs read` show it right away; only the reminder waits. If the small background process that keeps the time dies, the reminder can be late: `ocs who`, `ocs inbox`, `ocs spawned` and the next wake send what is overdue. An older ocs on a paired computer ignores the mark and wakes at once.
+
 ### Scripting send/dm
 
 `ocs send … --json` and `ocs dm … --json` print exactly one JSON line on stdout (the human-readable lines move into `lines`); exit codes are unchanged:
@@ -349,7 +362,7 @@ In every case the message is already in the channel log and shows up in the peer
 | `wake` | exit | Meaning |
 |---|---|---|
 | `accepted` | 0 | Every wake was handed to a carrier without a reported failure. **Not proof it was read.** |
-| `deferred` | 0 | A Codex target is mid-turn; the wake joins its backlog and goes out when the turn ends. |
+| `deferred` | 0 | Not woken yet, but it will be: a Codex target is mid-turn, or the message is marked `--as-result` / `--as-fyi` and waits its turn ([Urgency](#urgency)). |
 | `parked` | 0 | The DM target has no live session; the message waits in the channel. |
 | `none` | 0 | Nobody to wake (a non-DM channel with no `@`). |
 | `skipped` | 0 | `--no-wake`. |
@@ -374,13 +387,15 @@ message stays in the append-only log for recovery with `ocs inbox`.
 | `ocs who` | Roster of every reachable agent, with same-project peers first and yourself marked; `--verbose` shows raw IDs/paths, `--json` is machine-readable |
 | `ocs whoami` | Print the auto-detected sender identity; `--json [--session <id>]` describes the host session (`{host, id, name, session, addresses}`) |
 | `ocs rename <name>` | Give this session a memorable address; its short id keeps working. `--force` takes over a name held by another session; `--clear` removes it |
-| `ocs dm <name-or-id> <text>` | Message + wake one agent; unique Claude workspaces keep one channel across restarts. `--inherit <old-dm-channel>` binds pre-v0.3.4 history once; `--notify-when-idle` |
+| `ocs dm <name-or-id> <text>` | Message + wake one agent; unique Claude workspaces keep one channel across restarts. `--inherit <old-dm-channel>` binds pre-v0.3.4 history once; `--notify-when-idle`; `--as-decision`, `--as-result`, `--as-fyi`: see [Urgency](#urgency) |
 | `ocs inbox` | List unread threads that can be safely attributed to the current identity; `--json` for automation, `--session <claude-session-id>` to resolve one Claude session by id (for status bars outside Claude's process tree) |
 | `ocs send <ch> <body>` | Append to a channel; `@` mentions wake, `--reply-to <seq>` also wakes that seq's author. `--as` is only an override. `--codex` and `--codex-source` accept a full thread ID or the unambiguous `codex-<8hex>` printed by `ocs who`. Also supports `--no-wake` and `--notify-when-idle`. `send`/`dm` take `--json`: see [Scripting send/dm](#scripting-senddm) |
 | `ocs read <ch>` | Read new messages since your cursor, then advance it. Your own messages fold to one line (`--include-self` shows them; `--json` adds `self`). `--as` overrides identity; also supports `--since`, `--peek` |
 | `ocs notify-when-idle <name>` | One-shot: a `[Cross-session idle notice]` lands in your session when that Claude session next goes idle or exits (immediately if already idle; expires after 6h) |
-| `ocs spawn <dir> -- <task>` | Hand a task to a new Claude Code (`--host codex`: Codex) session in `<dir>`, opened in a visible terminal: a Rex pane first, then the current tmux, a Terminal/iTerm window, else headless (`--via` picks; `--via wt` for Windows Terminal). `--title` names the tab (default: the folder name); `--rex-session <id\|name>` picks the Rex session and creates a missing name. At most two notices: one if it needs a person (startup or permission prompt), one when it finishes or exits; the task asks it to `ocs dm` you at milestones. `--mode` passes a Claude permission mode you chose; `--no-report` skips both; `--json` |
-| `ocs peek <session>` | The last turns of a local session's own record (inputs, replies, tool calls) and whether it waits for a person; read-only. `--turns <n>`, `--json` |
+| `ocs spawn <dir> -- <task>` | Hand a task to a new Claude Code (`--host codex`: Codex) session in `<dir>`, opened in a visible terminal: a Rex pane first, then the current tmux, a Terminal/iTerm window, else headless (`--via` picks; `--via wt` for Windows Terminal). `--title` names the tab (default: the folder name); `--rex-session <id\|name>` picks the Rex session and creates a missing name. You get a notice each time it finishes a round without having told you itself (done, waiting for the user, blocked or unclear) and each time it stops at a prompt; the task asks it to `ocs dm` you at milestones. `--mode` passes a Claude permission mode you chose; `--no-report` skips both; `--json` |
+| `ocs peek <session>` | The last turns of a local session's own record (inputs, replies, tool calls) and whether it waits for a person; read-only. `--turns <n>`, `--json`. `--last-human`: the last input typed in that session and when, for checking only, not an approval |
+| `ocs spawned` | The sessions you opened with `ocs spawn`: state, idle time, what each waits for. `--all`, `--json` |
+| `ocs unwatch <session>` | No more notices about that spawned session |
 | `ocs sessions` | List live Claude Code sessions |
 | `ocs codex-sessions` | List local Codex rollout history (`--limit <n>`); unlike `ocs who`, this does not imply the task is open or wakeable |
 | `ocs watch <ch>` | Tail a channel (`--interval-ms <n>`) |

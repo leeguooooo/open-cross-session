@@ -279,6 +279,7 @@ $OCS_HOME/lan/            0700
 ## 已知限制 / 后续
 
 - 远端 DM 不支持 `--notify-when-idle` / `--inherit`；`ocs send` 的 `@x@peer` 点名不跨机。
+- `--as-decision` / `--as-result` / `--as-fyi` 可以跨机用，由收件那台电脑排队合并；对端是旧版时忽略标记、立刻唤醒。
 - 只有 IPv4 发现；TCP 可以 `--bind` 到 IPv6 地址但未专门测试。
 - 授权是整机粒度，没有「只许对端找某几个会话」的细粒度 ACL。
 

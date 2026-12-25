@@ -18,7 +18,7 @@ import {
 } from "./lan-store.ts";
 import { connectSecure, parseHostPort, type ClientConnection, type ServerExpectation } from "./lan-wire.ts";
 import type { LanWhoEntry } from "./lan-daemon.ts";
-import { NAME_RE } from "./store.ts";
+import { NAME_RE, type MessageLevel } from "./store.ts";
 
 /** 一次请求最长等多久应答。远端要走完整唤醒阶梯（Codex Desktop 探测可能几秒）。 */
 export const LAN_REQUEST_TIMEOUT_MS = 45_000;
@@ -250,7 +250,7 @@ export type RemoteDmResult =
 export async function sendRemoteDm(
   peer: LanPeer,
   identity: LanIdentity,
-  payload: { from: string; from_key: string; to: string; body: string; lang: "en" | "zh"; noWake?: boolean; project?: string },
+  payload: { from: string; from_key: string; to: string; body: string; lang: "en" | "zh"; noWake?: boolean; project?: string; /** Old receivers ignore it and wake at once. */ level?: MessageLevel },
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<RemoteDmResult> {
   const conn = await connectPeer(peer, identity, env);

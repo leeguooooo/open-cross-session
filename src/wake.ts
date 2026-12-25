@@ -35,6 +35,7 @@ import {
 import { windowsProcessTable } from "./codex-holders-win.ts";
 import { codexSessionsRoot, isCodexThreadId, listCodexSessions } from "./codex-sessions.ts";
 import { messages } from "./i18n.ts";
+import type { MessageLevel } from "./store.ts";
 import { hermesSessionKeyFromTarget } from "./hermes.ts";
 import { piSessionIdFromTarget } from "./pi-sessions.ts";
 
@@ -68,11 +69,68 @@ export interface WakeNoteInput {
   /** 合并唤醒（协议 §1.1）：这条之前还有几条未读；只在骨架里，降级阶梯永不砍。 */
   earlier?: { count: number; firstSeq: number };
   lang?: WakeLang;
+  /** 发送方标的轻重（#154）：写进首行。 */
+  level?: MessageLevel;
+  /** 跟着这次叫醒一起到的别的消息（#154，协议 §8），已按要紧程度排好。 */
+  also?: readonly AlsoMessage[];
   /**
    * 已经成形的通知正文（投递回执通知，协议 §6）：给了就原样返回，不套唤醒骨架。
    * 只给 ocs 自己生成的通知用——它不是对方的消息，没有可回复的 seq。
    */
   rawNote?: string;
+}
+
+export interface AlsoMessage {
+  channel: string;
+  seq: number;
+  from: string;
+  body: string;
+  replyTo?: number;
+  dmReplyTarget?: string;
+  level?: MessageLevel;
+  /** 上一次叫醒结果不明：可能已经看过，只提一句。 */
+  maybe?: boolean;
+}
+
+/**
+ * 把一起到的消息接在主消息后面：放得下的写全文，每条用自己的唤醒首行开头（已读证据按它认，正文里的
+ * 同形行早被中和过）；放不下的缩成一行加读全文的命令；连一行都放不下的只报条数。总长不超过 maxBytes。
+ */
+export function alsoBlock(items: readonly AlsoMessage[], maxBytes: number, input: Pick<WakeNoteInput, "receiver" | "implicitReceiver" | "lang">): string {
+  if (items.length === 0) return "";
+  const M = messages(input.lang ?? "en");
+  const size = (text: string) => Buffer.byteLength(text, "utf8");
+  const implicit = input.implicitReceiver === true;
+  const parts = items.map((item) => {
+    const read = `${wakeReadCommand(item.channel, input.receiver, implicit)} --since ${item.seq - 1}`;
+    const reply = item.dmReplyTarget !== undefined ? wakeDmReplyCommand(item.dmReplyTarget) : wakeReplyCommand(item.channel, input.receiver, item.seq, implicit);
+    const head = truncateUtf8(neutralizeWakeBody(item.body).replace(/\s+/g, " ").trim(), 90);
+    return {
+      full: item.maybe === true ? null : `\n\n${M.wakeNoteHeader({ sender: item.from, channel: item.channel, seq: item.seq, replyTo: item.replyTo, level: item.level })}\n${neutralizeWakeBody(item.body)}\n${M.wakeNoteReply(reply)}`,
+      short: `\n- ${M.wakeAlsoLine(item.from, head, read, item.level, item.maybe === true)}`,
+    };
+  });
+  const title = `\n\n${M.wakeAlsoHeader(items.length)}`;
+  let left = maxBytes - size(title) - size(`\n\n${M.wakeAlsoMore(items.length)}`);
+  if (left < 0) return "";
+  let shortLeft = parts.reduce((sum, part) => sum + size(part.short), 0);
+  let full = "";
+  let short = "";
+  let dropped = 0;
+  for (const part of parts) {
+    const own = size(part.short);
+    shortLeft -= own;
+    // 后面每条至少还要留得下一行，才舍得给这一条写全文。
+    if (part.full !== null && size(part.full) + shortLeft <= left) {
+      full += part.full;
+      left -= size(part.full);
+    } else if (own <= left) {
+      short += part.short;
+      left -= own;
+    } else dropped++;
+  }
+  const rest = short + (dropped === 0 ? "" : `\n${M.wakeAlsoMore(dropped)}`);
+  return title + full + (full !== "" && rest !== "" ? "\n" : "") + rest;
 }
 
 /** 在 UTF-8 字节边界截断：不切开多字节字符（含代理对——UTF-8 里是一个 4 字节序列）。 */
@@ -165,10 +223,13 @@ export function wakeNote(input: WakeNoteInput): string {
       ...(input.replyTo !== undefined ? { replyTo: input.replyTo } : {}),
       ...(input.earlier !== undefined ? { earlier: input.earlier } : {}),
       ...(step.ago !== undefined ? { ago: step.ago } : {}),
+      ...(input.level !== undefined ? { level: input.level } : {}),
     });
     const note = `${header}\n\n${bodyPart}${tail}`;
     const skeleton = Buffer.byteLength(note, "utf8") - Buffer.byteLength(bodyPart, "utf8");
-    if (skeleton <= WAKE_SKELETON_MAX_BYTES) return note;
+    if (skeleton <= WAKE_SKELETON_MAX_BYTES) {
+      return note + alsoBlock(input.also ?? [], WAKE_NOTE_MAX_BYTES - Buffer.byteLength(note, "utf8"), { ...input, implicitReceiver });
+    }
   }
   // channel/名字都有 64 字符上限，走到这里只可能是编程错误（或畸形的会话名）。
   throw new Error(`wake note skeleton exceeds ${WAKE_SKELETON_MAX_BYTES} bytes`);
@@ -363,6 +424,8 @@ export interface WakeInput {
   replyTo?: number;
   dmReplyTarget?: string;
   lang?: WakeLang;
+  level?: MessageLevel;
+  also?: readonly AlsoMessage[];
   /** 见 WakeNoteInput.rawNote。 */
   rawNote?: string;
   env?: NodeJS.ProcessEnv;

@@ -145,6 +145,7 @@ The handler reads `ocs read ci-184 --as ci --peek --json`, matches the sender an
 | Ask two agents in one thread | `ocs send dev "Ready to merge? @reviewer @webapp"` | Mentioned sessions get a wake request. |
 | Follow the discussion | `ocs watch dev` | New messages appear in your terminal. |
 | Leave a note for later | `ocs dm reviewer "Fixed in the latest commit" --no-wake` | The note stays in the local thread without starting another turn. |
+| Send something that can wait | `ocs dm reviewer "CI is green" --as-fyi` | It arrives with the session's next wake, at the latest in about 5 minutes. `--as-result` waits for a busy session to finish its turn; `--as-decision` wakes at once. |
 | Check progress quietly | `ocs peek reviewer --turns 2` | Read recent turns from a supported local session. |
 | Get an idle notification | `ocs notify-when-idle reviewer` | OCS sends a one-time notice when the session goes idle or exits. |
 
@@ -157,7 +158,7 @@ ocs spawn ../web-client --host codex -- "Add a regression test for expired login
 ocs spawn ../web-client --title "login links" --rex-session workers -- "Fix the failing login test"
 ```
 
-OCS prefers a running Rex session, where you can watch the work and answer prompts. Other options include tmux, Terminal, iTerm, Windows Terminal (`--via wt`) and headless execution. OCS can report when startup needs your attention and when the session finishes. Only you can approve a folder trust prompt.
+OCS prefers a running Rex session, where you can watch the work and answer prompts. Other options include tmux, Terminal, iTerm, Windows Terminal (`--via wt`) and headless execution. OCS tells the session that ran `spawn` when startup needs your attention and each time the new session finishes a round without having reported it: done, waiting for you, blocked or unclear. `ocs spawned` lists these sessions and what each one waits for; `ocs unwatch` stops the notices for one of them. Only you can approve a folder trust prompt.
 
 [Spawn and peek](docs/spawn.md) · [Managed runs](docs/spawn.md#managed-headless-runs-on-macos-and-linux) · [Receiver and worker roles](docs/session-roles.md)
 
