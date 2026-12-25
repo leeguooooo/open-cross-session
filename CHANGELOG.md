@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.54
+
 - `ocs spawned` lists a session whose tab was closed as exited. Sessions opened by ocs 0.9.51 or earlier were shown as "waiting for the user" with a prompt open, even after they were closed. When ocs cannot tell, it now says the state is unclear.
 
 ## 0.9.53
