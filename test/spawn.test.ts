@@ -493,6 +493,9 @@ test("#150: a restarted watcher does not repeat the last round but reports one i
   const resume = (id: string, env: NodeJS.ProcessEnv) => saveSpawnState({ ...loadSpawnState(id, env)!, ...seen }, env);
   expect((await watchRounds(["idle", "idle", "idle"], () => T1("a", "[ocs-status: done]"), resume)).sent).toEqual([]);
   expect((await watchRounds(["idle", "idle", "idle"], () => T1("b", "[ocs-status: done]"), resume)).sent).toHaveLength(1);
+  // A session opened by 0.9.52, already reported, whose watcher is replaced after the upgrade.
+  const older = (id: string, env: NodeJS.ProcessEnv) => saveSpawnState({ ...loadSpawnState(id, env)!, notice: "idle" }, env);
+  expect((await watchRounds(["idle", "idle", "idle"], () => T1("a", "[ocs-status: done]"), older)).sent).toEqual([]);
 });
 
 test.skipIf(process.platform === "win32")("#150: only a dead watcher is replaced, and only once", async () => {

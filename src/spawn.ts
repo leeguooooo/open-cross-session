@@ -688,6 +688,12 @@ async function watchHost(job: SpawnJob, state: SpawnState, known: ReadonlySet<st
   const pollMs = deps.pollMs ?? 2000;
   const readTurn = turnReader(job, state, env, deps);
   // 重新起来的 watcher 接着数，不把第一轮再报一遍。
+  // 0.9.52 开的会话没记轮数，报过空闲的同样算报过。
+  if ((state.rounds ?? 0) === 0 && state.notice === "idle") {
+    state.rounds = 1;
+    const id = readTurn()?.id;
+    if (id != null) state.turnId = id;
+  }
   let watch: SpawnWatch = (state.rounds ?? 0) > 0 ? nextRound(Date.now()) : { since: Date.now(), worked: false };
   let gone = exit();
   while (gone === null || gone === "unsure") {
