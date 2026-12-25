@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.57
+
 - New `ocs bar` for status bars and other programs: one JSON answer with the id, name and unread count of every live Claude session, plus the LAN state. It replaces three commands per session. Like `ocs inbox`, it saves the read cursor over messages a session has already seen and sends overdue wakes.
 - `ocs inbox` needs less CPU: it no longer parses channels that never mention the session, and it stops asking git about other sessions' folders once it finds a second session with the same project name. What it lists is unchanged.
 
