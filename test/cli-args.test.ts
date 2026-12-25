@@ -143,9 +143,13 @@ describe("命令级参数 schema", () => {
     mkdirSync(join(home, ".claude", "skills", "ocs"), { recursive: true });
     writeFileSync(sharedSkill, "old shared cache\n");
     symlinkSync(sharedSkill, claudeSkill);
+    // 五个工具都「装了」（#152：没装的不写）。
+    mkdirSync(join(root, "bin"));
+    for (const tool of ["claude", "codex", "pi", "opencode", "grok"]) writeFileSync(join(root, "bin", tool), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     const proc = Bun.spawnSync(["bun", join(import.meta.dir, "..", "src", "cli.ts"), "doctor", "--fix"], {
       env: {
         ...process.env,
+        PATH: join(root, "bin") + ":" + process.env.PATH,
         HOME: home,
         CODEX_HOME: join(root, "codex"),
         OCS_HOME: dataHome,
@@ -170,7 +174,7 @@ describe("命令级参数 schema", () => {
     expect(existsSync(join(home, ".config", "opencode", "skills", "ocs", "SKILL.md"))).toBe(true);
     expect(existsSync(join(home, ".config", "opencode", "plugins", "ocs.js"))).toBe(true);
     expect(statSync(dataHome).mode & 0o777).toBe(0o700);
-    expect(stdout).toContain("updated the ocs skill for Claude, Codex, Pi, OpenCode, and Grok");
+    expect(stdout).toContain("updated the ocs skill for Claude Code, Codex, Pi, OpenCode, Grok");
     expect(stdout).toContain("direct-wake extension installed");
     expect(stdout).toContain("owner-only permissions");
   }, T);

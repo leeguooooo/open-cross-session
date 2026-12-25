@@ -100,7 +100,8 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
 - Pi DMs and `@` mentions use the short address printed by `ocs who`; full
   `pi-<session UUID>` addresses still work. The installed extension
   queues inbound messages as follow-ups, so it never interrupts a busy Pi turn.
-- OpenCode 2.2.1+ uses the local plugin installed by `ocs skill install`.
+- OpenCode 2.2.1+ uses the local plugin installed by `ocs skill install`. That command covers the tools it
+  finds; name one it missed with `ocs skill install --for <tool>`.
   Reload OpenCode, then submit a prompt to register the session. `ocs whoami --json`
   identifies it as `opencode-ses_...`; use that full case-sensitive address or
   its `oc-<8hex>` hash alias with DM, @mentions, rename and paired LAN replies.
@@ -137,7 +138,8 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   (`--host codex` for Codex). Don't hand-roll `rex run … claude "<task>"`: quoting the task into a
   shell is an injection. It opens in a visible Rex pane when Rex runs (else the current tmux, a
   terminal window, or headless), the task asks the new session to `ocs dm` you at each milestone, and
-  you get at most two notices, with its last reply (and screen tail in Rex/tmux/headless): one if it needs a person (stuck
+  it is told not to rename the shared Rex session. `--title "<short task>"` names the tab (default: the folder name) and
+  `--rex-session <id|name>` picks the Rex session (a missing name is created). You get at most two notices, with its last reply (and screen tail in Rex/tmux/headless): one if it needs a person (stuck
   before its conversation, or a permission prompt) and one when it finishes or exits. Stuck before the conversation is
   usually the "trust this folder" prompt: only the user may answer it, so tell them; never answer it
   or a permission prompt for the session (no `rex send-key`). Check progress with `ocs peek <address>`
@@ -201,8 +203,8 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   use `--forever` only when the user says the other machine is their own. Never run
   `ocs lan approve` on your own judgement — only with the exact 6-digit code the user says they
   compared with the other person. Never pass a pairing code or pairing text on to anyone else.
-- `ocs doctor --fix` is the one-step setup repair: it refreshes the Claude,
-  Codex, and Pi skills, repairs the Pi extension and local data permissions,
+- `ocs doctor --fix` is the one-step setup repair: it refreshes the skill (and the Pi
+  extension and OpenCode plugin) for the tools found on this computer, repairs local data permissions,
   and backs up Claude settings before enabling direct delivery.
 
 - Explicit batching: `dm <target> --batch <file>` or `send <channel> --batch <file>`

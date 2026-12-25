@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnMessages } from "../src/i18n-spawn.ts";
 import {
-  NEVER_WORKED_MS, NO_SESSION_MS, SPAWN_RUN_COMMAND, WAITING_MS, claimSpawnJob, createSpawnJob, hostArgv, launchCommand, loadSpawnState,
-  pickLauncher, runSpawnRun, screenOf, spawnMarker, spawnLabel, spawnNotice, spawnStep, type LauncherEnv, type SpawnWatch,
+  NEVER_WORKED_MS, NO_SESSION_MS, SPAWN_RUN_COMMAND, WAITING_MS, chooseRexSession, claimSpawnJob, claimSpawnWatch, cleanTitle, createSpawnJob, hostArgv, launchCommand, loadSpawnState,
+  pickLauncher, resumeGraceMs, runSpawnRun, runSpawnWatch, saveSpawnState, screenOf, spawnMarker, spawnLabel, spawnNotice, spawnStep, type LauncherEnv, type SpawnWatch,
 } from "../src/spawn.ts";
 import { tempDir, autoCleanupTempDirs } from "./tmp";
 
@@ -194,3 +194,179 @@ test.skipIf(process.platform === "win32")("_spawn-run: a host that cannot start 
   expect(sent.length).toBe(1);
   expect(sent[0]).toContain("did not start");
 });
+
+const CLI = join(import.meta.dir, "..", "src", "cli.ts");
+const until = async (check: () => boolean, ms = 20_000) => {
+  for (const deadline = Date.now() + ms; Date.now() < deadline;) {
+    if (check()) return true;
+    await Bun.sleep(50);
+  }
+  return check();
+};
+
+test.skipIf(process.platform === "win32")("#149: in a visible terminal the wrapper becomes the host (same pid, no parent in between) and a detached watcher notices the exit", async () => {
+  const home = tempDir("ocs-spawn-");
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  const out = join(home, "seen.txt");
+  // No child for the pid check: the host's own $$ must be the wrapper's pid. SIGPIPE must be back to default
+  // (Bun ignores it, and "ignored" would survive the exec): a killed writer exits 128+13.
+  writeFileSync(join(bin, "claude"), `#!/bin/sh
+{ printf '%s\\n' "$@"; echo "pid=$$"; echo "sid=$CLAUDE_CODE_SESSION_ID"; echo "cwd=$(pwd -P)"
+/bin/sh -c 'kill -s PIPE $$; echo ignored' || echo "sigpipe=$?"; } > "${out}.tmp"
+mv "${out}.tmp" "${out}"
+exec sleep 3
+`);
+  chmodSync(join(bin, "claude"), 0o755);
+  const env = { ...process.env, PATH: bin + ":" + process.env.PATH, HOME: home, OCS_HOME: "", CLAUDE_CODE_SESSION_ID: "parent-session", OCS_CLAUDE_NATIVE_SESSIONS_DIR: join(home, "none") };
+  const job = createSpawnJob({ dir: home, host: "claude", prompt: EVIL, spawner: null, spawnerIsClaude: false, launcher: "terminal", mode: null, lang: "en", ocsHome: home }, { OCS_HOME: home });
+  const wrapper = Bun.spawn(["bun", CLI, "_spawn-run", job.id, home], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  expect(await until(() => existsSync(out))).toBe(true);
+  const seen = readFileSync(out, "utf8").split("\n");
+  expect(seen).toContain(EVIL);
+  expect(seen).toContain("pid=" + wrapper.pid);
+  expect(seen).toContain("sid=");
+  expect(seen).toContain("sigpipe=141");
+  const state = loadSpawnState(job.id, { OCS_HOME: home })!;
+  expect(state.childPid).toBe(wrapper.pid);
+  expect(state.watcherPid).toBeGreaterThan(0);
+  expect(state.watcherPid).not.toBe(wrapper.pid);
+  // The watcher must not hang below the host: it belongs to init, in its own process group.
+  const parent = Bun.spawnSync(["ps", "-o", "ppid=", "-p", String(state.watcherPid)]).stdout.toString().trim();
+  expect(parent).not.toBe(String(wrapper.pid));
+  expect(await wrapper.exited).toBe(0);
+  expect(await until(() => loadSpawnState(job.id, { OCS_HOME: home })?.exited === true)).toBe(true);
+  expect(loadSpawnState(job.id, { OCS_HOME: home })!.notice).toBe("exited");
+}, 40_000);
+
+test("#149: only one process watches a spawn", () => {
+  const env = { OCS_HOME: tempDir("ocs-spawn-") };
+  mkdirSync(join(env.OCS_HOME, "spawn"));
+  expect(claimSpawnWatch(ID, env)).toBe(true);
+  expect(claimSpawnWatch(ID, env)).toBe(false);
+  expect(claimSpawnWatch("../x", env)).toBe(false);
+});
+
+test.skipIf(process.platform === "win32")("#149: a Rex restart is not an exit: the watcher follows the resumed session, and a closed pane still is one", async () => {
+  const home = tempDir("ocs-spawn-");
+  const sessions = join(home, "sessions");
+  mkdirSync(sessions);
+  const env = { OCS_HOME: home, OCS_CLAUDE_NATIVE_SESSIONS_DIR: sessions };
+  const job = createSpawnJob({ dir: home, host: "claude", prompt: "t", spawner: "claude-aaaa0001", spawnerIsClaude: true, launcher: "rex", mode: null, lang: "en", ocsHome: home }, env);
+  claimSpawnJob(job.id, env);
+  const first = Bun.spawn(["sleep", "60"]);
+  const second = Bun.spawn(["sleep", "60"]);
+  saveSpawnState({ id: job.id, wrapperPid: first.pid, childPid: first.pid, started: Date.now(), host: "claude", dir: home, sessionId: job.sessionId, screen: { kind: "rex", block: "block:x" } }, env);
+  const sent: string[] = [];
+  let block: "open" | "closed" | "down" = "down";
+  let clock = 0;
+  const realNow = Date.now;
+  const done = runSpawnWatch(job.id, home, env, { pollMs: 10, observe: () => "busy", rexBlock: () => block, notify: async (_to, body) => { sent.push(body); return 0; } });
+  try {
+    first.kill();
+    await first.exited;
+    await Bun.sleep(100);
+    // Rex comes up, but has not restored its panes yet: "closed" for a moment is not an exit either.
+    Date.now = () => realNow() + clock;
+    clock += 30_000;
+    block = "closed";
+    await Bun.sleep(100);
+    block = "open";
+    await Bun.sleep(100);
+    expect(sent).toEqual([]);
+    const record = join(sessions, second.pid + ".json");
+    writeFileSync(record, JSON.stringify({ pid: second.pid, sessionId: job.sessionId, messagingSocketPath: "/tmp/none.sock" }));
+    expect(await until(() => loadSpawnState(job.id, env)?.childPid === second.pid)).toBe(true);
+    expect(sent).toEqual([]);
+    // Now the user really closes the pane.
+    unlinkSync(record);
+    block = "closed";
+    second.kill();
+    await second.exited;
+    await Bun.sleep(100);
+    clock += 20_000;
+    await done;
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("exited");
+  } finally {
+    Date.now = realNow;
+    first.kill();
+    second.kill();
+  }
+}, 20_000);
+
+test("#149: how long a vanished host may take to come back", () => {
+  expect(resumeGraceMs("closed")).toBeLessThan(resumeGraceMs("open"));
+  expect(resumeGraceMs("open")).toBeLessThan(resumeGraceMs("down"));
+});
+
+test("#148: the tab title and the Rex session reach Rex as single arguments", () => {
+  const args = (o: Parameters<typeof launchCommand>[7]) => launchCommand("rex", ["ocs"], ID, "/w/app", "label", false, "/h", o)!.args;
+  expect(args({ title: EVIL, rexSession: { use: "session:1" } }).slice(0, 3)).toEqual(["run", "-s", "session:1"]);
+  expect(args({ title: EVIL })).not.toContain("-s");
+  // A missing session is created together with its first tab: no extra empty shell tab.
+  expect(args({ title: EVIL, rexSession: { create: "workers" } })).toEqual(["session", "new", "--json", "--cwd", "/w/app", "--window=" + EVIL, "workers", "--", "ocs", SPAWN_RUN_COMMAND, ID, "/h"]);
+  expect(launchCommand("tmux", ["ocs"], ID, "/w", "label", true, "/h", { title: "fix login" })!.args).toContain("fix login");
+});
+
+test("#148: --rex-session takes an id or a name, creates a missing name and never guesses", () => {
+  const list = [
+    { session_id: "session:0000-aaaaaa", label: "workers" }, { session_id: "session:0000-bbbbbb", label: "twin" }, { session_id: "session:0000-cccccc", label: "twin" },
+  ];
+  expect(chooseRexSession("workers", list)).toEqual({ use: "session:0000-aaaaaa" });
+  expect(chooseRexSession("session:0000-bbbbbb", list)).toEqual({ use: "session:0000-bbbbbb" });
+  expect(chooseRexSession("cccccc", list)).toEqual({ use: "session:0000-cccccc" });
+  expect(chooseRexSession("twin", list)).toEqual({ error: "ambiguous" });
+  expect(chooseRexSession("session:gone", list)).toEqual({ error: "missing" });
+  expect(chooseRexSession("reviews", list)).toEqual({ create: "reviews" });
+  expect(chooseRexSession("--discard", list)).toEqual({ error: "bad" });
+  expect(chooseRexSession("a\nb", list)).toEqual({ error: "bad" });
+  expect(cleanTitle("  fix\n\x1b[31m login ")).toBe("fix [31m login");
+  expect(cleanTitle("\n\t")).toBeNull();
+  expect([...cleanTitle("修".repeat(200))!]).toHaveLength(60);
+});
+
+test("#148: a Rex worker is told to leave the shared session's name alone, whoever spawned it", () => {
+  for (const lang of ["en", "zh"] as const) {
+    const M = spawnMessages(lang);
+    expect(M.footer("claude-aaaa0001", true)).toContain("rex session rename");
+    expect(M.footer("claude-aaaa0001", true)).toContain("ocs dm claude-aaaa0001");
+    expect(M.footer(null, true)).toContain("rex session rename");
+    expect(M.footer(null, true)).not.toContain("ocs dm");
+    expect(M.footer("claude-aaaa0001")).not.toContain("rex session rename");
+    expect(M.footer(null)).toBe("");
+  }
+});
+
+test.skipIf(process.platform === "win32")("#148: ocs spawn names the tab (folder name by default) and creates a named Rex session once", async () => {
+  const root = tempDir("ocs-spawn-");
+  const bin = join(root, "bin");
+  const dir = join(root, "my-app");
+  mkdirSync(bin);
+  mkdirSync(dir);
+  const log = join(root, "rex.log");
+  const made = join(root, "made");
+  // A Rex that has no "crew" session until one is created. It never starts the wrapper, so spawn exits 3.
+  writeFileSync(join(bin, "rex"), `#!/bin/sh
+echo "$*" >> "${log}"
+case "$1 $2" in
+  "session list") if [ -e "${made}" ]; then echo '{"sessions":[{"session_id":"session:1","label":"crew"}]}'; else echo '{"sessions":[]}'; fi ;;
+  "session new") sleep 0.3; touch "${made}"; echo '{"session_id":"session:1","initial_windows":[{"window_id":"window:1","block_ids":["block:1"]}]}' ;;
+  "run "*) echo '{"window_id":"window:2","block_ids":["block:2"]}' ;;
+esac
+`);
+  chmodSync(join(bin, "rex"), 0o755);
+  const env = { ...process.env, PATH: bin + ":" + process.env.PATH, OCS_HOME: join(root, "ocs"), OCS_LANG: "en" };
+  const spawnOne = (...flags: string[]) => Bun.spawn(["bun", CLI, "spawn", dir, "--rex-session", "crew", "--no-report", "--json", ...flags, "--", "t"], { env, stdout: "pipe", stderr: "pipe" });
+  const runs = [spawnOne(), spawnOne("--title", "fix login")];
+  expect(await Promise.all(runs.map((r) => r.exited))).toEqual([3, 3]);
+  const calls = readFileSync(log, "utf8").split("\n");
+  expect(calls.filter((c) => c.startsWith("session new"))).toHaveLength(1);
+  expect(calls.filter((c) => c.startsWith("run -s session:1"))).toHaveLength(1);
+  const names = calls.filter((c) => c.startsWith("window rename")).map((c) => c.replace(/^window rename -s block:\d -- window:\d /, ""));
+  expect(names.sort()).toEqual(["fix login", "my-app"]);
+  expect(calls.some((c) => c.startsWith("session rename"))).toBe(false);
+  const wrong = Bun.spawnSync(["bun", CLI, "spawn", dir, "--rex-session", "crew", "--via", "tmux", "--", "t"], { env });
+  expect(wrong.exitCode).toBe(1);
+  expect(wrong.stderr.toString()).toContain("--via rex");
+}, 60_000);
