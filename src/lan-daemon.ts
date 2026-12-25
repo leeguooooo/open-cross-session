@@ -77,6 +77,7 @@ export const LAN_DAEMON_ENV_STRIP = [
   "HERMES_SESSION_ID",
   "HERMES_SESSION_SOURCE",
   "HERMES_UI_SESSION_ID",
+  "AGENT_HOST", "AGENT_SESSION_ID",
 ];
 
 /** 两端各自落盘的会话频道：同一对（对端、本机参与者、远端参与者）恒落同一频道，收发同源。 */

@@ -49,6 +49,7 @@ import {
   type HermesSession,
 } from "./hermes.ts";
 import { findSelfClaudePid } from "./wake.ts";
+import { genericAgentName } from "./agent-env.ts";
 import {
   knownClaudeWorkspaceIdentities,
   type VerifiedWorkspaceIdentity,
@@ -96,7 +97,7 @@ function safeVerifiedWorkspaceIdentity(
 }
 
 /**
- * 识别「我是谁」：--as > $OCS_NAME > Pi session id > Claude 原生会话 > Codex thread id > Hermes 会话。
+ * 识别「我是谁」：--as > $OCS_NAME > Pi session id > Claude 原生会话 > Codex thread id > Hermes 会话 > AGENT_HOST + AGENT_SESSION_ID。
  * Hermes 排最后：它把 HERMES_SESSION_ID 注入每条终端命令，在 Hermes 里开的 Claude/Codex 也会继承。
  * agent 在自己的会话里跑 ocs 时自动识别，人一个字都不用打。
  */
@@ -167,7 +168,8 @@ export function resolveSelfName(env: NodeJS.ProcessEnv = process.env): string | 
   const piNativeId = nativePiSessionId(env);
   if (piNativeId !== null) return piTargetName(piNativeId);
   const hermesKey = selfHermesSessionKey(env);
-  return hermesKey === null ? null : hermesTargetName(hermesKey);
+  // Any other host that sets AGENT_HOST / AGENT_SESSION_ID. Last: a tool started from it inherits both.
+  return hermesKey === null ? genericAgentName(env) : hermesTargetName(hermesKey);
 }
 
 /**
