@@ -5,6 +5,15 @@ import { join } from "node:path";
 import { autoCleanupTempDirs, tempDir } from "./tmp";
 autoCleanupTempDirs();
 
+test.skipIf(process.platform === "win32")("ps 中途被杀：半张进程表不算数", () => {
+  const bin = tempDir("ocs-half-ps-");
+  writeFileSync(join(bin, "ps"), '#!/bin/sh\necho "  1 0 ?? /sbin/launchd"\nkill -9 $$\n');
+  chmodSync(join(bin, "ps"), 0o755);
+  const child = Bun.spawnSync([process.execPath, "-e", `import { psTable } from ${JSON.stringify(join(import.meta.dir, "../src/codex-queue.ts"))}; console.log(psTable().size)`],
+    { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  expect(child.stdout.toString().trim()).toBe("0");
+});
+
 test.skipIf(process.platform === "win32")("who 只取一次全机进程表；没有 agy 进程时不跑 lsof 找窗口", async () => {
   const home = tempDir("ocs-who-cost-"), bin = join(home, "bin"), log = join(home, "calls");
   const agy = join(home, ".gemini", "antigravity-cli");
