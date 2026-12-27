@@ -1,0 +1,18 @@
+{
+  "server": "ocs",
+  "bin": "ocs",
+  "json_flag": "--json",
+  "tools": [
+    {
+      "name": "ocs_list_sessions",
+      "argv": [
+        "who"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    }
+  ]
+}
