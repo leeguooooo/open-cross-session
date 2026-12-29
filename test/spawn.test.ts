@@ -589,3 +589,31 @@ test("#150: the task tells the worker how to mark urgency and end each turn", ()
     expect(spawnMessages(lang).footer(null, true)).not.toContain("ocs-status");
   }
 });
+
+test("#166: hold repeated status and reason until a change, without losing rounds", async () => {
+  const { sent, state } = await watchRounds(["busy", "idle", "idle", "idle", "idle", "busy", "idle", "idle", "idle", "busy", "idle", "idle", "idle"],
+    (n) => n < 6 ? T1("a", "[ocs-status: blocked] CI") : n < 10 ? T1("b", "still waiting\n[ocs-status: blocked] CI") : T1("c", "[ocs-status: blocked] approval"));
+  expect(sent.map(s => s.level)).toEqual(["decision", "decision"]);
+  expect(sent[1]!.body).toContain("CI");
+  expect(sent[1]!.body).toContain("approval");
+  expect(state).toMatchObject({ rounds: 3, turnId: "c", why: "approval" });
+});
+
+test("#166: never fold unknown, truncated, or changed states", async () => {
+  for (const [a,b] of [["?", "?"], ["[ocs-status: done] " + "a".repeat(301), "[ocs-status: done] " + "a".repeat(302)], ["[ocs-status: blocked] CI", "[ocs-status: done] CI"]] as const) {
+    const { sent } = await watchRounds(["busy", "idle", "idle", "idle", "idle", "busy", "idle", "idle", "idle"],
+      n => n < 6 ? T1("a", a) : T1("b", b));
+    expect(sent).toHaveLength(2);
+  }
+});
+
+test("#166: after a worker DM, attach the unchanged round to exit", async () => {
+  const { sent, state } = await watchRounds(["busy", "idle", "idle", "idle", "idle", "busy", "idle", "idle", "idle"],
+    n => T1(n < 6 ? "a" : "b", "[ocs-status: blocked] CI"),
+    (id, env) => recordWorkerReport(id, { at: Date.now() + 5000, level: "decision" }, env));
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.body).toContain("unchanged status (1)");
+  expect(sent[0]!.body).toContain("[blocked] CI");
+  expect(state.notice).toBe("exited");
+  expect(state.held).toBeUndefined();
+});

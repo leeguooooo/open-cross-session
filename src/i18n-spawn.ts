@@ -58,6 +58,7 @@ const en = {
       case "failed": return `[ocs spawn] ${who} did not start: ${detail}`;
     }
   },
+  repeated: (n: number) => `Earlier rounds with unchanged status (${n})`,
   busyFor: (d: string) => ` after ${d} of work`,
   exitCode: (code: number | null) => code === null ? "" : ` (exit code ${code})`,
   more: (address: string | null) => address === null ? "You will hear again when it finishes a round." : `Progress: ocs peek ${address}. Stop these notices: ocs unwatch ${address}.`,
@@ -146,6 +147,7 @@ const zh: typeof en = {
       case "failed": return `[ocs spawn] ${who}没起来：${detail}`;
     }
   },
+  repeated: (n) => `之前有 ${n} 轮状态和原因未变`,
   busyFor: (d) => `（忙了 ${d}）`,
   exitCode: (code) => code === null ? "" : `（退出码 ${code}）`,
   more: (address) => address === null ? "它干完一轮时会再通知。" : `看进度：ocs peek ${address}。不想再收到通知：ocs unwatch ${address}。`,

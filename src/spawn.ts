@@ -80,6 +80,8 @@ export interface SpawnState {
   log?: string;
   /** 干完几轮了、最近一轮的标识（watcher 重起后靠它知道漏没漏）。 */
   rounds?: number;
+  roundReported?: boolean;
+  held?: { count: number; status: TurnStatus; why: string };
   turnId?: string;
   /** 最近一轮结束时 worker 自己报的状态，和它写的那句原因（对方可控的数据）。 */
   turn?: TurnStatus;
@@ -568,9 +570,11 @@ export function spawnNotice(M: SpawnMessages, kind: SpawnEventKind, p: {
   /** 空闲时：它自己报的状态和原因。 */
   status?: TurnStatus;
   why?: string;
+  held?: NonNullable<SpawnState["held"]>;
 }): string {
   const parts = [M.event(kind, p.host, p.address ?? M.noAddress, p.dir, p.detail, p.status ?? "unknown")];
   if (p.why !== undefined && p.why.trim() !== "") parts.push(quote(oneLine(p.why, 300), 900));
+  if (p.held) parts.push(M.repeated(p.held.count), quote(oneLine(`[${p.held.status}] ${p.held.why}`, 320), 960));
   parts.push(kind === "exited" || kind === "failed" ? M.last(p.registered === false ? null : p.address) : M.more(p.registered === false ? null : p.address));
   if (p.reply !== null && p.reply.trim() !== "") parts.push("", M.lastReply, quote(p.reply, 1200));
   if (p.screen !== null && p.screen.trim() !== "") parts.push("", M.lastScreen, quote(p.screen, 1200));
@@ -648,17 +652,23 @@ function noticeSender(job: SpawnJob, state: SpawnState, env: NodeJS.ProcessEnv, 
   const M = spawnMessages(job.lang);
   return async (kind, detail, level, info = {}) => {
     state.notice = kind;
+    state.noticeExit = null;
     saveSpawnState(state, env);
     if (job.spawner === null || spawnMuted(job.id, env)) return;
     const screen = state.screen !== undefined ? captureScreen(state.screen)
       : state.log !== undefined ? (() => { try { return readFileSync(state.log, "utf8").slice(-8000); } catch { return null; } })() : null;
     const body = spawnNotice(M, kind, {
+      ...(state.held ? { held: state.held } : {}),
       host: job.host, address: spawnAddress(job, state), dir: job.dir, detail, registered: kind !== "no-session" && kind !== "failed",
       ...(info.status === undefined ? {} : { status: info.status }), ...(info.why === undefined ? {} : { why: info.why }),
       reply: kind === "failed" || kind === "no-session" ? null : info.reply ?? lastReply(job, state, env),
       screen: screen === null ? null : tailLines(screen),
     });
     state.noticeExit = await (deps.notify ?? notifyByDm)(job.spawner, body, env, level);
+    if (state.noticeExit === 0) {
+      delete state.held;
+      if (kind === "idle") state.roundReported = true;
+    }
     saveSpawnState(state, env);
   };
 }
@@ -721,13 +731,20 @@ async function watchHost(job: SpawnJob, state: SpawnState, known: ReadonlySet<st
       const from = watch.busySince ?? watch.since;
       const detail = watch.busySince === undefined ? "" : M.busyFor(formatDuration(now - from));
       const first = (state.rounds ?? 0) === 0;
+      // A missing or clipped reason cannot prove two rounds mean the same thing.
+      const repeat = state.roundReported === true && status !== "unknown" && why.trim() !== "" &&
+        why.length < 300 && status === state.turn && why === state.why &&
+        (!state.held || (state.held.status === status && state.held.why === why));
+      const reported = suppressedByReport(workerReports(job.id, env), from - 5_000, watch.idleSince ?? now, status);
+      state.roundReported = reported || repeat;
+      if (repeat && !reported) state.held = { count: (state.held?.count ?? 0) + 1, status, why };
       state.rounds = (state.rounds ?? 0) + 1;
       state.turn = status;
       state.why = why;
       state.turnAt = watch.idleSince ?? now;
       if (turn?.id != null) state.turnId = turn.id;
       saveSpawnState(state, env);
-      if (!suppressedByReport(workerReports(job.id, env), from - 5_000, state.turnAt, status)) {
+      if (!state.roundReported) {
         // 用户自己在那个标签里聊的一轮：他就在场，不用立刻叫醒发起方。
         const level = turn?.human === true && !first ? "fyi" : status === "needs-user" || status === "blocked" ? "decision" : "result";
         await notify("idle", detail, level, { status, why, reply: turn?.reply ?? null });
@@ -735,9 +752,9 @@ async function watchHost(job: SpawnJob, state: SpawnState, known: ReadonlySet<st
       watch = nextRound(Date.now());
     }
   }
-  // 上一轮已经报过、之后没再干活：关掉标签不值得再说一次。退得太快的 Codex 先认出是哪份记录，通知里才有地址和回复。
+  // 无待报内容且上一轮已经报过时，正常退出不重复通知。退得太快的 Codex 先认出是哪份记录，通知里才有地址和回复。
   if (job.host === "codex" && state.threadId === undefined && deps.observe === undefined) observeCodex(job, state, known, env);
-  if (watch.later !== true || watch.worked) await notify("exited", M.exitCode(gone.code), "result");
+  if (watch.later !== true || watch.worked || state.held || (gone.code != null && gone.code !== 0)) await notify("exited", M.exitCode(gone.code), "result");
   state.exited = true;
   state.exitCode = gone.code;
   state.turnAt = Date.now();
