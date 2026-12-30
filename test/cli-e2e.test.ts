@@ -208,6 +208,8 @@ describe("inbox 离线续接", () => {
 
   test("#62: dm to an offline codex-<uuid> parks where the resumed thread's inbox finds it", async () => {
     const f = fixture({ withSelf: false });
+    // Only the synthetic thread belongs here. A running developer daemon can change the offline route.
+    f.env.CODEX_HOME = join(f.home, "codex");
     const thread = "0ee6aaaa-1111-4222-8333-444455556666";
     const asThread = { ...f.env, CODEX_THREAD_ID: thread };
     try {
