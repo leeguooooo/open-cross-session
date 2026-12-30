@@ -556,6 +556,8 @@ test("ocs spawned: a session whose process is gone is exited, never 'waiting for
     expect(at({ notice: "idle", noticeExit: 0 })).toMatchObject({ state: "exited", prompt: false });
     const held = { count: 2, status: "blocked" as const, why: "CI" };
     expect(at({ exited: true, notice: "exited", held, noticeExit: 3 }).unconfirmedSummary).toEqual(held);
+    expect(at({ notice: "exited", held, noticeExit: null, watcherPid: dead.pid }).unconfirmedSummary).toEqual(held);
+    expect(at({ notice: "exited", held, noticeExit: null, watcherPid: live.pid }).unconfirmedSummary).toBeUndefined();
     expect(at({ exited: true, notice: "exited", noticeExit: 0 }).unconfirmedSummary).toBeUndefined();
     // The watcher still waits to see whether Rex brings the session back.
     expect(at({ watcherPid: live.pid })).toMatchObject({ state: "unknown", prompt: false });

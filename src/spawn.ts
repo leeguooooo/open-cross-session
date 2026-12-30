@@ -1011,7 +1011,7 @@ export function spawnedEntry({ job, state }: SpawnRecord, env: NodeJS.ProcessEnv
   const current: SpawnedState = session === null ? "exited" : prompt ? "needs-user" : session === "none" ? fresh ? "starting" : "unknown"
     : session === "idle" ? state.turn ?? (fresh && noRound ? "starting" : "unknown") : "working";
   return {
-    ...(state.exited && state.notice === "exited" && state.held && job.spawner !== null && !muted
+    ...(current === "exited" && state.notice === "exited" && state.held && job.spawner !== null && !muted
       ? { unconfirmedSummary: state.held } : {}),
     id: job.id, address: spawnAddress(job, state), host: job.host, dir: job.dir, state: current,
     why: session === "idle" ? oneLine(state.why ?? "", 300) : "", prompt,
