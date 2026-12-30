@@ -196,6 +196,8 @@ ocs dm reviewer@mini "能在 macOS 上跑一下登录测试吗？"
 
 [**Shikigami · 式神**](https://github.com/leeguooooo/shikigami/blob/main/README.zh-CN.md) 用你已经登录的账号跟进飞书消息，通过 OCS 唤醒对应的开发会话。
 
+OCS 管的是你的几个助手之间怎么说话。要等的是同事的回复时，就用得上式神：人在群里回了话，当初提问的会话接着往下做。除了飞书，它也接微信，钉钉、Slack、Telegram 和 WhatsApp 还在试用。微信可能处置自动回复的账号，重要的号别用。
+
 **以前用过 `ocs lark`**，运行下面的命令升级并检查迁移结果。
 
 ```sh

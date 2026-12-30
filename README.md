@@ -194,6 +194,8 @@ Humans and other tools can join channels with `ocs send`, `ocs read` and `ocs wa
 
 [**Shikigami**](https://github.com/leeguooooo/shikigami) follows messages from your signed-in account and routes them to development sessions through OCS.
 
+OCS connects your agents with each other. Shikigami is for the moment when the answer has to come from a person: a colleague replies in the chat, and the session that asked goes on. Besides Lark it works with WeChat, and as a trial with DingTalk, Slack, Telegram and WhatsApp. WeChat may penalise accounts that reply automatically, so keep an important one out of it.
+
 **Existing users** can run the following to migrate and verify their setup.
 
 ```sh
