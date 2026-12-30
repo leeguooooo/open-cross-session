@@ -584,7 +584,7 @@ export function spawnNotice(M: SpawnMessages, kind: SpawnEventKind, p: {
 export interface SpawnRunDeps {
   /** 观测宿主会话（测试替换）。 */
   observe?: (job: SpawnJob, state: SpawnState) => "none" | "busy" | "idle" | "waiting" | "other";
-  notify?: (spawner: string, body: string, env: NodeJS.ProcessEnv, level: MessageLevel) => Promise<number | null>;
+  notify?: (spawner: string, body: string, env: NodeJS.ProcessEnv, level: MessageLevel) => Promise<NoticeResult>;
   /** 最近一轮（测试替换）。 */
   turn?: (job: SpawnJob, state: SpawnState) => LastTurn | null;
   pollMs?: number;
@@ -634,12 +634,16 @@ export function spawnAddress(job: Pick<SpawnJob, "host" | "sessionId">, state: P
 }
 
 /** `ocs dm --as spawn`：普通投递规则（落盘、回执、停靠）都照旧。 */
-function notifyByDm(spawner: string, body: string, env: NodeJS.ProcessEnv, level: MessageLevel): Promise<number | null> {
+type NoticeResult = number | null | "not-started";
+function notifyByDm(spawner: string, body: string, env: NodeJS.ProcessEnv, level: MessageLevel): Promise<NoticeResult> {
   const [cmd, ...args] = selfCommand();
   return new Promise((resolve) => {
-    const child = spawn(cmd!, [...args, "dm", "--as", "spawn", "--as-" + level, "--json", "--", spawner, body], { env, stdio: "ignore", windowsHide: true });
+    let child;
+    try {
+      child = spawn(cmd!, [...args, "dm", "--as", "spawn", "--as-" + level, "--json", "--", spawner, body], { env, stdio: "ignore", windowsHide: true });
+    } catch { resolve("not-started"); return; }
     const timer = setTimeout(() => { child.kill(); resolve(null); }, 90_000);
-    child.on("error", () => { clearTimeout(timer); resolve(null); });
+    child.on("error", () => { clearTimeout(timer); resolve(child.pid === undefined ? "not-started" : null); });
     child.on("close", (code) => { clearTimeout(timer); resolve(code); });
   });
 }
@@ -661,10 +665,17 @@ function noticeSender(job: SpawnJob, state: SpawnState, env: NodeJS.ProcessEnv, 
       ...(state.held ? { held: state.held } : {}),
       host: job.host, address: spawnAddress(job, state), dir: job.dir, detail, registered: kind !== "no-session" && kind !== "failed",
       ...(info.status === undefined ? {} : { status: info.status }), ...(info.why === undefined ? {} : { why: info.why }),
-      reply: kind === "failed" || kind === "no-session" ? null : info.reply ?? lastReply(job, state, env),
+      reply: kind === "failed" || kind === "no-session" ? null : info.reply === undefined ? lastReply(job, state, env) : info.reply,
       screen: screen === null ? null : tailLines(screen),
     });
-    state.noticeExit = await (deps.notify ?? notifyByDm)(job.spawner, body, env, level);
+    const send = deps.notify ?? notifyByDm;
+    let result = await send(job.spawner, body, env, level);
+    // A nonzero exit or timeout can follow a stored DM. Only a failed spawn proves nothing was sent.
+    if (result === "not-started" && kind === "exited" && state.held) {
+      await new Promise<void>(resolve => setTimeout(resolve, 250));
+      if (!spawnMuted(job.id, env)) result = await send(job.spawner, body, env, level);
+    }
+    state.noticeExit = result === "not-started" ? null : result;
     if (state.noticeExit === 0) {
       delete state.held;
       if (kind === "idle") state.roundReported = true;
@@ -978,6 +989,7 @@ function startedWith(pid: number, spawned: number): boolean {
 
 export type SpawnedState = "starting" | "working" | "exited" | TurnStatus;
 export interface SpawnedEntry {
+  unconfirmedSummary?: NonNullable<SpawnState["held"]>;
   id: string; address: string | null; host: SpawnHost; dir: string; state: SpawnedState;
   /** 它在等什么：worker 自己写的那句（对方可控的数据）；prompt = 终端里开着提示。 */
   why: string; prompt: boolean;
@@ -992,16 +1004,19 @@ export function spawnedEntry({ job, state }: SpawnRecord, env: NodeJS.ProcessEnv
   const session = !alive ? null : observe !== undefined ? observe(job, state) : job.host === "claude" ? observeClaude(job, state, env)
     : state.threadId === undefined ? "none" : observeCodex(job, state, new Set(), env);
   const fresh = now - state.started < NO_SESSION_MS;
+  const muted = spawnMuted(job.id, env);
   const noRound = (state.rounds ?? 0) === 0 && state.notice !== "idle";
   // 「停在启动提示上」只在宿主进程确实还是当初起的那个时才说；进程刚没（可能是 Rex 重启）或 pid 换了人，就是不清楚。
   const prompt = session === "waiting" || (session === "none" && !fresh && noRound && pidAlive(state.childPid) && startedWith(state.childPid!, state.started));
   const current: SpawnedState = session === null ? "exited" : prompt ? "needs-user" : session === "none" ? fresh ? "starting" : "unknown"
     : session === "idle" ? state.turn ?? (fresh && noRound ? "starting" : "unknown") : "working";
   return {
+    ...(state.exited && state.notice === "exited" && state.held && job.spawner !== null && !muted
+      ? { unconfirmedSummary: state.held } : {}),
     id: job.id, address: spawnAddress(job, state), host: job.host, dir: job.dir, state: current,
     why: session === "idle" ? oneLine(state.why ?? "", 300) : "", prompt,
     sinceMs: session === "idle" || session === null ? (state.turnAt === undefined ? null : now - state.turnAt) : null,
-    started: state.started, rounds: state.rounds ?? 0, watching: alive && pidAlive(state.watcherPid ?? state.wrapperPid), muted: spawnMuted(job.id, env), spawner: job.spawner,
+    started: state.started, rounds: state.rounds ?? 0, watching: alive && pidAlive(state.watcherPid ?? state.wrapperPid), muted, spawner: job.spawner,
   };
 }
 

@@ -23,6 +23,8 @@
 
 The spawner hears about each round. When a session repeats a reported status and the same nonempty reason, the watcher saves the count and includes it with the next notice or exit. A changed reason, an unclear status or a truncated reason still gets its own notice unless the worker already reported it.
 
+If the exit summary cannot start its DM process, the watcher tries once more. A timeout or nonzero exit can mean the message was already stored, so the watcher does not replay it. Check `ocs spawned --all --json` for `unconfirmedSummary` and verify the inbox before following up.
+
 | What happened | Urgency | When it is not sent |
 |---|---|---|
 | Finished a round, last line `[ocs-status: done] <reason>` | result | the session already told the spawner (below) |
