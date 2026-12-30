@@ -233,6 +233,7 @@ describe("CLI", () => {
         OCS_CLAUDE_NATIVE_SESSIONS_DIR: join(home, "claude-sessions"),
       },
     });
+    if (proc.exitCode == null) throw new Error(`CLI exited without a status: ${proc.stderr.toString()}`);
     return { code: proc.exitCode, stdout: proc.stdout.toString(), stderr: proc.stderr.toString(), home };
   }
   const stored = (home: string) => existsSync(join(home, "channels")) ? readdirSync(join(home, "channels")) : [];

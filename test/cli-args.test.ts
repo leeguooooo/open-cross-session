@@ -28,6 +28,7 @@ function runCli(args: string[]): { code: number; stderr: string; stdout: string 
       OCS_CLAUDE_NATIVE_SESSIONS_DIR: join(home, "claude-sessions"),
     },
   });
+  if (proc.exitCode == null) throw new Error(`CLI exited without a status: ${proc.stderr.toString()}`);
   return {
     code: proc.exitCode,
     stderr: proc.stderr.toString(),
