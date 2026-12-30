@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.58
+
 - `ocs spawn` collects repeated status lines with the same reason and includes them in the next notice. A change or an error still wakes the coordinator (#166).
 
 ## 0.9.57
