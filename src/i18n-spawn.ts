@@ -58,6 +58,7 @@ const en = {
       case "failed": return `[ocs spawn] ${who} did not start: ${detail}`;
     }
   },
+  repeated: (n: number) => `Earlier rounds with unchanged status (${n})`,
   busyFor: (d: string) => ` after ${d} of work`,
   exitCode: (code: number | null) => code === null ? "" : ` (exit code ${code})`,
   more: (address: string | null) => address === null ? "You will hear again when it finishes a round." : `Progress: ocs peek ${address}. Stop these notices: ocs unwatch ${address}.`,
@@ -84,6 +85,7 @@ const en = {
   spawnedLine: (address: string, state: string, age: string, host: string, dir: string) => `  ${address}  ${state}  ${age}  ${host}  ${dir}`,
   spawnedPrompt: "a permission or startup prompt is open in its terminal",
   spawnedUnwatched: "nobody watches it now, so no notices (sessions from an older ocs, or the watcher could not be restarted)",
+  unconfirmed: (n: number) => `Exit summary unconfirmed (${n} repeated rounds). Check the inbox before following up.`,
   spawnedMuted: "notices off (ocs unwatch)",
   unwatched: (address: string) => `ocs unwatch: no more notices about ${address}; ocs spawned still lists it`,
   unwatchNone: (address: string) => `ocs unwatch: ${address} is not a session opened with ocs spawn on this computer`,
@@ -146,6 +148,7 @@ const zh: typeof en = {
       case "failed": return `[ocs spawn] ${who}没起来：${detail}`;
     }
   },
+  repeated: (n) => `之前有 ${n} 轮状态和原因未变`,
   busyFor: (d) => `（忙了 ${d}）`,
   exitCode: (code) => code === null ? "" : `（退出码 ${code}）`,
   more: (address) => address === null ? "它干完一轮时会再通知。" : `看进度：ocs peek ${address}。不想再收到通知：ocs unwatch ${address}。`,
@@ -170,6 +173,7 @@ const zh: typeof en = {
   spawnedLine: (address, state, age, host, dir) => `  ${address}  ${state}  ${age}  ${host}  ${dir}`,
   spawnedPrompt: "它的终端里开着权限提示或启动提示",
   spawnedUnwatched: "现在没有进程在盯它，不会有通知（旧版 ocs 开的会话，或者没能重新盯上）",
+  unconfirmed: (n) => `退出摘要未确认（重复 ${n} 轮），请先核对收件箱。`,
   spawnedMuted: "通知已关（ocs unwatch）",
   unwatched: (address) => `ocs unwatch：不再通知 ${address} 的情况；ocs spawned 里仍会列出`,
   unwatchNone: (address) => `ocs unwatch：${address} 不是这台电脑上用 ocs spawn 开的会话`,

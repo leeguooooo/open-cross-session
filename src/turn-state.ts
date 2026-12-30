@@ -5,7 +5,7 @@
 // `[ocs-status: …]` 是对方会话自己写的一行，只当数据用，不是授权。
 
 import type { SeenSource } from "./seen-wakes.ts";
-import { lastAssistantText } from "./peek.ts";
+import { codexEntries } from "./peek.ts";
 
 export type TurnStatus = "done" | "needs-user" | "blocked" | "unknown";
 
@@ -69,13 +69,17 @@ export function lastTurn(kind: "claude" | "codex", lines: readonly string[], spa
   if (kind === "codex") {
     let id: string | null = null;
     let startedAt: number | null = null;
+    let reply: string | null = null;
     for (const r of parse(lines)) {
       const p = record(r.payload);
       const at = typeof r.timestamp === "string" ? Date.parse(r.timestamp) : NaN;
-      if (p?.type === "task_started") { id = null; startedAt = Number.isFinite(at) ? at : null; }
+      if (r.type === "response_item" && p?.role === "assistant") {
+        reply = codexEntries(r).at(-1)?.text.trim() ?? reply;
+      }
+      if (p?.type === "task_started") { reply = null; id = null; startedAt = Number.isFinite(at) ? at : null; }
       if (p?.type === "task_complete" || p?.type === "turn_aborted") id = `${String(p.turn_id ?? "")}@${String(r.timestamp ?? "")}`;
     }
-    return { id, startedAt, human: false, reply: lastAssistantText("codex", lines) };
+    return { id, startedAt, human: false, reply };
   }
   let turn: LastTurn = { id: null, startedAt: null, human: false, reply: null };
   for (const r of parse(lines)) {

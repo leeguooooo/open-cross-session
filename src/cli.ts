@@ -1582,6 +1582,7 @@ async function cmdSpawned(parsed: Parsed): Promise<void> {
   }
   for (const e of entries) {
     console.log(SP.spawnedLine(e.address ?? SP.noAddress, SP.spawnedState[e.state]!, e.sinceMs === null ? "-" : formatDuration(e.sinceMs), e.host, e.dir));
+    if (e.unconfirmedSummary) console.log(`      ${SP.unconfirmed(e.unconfirmedSummary.count)}`);
     if (e.prompt) console.log(`      ${SP.spawnedPrompt}`);
     else if (e.why !== "") console.log(`      > ${e.why}`);
     if (e.state !== "exited" && e.muted) console.log(`      ${SP.spawnedMuted}`);

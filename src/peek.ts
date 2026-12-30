@@ -93,7 +93,7 @@ function claudeEntries(r: Record<string, unknown>): PeekEntry[] {
   return out;
 }
 
-function codexEntries(r: Record<string, unknown>): PeekEntry[] {
+export function codexEntries(r: Record<string, unknown>): PeekEntry[] {
   const p = rec(r.payload);
   if (r.type !== "response_item" || p === null) return [];
   if (p.type === "message") {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ocs spawn` collects repeated status lines with the same reason and includes them in the next notice. A change or an error still wakes the coordinator (#166).
+
 ## 0.9.57
 
 - New `ocs bar` for status bars and other programs: one JSON answer with the id, name and unread count of every live Claude session, plus the LAN state. It replaces three commands per session. Like `ocs inbox`, it saves the read cursor over messages a session has already seen and sends overdue wakes.

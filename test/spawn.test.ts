@@ -435,7 +435,7 @@ test("#154: the last typed input is shown for checking, and 'unclear' when the r
 });
 
 /** A watcher over a fake host: each step is what the host shows; the clock jumps 6 s per look. */
-async function watchRounds(steps: Array<"busy" | "idle" | "waiting">, turn: (looks: number) => LastTurn | null, before: (id: string, env: NodeJS.ProcessEnv) => void = () => {}) {
+async function watchRounds(steps: Array<"busy" | "idle" | "waiting">, turn: (looks: number) => LastTurn | null, before: (id: string, env: NodeJS.ProcessEnv) => void = () => {}, outcomes: Array<number | null | "not-started"> = []) {
   const home = tempDir("ocs-spawn-");
   const env = { OCS_HOME: home, OCS_CLAUDE_NATIVE_SESSIONS_DIR: join(home, "none") };
   const job = createSpawnJob({ dir: home, host: "claude", prompt: "t", spawner: "claude-aaaa0001", spawnerIsClaude: true, launcher: "tmux", mode: null, lang: "en", ocsHome: home }, env);
@@ -453,7 +453,7 @@ async function watchRounds(steps: Array<"busy" | "idle" | "waiting">, turn: (loo
       pollMs: 5,
       observe: () => { clock += 6000; const step = steps[looks++]; if (step === undefined) { host.kill(); return "idle"; } return step; },
       turn: () => turn(looks),
-      notify: async (_to, body, _env, level) => { sent.push({ level, body }); return 0; },
+      notify: async (_to, body, _env, level) => { sent.push({ level, body }); return outcomes.length ? outcomes.shift()! : 0; },
     });
   } finally {
     Date.now = realNow;
@@ -554,6 +554,11 @@ test("ocs spawned: a session whose process is gone is exited, never 'waiting for
     // Opened by an older ocs: no watcher pid on record.
     expect(at({})).toMatchObject({ state: "exited", prompt: false, watching: false });
     expect(at({ notice: "idle", noticeExit: 0 })).toMatchObject({ state: "exited", prompt: false });
+    const held = { count: 2, status: "blocked" as const, why: "CI" };
+    expect(at({ exited: true, notice: "exited", held, noticeExit: 3 }).unconfirmedSummary).toEqual(held);
+    expect(at({ notice: "exited", held, noticeExit: null, watcherPid: dead.pid }).unconfirmedSummary).toEqual(held);
+    expect(at({ notice: "exited", held, noticeExit: null, watcherPid: live.pid }).unconfirmedSummary).toBeUndefined();
+    expect(at({ exited: true, notice: "exited", noticeExit: 0 }).unconfirmedSummary).toBeUndefined();
     // The watcher still waits to see whether Rex brings the session back.
     expect(at({ watcherPid: live.pid })).toMatchObject({ state: "unknown", prompt: false });
     // The process runs and never reached a conversation: that is the start-up prompt.
@@ -587,5 +592,68 @@ test("#150: the task tells the worker how to mark urgency and end each turn", ()
     const text = spawnMessages(lang).footer("claude-aaaa0001");
     for (const part of ["--as-decision", "--as-result", "--as-fyi", "[ocs-status: done]", "[ocs-status: needs-user]", "[ocs-status: blocked]"]) expect(text).toContain(part);
     expect(spawnMessages(lang).footer(null, true)).not.toContain("ocs-status");
+  }
+});
+
+test("#166: hold repeated status and reason until a change, without losing rounds", async () => {
+  const { sent, state } = await watchRounds(["busy", "idle", "idle", "idle", "idle", "busy", "idle", "idle", "idle", "busy", "idle", "idle", "idle"],
+    (n) => n < 6 ? T1("a", "[ocs-status: blocked] CI") : n < 10 ? T1("b", "still waiting\n[ocs-status: blocked] CI") : T1("c", "[ocs-status: blocked] approval"));
+  expect(sent.map(s => s.level)).toEqual(["decision", "decision"]);
+  expect(sent[1]!.body).toContain("CI");
+  expect(sent[1]!.body).toContain("approval");
+  expect(state).toMatchObject({ rounds: 3, turnId: "c", why: "approval" });
+});
+
+test("#166: never fold unknown, truncated, or changed states", async () => {
+  for (const [a,b] of [["?", "?"], ["[ocs-status: done] " + "a".repeat(301), "[ocs-status: done] " + "a".repeat(302)], ["[ocs-status: blocked] CI", "[ocs-status: done] CI"]] as const) {
+    const { sent } = await watchRounds(["busy", "idle", "idle", "idle", "idle", "busy", "idle", "idle", "idle"],
+      n => n < 6 ? T1("a", a) : T1("b", b));
+    expect(sent).toHaveLength(2);
+    for (const notice of sent) expect(notice.body).toContain(" is idle");
+    expect(sent[1]!.body).not.toContain("Earlier rounds");
+    expect(sent[1]!.body).toContain(b);
+  }
+});
+
+test("#166: after a worker DM, attach the unchanged round to exit", async () => {
+  const { sent, state } = await watchRounds(["busy", "idle", "idle", "idle", "idle", "busy", "idle", "idle", "idle"],
+    n => T1(n < 6 ? "a" : "b", "[ocs-status: blocked] CI"),
+    (id, env) => recordWorkerReport(id, { at: Date.now() + 5000, level: "decision" }, env));
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.body).toContain("unchanged status (1)");
+  expect(sent[0]!.body).toContain("[blocked] CI");
+  expect(state.notice).toBe("exited");
+  expect(state.held).toBeUndefined();
+});
+
+test("#166: an aborted Codex turn without text cannot inherit the previous status", async () => {
+  const lines = [
+    { type: "task_started" },
+    { type: "message", role: "assistant", content: [{ type: "output_text", text: "[ocs-status: blocked] CI" }] },
+    { type: "task_complete", turn_id: "a" },
+    { type: "task_started" },
+    { type: "turn_aborted", turn_id: "b" },
+  ].map((payload, i) => JSON.stringify({ timestamp: new Date(i * 1000).toISOString(), type: i === 1 ? "response_item" : "event_msg", payload }));
+  const first = lastTurn("codex", lines.slice(0, 3));
+  const aborted = lastTurn("codex", ["bad json", ...lines]);
+  expect(first.reply).toBe("[ocs-status: blocked] CI");
+  expect(aborted.reply).toBeNull();
+  const { sent } = await watchRounds(["busy", "idle", "idle", "idle", "idle", "busy", "idle", "idle", "idle"], n => n < 6 ? first : aborted);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]!.body).toContain("State unclear");
+  expect(sent[1]!.body).not.toContain("blocked] CI");
+});
+
+test("#166: retry an exit summary only if its DM could not start, once", async () => {
+  for (const result of [0, "not-started", 3, null] as const) {
+    const retry = result === "not-started" || result === 0;
+    const { sent, state } = await watchRounds(["busy", "idle", "idle", "idle", "idle", "busy", "idle", "idle", "idle"],
+      n => T1(n < 6 ? "a" : "b", "[ocs-status: blocked] CI"), undefined, retry ? [0, "not-started", result] : [0, result]);
+    expect(sent).toHaveLength(retry ? 3 : 2);
+    expect(sent[1]!.body).toContain("unchanged status (1)");
+    if (retry) expect(sent[2]!.body).toBe(sent[1]!.body);
+    expect(state.exited).toBe(true);
+    expect(state.held?.count).toBe(result === 0 ? undefined : 1);
+    expect(state.noticeExit).toBe(result === "not-started" ? null : result);
   }
 });
