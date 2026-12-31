@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.60
+
 - ocs installed with Homebrew (`brew install leeguooooo/tap/ocs`) names Homebrew's fixed link in the login item of `ocs lan` and in the processes it starts later. Before, they named the folder of one version, which `brew upgrade` deletes.
 
 ## 0.9.59
