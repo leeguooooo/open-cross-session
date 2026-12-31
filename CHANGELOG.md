@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `notify-when-idle` no longer wakes you a second time for what the session has just told you itself: with a result or a question in the two minutes before it goes idle, or any other message in the last 20 seconds, there is no idle notice.
+
 ## 0.9.63
 
 - `ocs spawn` can open the new session in Ghostty: with `--via ghostty`, or by itself when it runs inside Ghostty and there is no Rex or tmux (#169). Before, that opened a Terminal window.
