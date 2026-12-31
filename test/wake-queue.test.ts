@@ -5,9 +5,10 @@ import { CLAUDE_NATIVE_SESSIONS_DIR_ENV } from "../src/claude-inject.ts";
 import { claudeShortId } from "../src/names.ts";
 import { claimSpawnJob, createSpawnJob, saveSpawnState } from "../src/spawn.ts";
 import { parseSeenWakes } from "../src/seen-wakes.ts";
-import { appendMessage, channelLogPath, isOcsMessage, readMessages, readRoutedMessages, saveCursor, type MessageLevel } from "../src/store.ts";
+import { deliveryOf } from "../src/delivery-state.ts";
+import { appendMessage, appendReceipt, channelLogPath, isOcsMessage, readMessages, readRoutedMessages, saveCursor, type MessageLevel } from "../src/store.ts";
 import {
-  alsoMessages, enqueueWake, kickWakeQueues, loadWakeQueue, runWakeQueue, settleWakes, takeWakes, wakeQueueDir, wakeQueueKey, type QueuedWake,
+  ALREADY_HAD, alsoMessages, enqueueWake, kickWakeQueues, loadWakeQueue, runWakeQueue, settleWakes, takeWakes, wakeQueueDir, wakeQueueKey, type QueuedWake,
 } from "../src/wake-queue.ts";
 import { wakeNote, WAKE_NOTE_MAX_BYTES, type AlsoMessage } from "../src/wake.ts";
 import { fakeClaudeInbox, userFrame, type InboundPolicy } from "./fake-claude";
@@ -174,6 +175,42 @@ describe("#154: the queue", () => {
   });
 });
 
+describe("#172: where a message is", () => {
+  const state = (env: NodeJS.ProcessEnv, seq: number) => deliveryOf("chat", seq, env)?.state;
+  test("waiting with its time, unknown after an unclear send, null for no such message", () => {
+    const env = home();
+    const item = post(env, "one");
+    expect(state(env, item.seq)).toBe("none");
+    enqueueWake(target, item, env, noSpawn);
+    expect(deliveryOf("chat", item.seq, env)).toMatchObject({ state: "waiting", targets: [{ to: "worker-a", due: expect.any(String) }] });
+    const taken = takeWakes(target, env)!;
+    expect(state(env, item.seq)).toBe("sending");
+    settleWakes(taken, "unknown", env, noSpawn);
+    expect(state(env, item.seq)).toBe("unknown");
+    expect(deliveryOf("chat", 99, env)).toBeNull();
+  });
+
+  test("read while it waited: no wake, but a receipt that says why", () => {
+    const env = home();
+    const item = post(env, "one");
+    enqueueWake(target, item, env, noSpawn);
+    saveCursor("chat", "worker-a", item.seq, env);
+    expect(takeWakes(target, env)).toBeNull();
+    expect(deliveryOf("chat", item.seq, env)).toMatchObject({ state: "handed", targets: [{ detail: ALREADY_HAD }] });
+  });
+
+  test("several receivers: the one it has not reached decides", () => {
+    const env = home();
+    const item = post(env, "one");
+    appendReceipt({ channel: "chat", seq: item.seq, to: "other", status: "accepted", env });
+    expect(state(env, item.seq)).toBe("handed");
+    enqueueWake(target, item, env, noSpawn);
+    expect(state(env, item.seq)).toBe("waiting");
+    appendReceipt({ channel: "chat", seq: item.seq, to: "worker-a", status: "refused", env });
+    expect(state(env, item.seq)).toBe("not-delivered");
+  });
+});
+
 describe.skipIf(process.platform === "win32")("#154: real CLI, real sockets", () => {
   const CLI = join(import.meta.dir, "..", "src", "cli.ts");
   function fixture(status: string, extra: Record<string, string> = {}, policy: InboundPolicy = "accept", sessionId = "peer-sess") {
@@ -213,6 +250,11 @@ describe.skipIf(process.platform === "win32")("#154: real CLI, real sockets", ()
       expect(text).toContain("still watching");
       await sleep(5000);
       expect(f.inbox.frames).toHaveLength(1);
+      // #172: the one taken along has a receipt of its own.
+      const { channel, seq } = JSON.parse(fyi.out) as { channel: string; seq: number };
+      const state = await f.run("delivery", channel, String(seq), "--json");
+      expect(JSON.parse(state.out)).toMatchObject({ channel, seq, state: "handed", targets: [{ to: "worker-a", state: "handed" }] });
+      expect((await f.run("delivery", channel, "99", "--json")).code).toBe(1);
     } finally { f.close(); }
   }, T);
 
@@ -253,6 +295,10 @@ describe.skipIf(process.platform === "win32")("#154: real CLI, real sockets", ()
       await sleep(3000);
       expect(f.inbox.frames).toHaveLength(1);
       expect(loadWakeQueue(key, f.env)).toBeNull();
+      // #172: held applies to the FYI too, also when the wait for its release is over; it is never called handed.
+      const inFyi = readdirSync(join(f.env.OCS_HOME!, "channels")).filter((n) => n.endsWith(".jsonl")).map((n) => n.slice(0, -6))
+        .find((c) => readMessages(c, { env: f.env }).some((m) => m.body === "still watching"))!;
+      expect(["held", "unknown"]).toContain(deliveryOf(inFyi, 1, f.env)!.state);
     } finally { f.close(); }
   }, T);
 

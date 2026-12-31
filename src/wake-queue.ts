@@ -23,7 +23,7 @@ import { listOcsNames } from "./names.ts";
 import { listOpenCodeSessions } from "./opencode.ts";
 import { listPiSessions } from "./pi-sessions.ts";
 import { seenKey, seenWakes, type SeenSource } from "./seen-wakes.ts";
-import { acquireLock, CHANNEL_RE, loadCursor, ocsHome, readRoutedMessages, type RoutedOcsMessage } from "./store.ts";
+import { acquireLock, appendReceipt, CHANNEL_RE, loadCursor, ocsHome, readRoutedMessages, type RoutedOcsMessage } from "./store.ts";
 import type { AlsoMessage, WakeLang } from "./wake.ts";
 import type { NoticeSender } from "./wake-receipt.ts";
 
@@ -76,6 +76,11 @@ const targetId = (t: NoticeSender): string | null =>
   : t.kind === "hermes" ? t.sessionKey
   : t.kind === "antigravity" ? t.conversationId
   : t.sessionId;
+
+/** 回执里的 `to`：和各宿主唤醒时用的名字一样，只供人看。 */
+export const targetLabel = (t: NoticeSender): string => t.kind === "claude" ? t.name : `${t.kind}-${targetId(t)}`;
+/** 排队期间接收方自己已经拿到了，没有再叫醒。 */
+export const ALREADY_HAD = "no wake needed, the receiver already had it";
 
 /** 会话 id 大小写有意义（OpenCode），又要当文件名：取摘要。没有会话 id 就没有清单。 */
 export function wakeQueueKey(target: NoticeSender): string | null {
@@ -234,7 +239,7 @@ function seenSource(target: NoticeSender): SeenSource | null {
 }
 
 /** 接收方已经读过的（读游标，或它自己的会话记录里已经有这条）。日志里没有的也不用再提。 */
-function unreadOnly(target: NoticeSender, items: readonly QueuedWake[], env: NodeJS.ProcessEnv): QueuedWake[] {
+function unreadOnly(target: NoticeSender, items: readonly QueuedWake[], env: NodeJS.ProcessEnv, had: QueuedWake[] = []): QueuedWake[] {
   if (items.length === 0) return [];
   const id = targetId(target)!;
   const seen = seenWakes(seenSource(target), env);
@@ -242,17 +247,19 @@ function unreadOnly(target: NoticeSender, items: readonly QueuedWake[], env: Nod
     ...listOcsNames(env).filter((n) => n.kind === target.kind && n.id.toLowerCase() === id.toLowerCase()).map((n) => n.name)];
   const logs = new Map<string, RoutedOcsMessage[]>();
   return items.filter((item) => {
-    if (seen.has(seenKey(item.channel, item.seq))) return false;
+    if (seen.has(seenKey(item.channel, item.seq))) { had.push(item); return false; }
     let log = logs.get(item.channel);
     if (log === undefined) logs.set(item.channel, log = readRoutedMessages(item.channel, { env }));
     const message = log.find((m) => m.seq === item.seq);
     if (message === undefined) return false;
     const consumers = message.to_identity === undefined ? names : [...names, identityCursorConsumer(message.to_identity)];
-    return !consumers.some((c) => { try { return loadCursor(item.channel, c, env) >= item.seq; } catch { return false; } });
+    const read = consumers.some((c) => { try { return loadCursor(item.channel, c, env) >= item.seq; } catch { return false; } });
+    if (read) had.push(item);
+    return !read;
   });
 }
 
-export interface TakenWakes { key: string; id: string; target: NoticeSender; items: QueuedWake[] }
+export interface TakenWakes { key: string; id: string; at: number; target: NoticeSender; items: QueuedWake[] }
 
 /** 要紧的在前：结果、仅供知晓、只提一句的；同级按时间。 */
 const rank = (item: QueuedWake) => (item.passive === "maybe" ? 2 : item.level === "result" ? 0 : 1);
@@ -263,17 +270,23 @@ export function takeWakes(target: NoticeSender, env: NodeJS.ProcessEnv = process
   // 绝大多数叫醒没有清单：不建目录、不加锁。
   if (key === null || loadWakeQueue(key, env) === null) return null;
   const now = Date.now();
-  return update(key, env, (existing) => {
+  const had: QueuedWake[] = [];
+  const taken = update<TakenWakes | null>(key, env, (existing) => {
     if (existing === null) return { queue: null, value: null };
     const queue = tidy(existing, now);
-    const items = unreadOnly(target, queue.pending, env).sort((a, b) => rank(a) - rank(b) || a.at - b.at);
+    const items = unreadOnly(target, queue.pending, env, had).sort((a, b) => rank(a) - rank(b) || a.at - b.at);
     if (items.length === 0 || !ready(items)) return { queue: { ...queue, pending: items }, value: null };
     const id = randomUUID();
     return {
       queue: { ...queue, pending: [], inflight: [...queue.inflight, { id, at: now, pid: process.pid, items }] },
-      value: { key, id, target, items },
+      value: { key, id, at: now, target, items },
     };
   });
+  // 不用再叫醒了，但发送方仍然要能查到它的去向（#172）。
+  for (const item of had) try {
+    appendReceipt({ channel: item.channel, seq: item.seq, to: targetLabel(target), status: "accepted", detail: ALREADY_HAD, env });
+  } catch { /* 只是展示信息 */ }
+  return taken;
 }
 
 /** sent：发出去了；failed：确定没发出去，放回来重试；unknown：可能到了，不再单独发。 */
@@ -292,6 +305,21 @@ export function settleWakes(taken: TakenWakes, outcome: "sent" | "failed" | "unk
     const next = { ...queue, inflight: queue.inflight.filter((b) => b.id !== taken.id), pending: [...queue.pending, ...back] };
     try { ensureWatcher(taken.key, next, env, now, spawn); } catch { /* 下一次发消息或 who / inbox 再派 */ }
     return { queue: next, value: undefined };
+  });
+}
+
+/** 一条消息此刻在哪些接收方的清单里（只读，给 `ocs delivery`）。 */
+export function queuedAt(channel: string, seq: number, env: NodeJS.ProcessEnv = process.env): Array<{ to: string; state: "waiting" | "sending" | "unknown"; due?: number }> {
+  let files: string[];
+  try { files = readdirSync(wakeQueueDir(env)); } catch { return []; }
+  return files.filter((f) => f.endsWith(".json")).flatMap((f): Array<{ to: string; state: "waiting" | "sending" | "unknown"; due?: number }> => {
+    const q = loadWakeQueue(f.slice(0, -5), env);
+    if (q === null) return [];
+    const to = targetLabel(q.target), at = { channel, seq };
+    if (q.inflight.some((b) => b.items.some((i) => same(i, at)))) return [{ to, state: "sending" as const }];
+    const item = q.pending.find((p) => same(p, at));
+    if (item === undefined) return [];
+    return [item.passive === "maybe" ? { to, state: "unknown" as const } : { to, state: "waiting" as const, ...(item.passive === undefined ? { due: item.due } : {}) }];
   });
 }
 

@@ -51,6 +51,8 @@ export interface WakeJob {
   fromName: string;
   channel: string;
   seq: number;
+  /** 跟着这次叫醒一起到的别的消息（§8）：每条都要有自己的回执（#172）。 */
+  also?: Array<{ channel: string; seq: number }>;
   sender: NoticeSender | null;
   lang: Lang;
   /** helper 起来后回填，供 sweepWakeJobs 清理被 SIGKILL 的 helper 留下的 socket。 */
@@ -299,6 +301,7 @@ export async function wakeClaudeTracked(
     fromName: input.from,
     channel: input.channel,
     seq: input.seq,
+    ...(input.also === undefined || input.also.length === 0 ? {} : { also: input.also.map(({ channel, seq }) => ({ channel, seq })) }),
     sender: options.sender,
     lang: input.lang ?? "en",
   };

@@ -164,6 +164,7 @@ import { runWakeHelper } from "./wake-helper.ts";
 import { CODEX_WAKE_WATCH_COMMAND, runCodexWakeWatch, setCodexWakeWatcherCommand } from "./codex-defer.ts";
 import { setWakeHelperCommand, WAKE_HELPER_COMMAND, type NoticeSender } from "./wake-receipt.ts";
 import { kickWakeQueues, runWakeQueue, setWakeQueueCommand, WAKE_QUEUE_COMMAND } from "./wake-queue.ts";
+import { deliveryOf } from "./delivery-state.ts";
 import { MESSAGE_LEVELS, type MessageLevel } from "./store.ts";
 import {
   checkUpgrade,
@@ -214,6 +215,7 @@ const COMMAND_SPECS: Record<string, CommandSpec> = {
   },
   dm: { value: ["as", "inherit", "batch", "project"], bool: ["notify-when-idle", "no-wake", "json", ...LEVEL_FLAGS], minPos: 1, maxPos: null },
   stats: { value: [], bool: ["json"], minPos: 0, maxPos: 1 },
+  delivery: { value: [], bool: ["json"], minPos: 2, maxPos: 2 },
   inbox: { value: ["as", "session"], bool: ["json"], minPos: 0, maxPos: 0 },
   read: { value: ["as", "since"], bool: ["json", "peek", "include-self"], minPos: 1, maxPos: 1 },
   "notify-when-idle": { value: [], bool: [], minPos: 1, maxPos: 1 },
@@ -2096,6 +2098,7 @@ ocs dm <name-or-id> "<text>" --project <project>  # refuse unless the target wor
 ocs dm <name> "<text>" --no-wake # stored only; peer must read/inbox later
 ocs dm <name> --batch tasks.json # JSON array of related tasks, one message/delivery
 ocs stats [channel] --json        # observed message outcomes and batch counts
+ocs delivery <channel> <seq>      # where one message is: waiting, handed, held, not-delivered, unknown (never "read")
 ocs dm <name> "<text>" --inherit <old-dm-channel>  # one-time history binding
 ocs inbox                        # unread threads attributable to this identity
 ocs send <channel> "<text>"      # post into a channel; @<name> wakes that agent
@@ -2679,6 +2682,15 @@ async function main(): Promise<void> {
     case "stats": {
       const stats = trafficStats(parsed.positional[0]);
       console.log(parsed.flags.has("json") ? JSON.stringify(stats) : JSON.stringify(stats, null, 2));
+      break;
+    }
+    case "delivery": {
+      const [channel, seq] = [parsed.positional[0]!, Number(parsed.positional[1])];
+      if (!CHANNEL_RE.test(channel)) fail(M.failReadChannel(channel));
+      if (!Number.isInteger(seq) || seq < 1) fail(M.failDeliverySeq);
+      const found = deliveryOf(channel, seq);
+      if (found === null) fail(M.failDeliveryNone(channel, seq));
+      console.log(parsed.flags.has("json") ? JSON.stringify(found) : JSON.stringify(found, null, 2));
       break;
     }
     case "inbox":

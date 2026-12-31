@@ -1,8 +1,8 @@
 import { listOpenCodeSessions, opencodeTargetName, wakeOpenCodeSession } from "./opencode.ts";
 import { startDeliveryObservation, writeTraffic, type TrafficOutcome } from "./traffic.ts";
-import { alsoMessages, enqueueWake, SESSION_ENV_KEYS, settleWakes, takeWakes, wakeTargetState, type TakenWakes } from "./wake-queue.ts";
+import { alsoMessages, enqueueWake, SESSION_ENV_KEYS, settleWakes, takeWakes, targetLabel, wakeTargetState, type TakenWakes } from "./wake-queue.ts";
 import { formatDuration } from "./idle.ts";
-import type { MessageLevel } from "./store.ts";
+import { appendReceipt, readReceipts, type MessageLevel } from "./store.ts";
 // 投递阶梯（消息此前已落盘，这里只负责唤醒）。
 //
 // 本来内联在 cli.ts 里、直接 console.log + 改退出码；局域网守护进程收到远端 DM 后要走
@@ -140,10 +140,26 @@ async function queued<I extends QueueableInput>(target: NoticeSender, label: str
     reached = await send(taken === null ? input : { ...input, also: alsoMessages(taken.items, env) }, watched);
     result = !reached ? "failed" : outcome();
   } finally {
-    if (taken !== null) settleWakes(taken, result, env);
+    if (taken !== null) { if (result === "sent" && !watched.refused()) recordTaken(taken, input, env); settleWakes(taken, result, env); }
   }
   deliveredHook?.(target, input, reached && result === "sent" && !watched.refused());
   return reached;
+}
+
+/**
+ * 排过队的每条都要留下回执（#172）。Claude 的由 helper 写（被扣、被拒只有它知道），已经有的不再写；
+ * 别的宿主、Windows、经 channel 投递的没有 helper，在这里写「已交出」。
+ */
+function recordTaken(taken: TakenWakes, lead: { channel: string; seq: number }, env: NodeJS.ProcessEnv): void {
+  const t = taken.target;
+  // helper 用的是会话此刻的名字，排队以后改过名也要对得上。
+  const live = t.kind === "claude" ? listNativeSessions(env).find((s) => s.sessionId === t.sessionId)?.name : undefined;
+  const to = live ?? targetLabel(t);
+  for (const item of taken.items) try {
+    if ((readReceipts(item.channel, { env }).get(item.seq) ?? []).some((r) => r.to === to && Date.parse(r.ts) >= taken.at)) continue;
+    const own = item.channel === lead.channel && item.seq === lead.seq;
+    appendReceipt({ channel: item.channel, seq: item.seq, to, status: "accepted", ...(own ? {} : { detail: `with #${lead.channel} seq ${lead.seq}` }), env });
+  } catch { /* 只是展示信息 */ }
 }
 
 /** 旁听一次投递的结果：sent = 交出去了；failed = 确定没发出去（或只并进了 Codex 自己的积压），可以再发。 */
@@ -181,6 +197,7 @@ export async function deliverQueuedWakes(taken: TakenWakes, M: Catalog, env: Nod
   const id = writeTraffic(event, env);
   const result = await trackDelivery(input.channel, input.seq, sink, async (observed) =>
     (await sendTo(target, input, M, observed, env)) ? outcome() : "failed" as const, env);
+  if (result === "sent" && !sink.refused()) recordTaken(taken, input, env);
   writeTraffic({ ...event, outcome: result === "sent" ? "accepted" : result }, env, id);
   return result;
 }
