@@ -215,6 +215,16 @@ export function createIdleSubscription(
 }
 
 /**
+ * Homebrew 每个版本一个目录，升级后删掉旧的。写进开机启动项、或留给以后再启动的进程的路径，
+ * 要用它一直保留的 opt 链接。
+ */
+export function stablePath(path: string): string {
+  const m = /^(.*)\/Cellar\/([^/]+)\/[^/]+\/(.+)$/.exec(path);
+  const stable = m && `${m[1]}/opt/${m[2]}/${m[3]}`;
+  return stable && existsSync(stable) ? stable : path;
+}
+
+/**
  * 自身可执行命令：源码模式是 `bun src/cli.ts`，编译后的单文件二进制 argv[1] 是虚拟的
  * `/$bunfs/root/...`（磁盘上不存在），此时只用 execPath 本身。
  */
@@ -227,7 +237,7 @@ export function selfCommand(): string[] {
   if ((runtime === "bun" || runtime === "bun.exe") && typeof script === "string" && existsSync(script)) {
     return [process.execPath, script];
   }
-  return [process.execPath];
+  return [stablePath(process.execPath)];
 }
 
 /** 派出脱离终端的 watcher 进程并把 pid 记进订阅。 */

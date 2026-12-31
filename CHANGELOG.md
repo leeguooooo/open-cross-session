@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- ocs installed with Homebrew (`brew install leeguooooo/tap/ocs`) names Homebrew's fixed link in the login item of `ocs lan` and in the processes it starts later. Before, they named the folder of one version, which `brew upgrade` deletes.
+
 ## 0.9.59
 
 - `ocs spawned` says what each session is for: its `--title`, or the first sentence of the task. Sessions that wait for the user come first, then the blocked ones, and one that exited shows how its last round ended and why. `--json` has these as `name` and `last`, and `why` is now also filled for exited sessions.
