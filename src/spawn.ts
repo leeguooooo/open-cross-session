@@ -1,7 +1,7 @@
 // `ocs spawn`（#131）：把一件事交给另一个目录里的新 agent 会话，开在看得见的终端里，并在它每轮干完、等人处理、
 // 退出或没起来时通知发起方。
 //
-// 安全形状：所有终端（rex / tmux / Terminal / iTerm / wt / 无头）只运行 `<ocs> _spawn-run <uuid>`。任务正文只
+// 安全形状：所有终端（rex / tmux / Terminal / iTerm / Ghostty / wt / 无头）只运行 `<ocs> _spawn-run <uuid>`。任务正文只
 // 落在 0600 的任务文件里，由这个包装进程按 argv 数组交给宿主——永远不拼进 shell、AppleScript 或 cmd.exe 字符串。
 // 任务文件靠原子 rename 认领，终端恢复、重开都不会把同一件事跑第二遍。
 //
@@ -34,8 +34,8 @@ import { neutralizeWakeBody, truncateUtf8 } from "./wake.ts";
 export const SPAWN_RUN_COMMAND = "_spawn-run";
 export const SPAWN_WATCH_COMMAND = "_spawn-watch";
 export type SpawnHost = "claude" | "codex";
-export type Launcher = "rex" | "tmux" | "terminal" | "iterm" | "wt" | "headless";
-export const LAUNCHERS: readonly Launcher[] = ["rex", "tmux", "terminal", "iterm", "wt", "headless"];
+export type Launcher = "rex" | "tmux" | "terminal" | "iterm" | "ghostty" | "wt" | "headless";
+export const LAUNCHERS: readonly Launcher[] = ["rex", "tmux", "terminal", "iterm", "ghostty", "wt", "headless"];
 
 export interface SpawnJob {
   v: 1;
@@ -309,9 +309,16 @@ export interface LauncherEnv {
   has: (bin: string) => boolean;
   /** Rex 服务端在跑（装了但没开不算「看得见」）。 */
   rexUp: () => boolean;
+  /** Ghostty 装了，而且能用脚本在新窗口里输入命令。 */
+  ghostty: () => boolean;
 }
 
-/** 选终端：Rex → 当前 tmux → macOS iTerm/Terminal → Windows Terminal → 后台 tmux → 无头。 */
+/** 老版本的 Ghostty 没有脚本接口：看它自带的接口文件，不去启动它。 */
+export function ghosttyTakesInput(app = "/Applications/Ghostty.app"): boolean {
+  try { return readFileSync(join(app, "Contents", "Resources", "Ghostty.sdef"), "utf8").includes('name="initial input"'); } catch { return false; }
+}
+
+/** 选终端：Rex → 当前 tmux → macOS iTerm/Ghostty/Terminal → Windows Terminal → 后台 tmux → 无头。 */
 export function pickLauncher(via: string | undefined, e: LauncherEnv): { ok: true; launcher: Launcher } | { ok: false; reason: "bad" | "unavailable" } {
   const available = (l: Launcher): boolean => {
     switch (l) {
@@ -319,6 +326,7 @@ export function pickLauncher(via: string | undefined, e: LauncherEnv): { ok: tru
       case "tmux": return e.has("tmux");
       case "terminal": return e.platform === "darwin";
       case "iterm": return e.platform === "darwin" && existsSync("/Applications/iTerm.app");
+      case "ghostty": return e.platform === "darwin" && e.ghostty();
       case "wt": return e.platform === "win32" && e.has("wt");
       case "headless": return true;
     }
@@ -329,7 +337,12 @@ export function pickLauncher(via: string | undefined, e: LauncherEnv): { ok: tru
   }
   if (available("rex")) return { ok: true, launcher: "rex" };
   if (e.env.TMUX !== undefined && e.env.TMUX !== "" && e.has("tmux")) return { ok: true, launcher: "tmux" };
-  if (e.platform === "darwin") return { ok: true, launcher: e.env.TERM_PROGRAM === "iTerm.app" && available("iterm") ? "iterm" : "terminal" };
+  if (e.platform === "darwin") {
+    if (e.env.TERM_PROGRAM === "iTerm.app" && available("iterm")) return { ok: true, launcher: "iterm" };
+    // cmux 也自称 ghostty。
+    if (e.env.TERM_PROGRAM === "ghostty" && e.env.__CFBundleIdentifier !== "com.cmuxterm.app" && available("ghostty")) return { ok: true, launcher: "ghostty" };
+    return { ok: true, launcher: "terminal" };
+  }
   // Windows Terminal 还没在真机上验过：只在 --via wt 时用。
   if (e.has("tmux")) return { ok: true, launcher: "tmux" };
   return { ok: true, launcher: "headless" };
@@ -369,6 +382,15 @@ export function launchCommand(launcher: Launcher, self: readonly string[], id: s
         'tell application "iTerm"',
         "set w to (create window with default profile)",
         `tell current session of w to write text ${appleString(run.map(shq).join(" "))}`,
+        "end tell",
+      ].join("\n")] };
+    case "ghostty":
+      // 输入到它的 shell 里，不用 command：那样不经过用户的 shell 配置，PATH 上可能没有 claude / codex。
+      return { cmd: "osascript", args: ["-e", [
+        'tell application "Ghostty"',
+        "set c to new surface configuration",
+        `set initial input of c to ${appleString(run.map(shq).join(" "))} & linefeed`,
+        "new window with configuration c",
         "end tell",
       ].join("\n")] };
     case "wt":

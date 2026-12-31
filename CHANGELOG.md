@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ocs spawn` can open the new session in Ghostty: with `--via ghostty`, or by itself when it runs inside Ghostty and there is no Rex or tmux (#169). Before, that opened a Terminal window.
+
 ## 0.9.62
 
 - Every message that leaves the wake queue in a combined wake now gets its own delivery receipt. Before, only the first message of a combined wake had one, and the sender of the others was never told what became of them (#172).

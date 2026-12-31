@@ -158,7 +158,7 @@ ocs spawn ../web-client --host codex -- "Add a regression test for expired login
 ocs spawn ../web-client --title "login links" --rex-session workers -- "Fix the failing login test"
 ```
 
-OCS prefers a running Rex session, where you can watch the work and answer prompts. Other options include tmux, Terminal, iTerm, Windows Terminal (`--via wt`) and headless execution. OCS tells the session that ran `spawn` when startup needs your attention and each time the new session finishes a round without having reported it: done, waiting for you, blocked or unclear. `ocs spawned` lists these sessions and what each one waits for; `ocs unwatch` stops the notices for one of them. Only you can approve a folder trust prompt.
+OCS prefers a running Rex session, where you can watch the work and answer prompts. Other options include tmux, Terminal, iTerm, Ghostty, Windows Terminal (`--via wt`) and headless execution. OCS tells the session that ran `spawn` when startup needs your attention and each time the new session finishes a round without having reported it: done, waiting for you, blocked or unclear. `ocs spawned` lists these sessions and what each one waits for; `ocs unwatch` stops the notices for one of them. Only you can approve a folder trust prompt.
 
 [Spawn and peek](docs/spawn.md) · [Managed runs](docs/spawn.md#managed-headless-runs-on-macos-and-linux) · [Receiver and worker roles](docs/session-roles.md)
 

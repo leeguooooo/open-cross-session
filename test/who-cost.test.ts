@@ -1,6 +1,6 @@
 // `ocs who` 会被常驻进程反复调用，它的 CPU 几乎全在子进程上。这里守住全机扫描的次数。
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { autoCleanupTempDirs, tempDir } from "./tmp";
 autoCleanupTempDirs();
@@ -21,7 +21,10 @@ test.skipIf(process.platform === "win32")("who 只取一次全机进程表；没
   for (const [name, out] of [["ps", "  1 0 ?? /sbin/launchd"], ["lsof", ""]] as const) {
     writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${log}"\necho "${out}"\n`);
     chmodSync(join(bin, name), 0o755);
+    // macOS 首次执行新脚本要先扫描，机器忙时会超过 ps 的超时，脚本没跑就被杀。先空跑一次，不算进次数。
+    expect(Bun.spawnSync([join(bin, name)]).exitCode).toBe(0);
   }
+  rmSync(log);
   const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli.ts"), "who", "--json"], {
     env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, OCS_HOME: join(home, "ocs"), CODEX_HOME: join(home, "codex"), OCS_NO_UPDATE_CHECK: "1" },
     cwd: home, stdout: "pipe", stderr: "pipe",

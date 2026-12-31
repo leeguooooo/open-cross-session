@@ -158,7 +158,7 @@ ocs spawn ../web-client --host codex -- "给过期登录链接补一个回归测
 ocs spawn ../web-client --title "登录链接" --rex-session workers -- "修好失败的登录测试"
 ```
 
-OCS 优先在已运行的 Rex 里打开新会话，方便你随时查看进度或接手。还支持 tmux、Terminal、iTerm、Windows Terminal（`--via wt`）和无界面运行。
+OCS 优先在已运行的 Rex 里打开新会话，方便你随时查看进度或接手。还支持 tmux、Terminal、iTerm、Ghostty、Windows Terminal（`--via wt`）和无界面运行。
 
 启动时如果卡在需要你确认的步骤，OCS 会通知发起的那个会话。新会话每干完一轮、自己又没汇报过，也会通知：做完、等你处理、卡住，或者状态不清楚。`ocs spawned` 列出开过的会话和各自在等什么，`ocs unwatch` 关掉某一个的通知。首次打开目录时的信任提示需要你本人确认。
 

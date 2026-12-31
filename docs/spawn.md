@@ -9,6 +9,7 @@
 | `rex` | Rex's server is running (recommended: you can watch, take over and answer prompts; agents read the screen with `rex capture`) | yes (macOS) |
 | `tmux` | inside tmux (`$TMUX`), or as a detached session when tmux is installed and nothing else fits | yes (macOS) |
 | `terminal` / `iterm` | macOS, no Rex / tmux | no |
+| `ghostty` | macOS, no Rex / tmux, and `spawn` runs inside Ghostty. It needs a Ghostty that takes scripts (tried with 1.4.0); with an older one Terminal is used, and `--via ghostty` is an error. macOS asks once whether Ghostty may be controlled | yes (Claude, macOS) |
 | `wt` | only when asked for (Windows Terminal) | no |
 | `headless` | nothing else; `claude -p` / `codex exec`, output in `~/.ocs/spawn/<id>.log` | yes (Claude and Codex, macOS) |
 

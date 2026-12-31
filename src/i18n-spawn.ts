@@ -5,10 +5,10 @@ import type { TurnStatus } from "./turn-state.ts";
 export type SpawnEventKind = "idle" | "waiting" | "no-session" | "exited" | "failed";
 
 const en = {
-  usage: "usage: ocs spawn <dir> [--host claude|codex] [--via rex|tmux|terminal|iterm|wt|headless] [--mode <permission-mode>] [--title <text>] [--rex-session <id|name>] [--no-report] [--json] -- <task>|-\n       ocs spawned [--all] [--json]\n       ocs unwatch <session>\n       ocs peek <session> [--turns <n> | --last-human] [--json]",
+  usage: "usage: ocs spawn <dir> [--host claude|codex] [--via rex|tmux|terminal|iterm|ghostty|wt|headless] [--mode <permission-mode>] [--title <text>] [--rex-session <id|name>] [--no-report] [--json] -- <task>|-\n       ocs spawned [--all] [--json]\n       ocs unwatch <session>\n       ocs peek <session> [--turns <n> | --last-human] [--json]",
   noDir: (dir: string) => `ocs spawn: not a directory: ${dir}`,
   badHost: (host: string) => `ocs spawn: unknown --host ${host} (claude or codex)`,
-  badVia: (via: string) => `ocs spawn: unknown --via ${via} (rex, tmux, terminal, iterm, wt or headless)`,
+  badVia: (via: string) => `ocs spawn: unknown --via ${via} (rex, tmux, terminal, iterm, ghostty, wt or headless)`,
   viaUnavailable: (via: string) => `ocs spawn: --via ${via} is not available here`,
   launchFailed: (via: string, detail: string) => `ocs spawn: could not open the ${via} terminal: ${detail}`,
   notStarted: (via: string) => `ocs spawn: the ${via} terminal opened, but ocs did not start in it within 15 s; check that terminal`,
@@ -21,7 +21,7 @@ const en = {
   log: (path: string) => `  log:     ${path}`,
   report: (spawner: string) => `  you (${spawner}) get one notice each time it finishes a round without having told you itself, and one each time it stops at a prompt only the user can answer. ocs spawned lists your sessions; ocs unwatch <address> stops the notices.`,
   modeClaudeOnly: "ocs spawn: --mode is only for --host claude",
-  where: (l: string, opened: string | null) => ({ rex: "a Rex pane", tmux: `tmux ${opened ?? ""}`.trim(), terminal: "a Terminal window", iterm: "an iTerm window", wt: "a Windows Terminal window", headless: "the background (headless)" } as Record<string, string>)[l] ?? l,
+  where: (l: string, opened: string | null) => ({ rex: "a Rex pane", tmux: `tmux ${opened ?? ""}`.trim(), terminal: "a Terminal window", iterm: "an iTerm window", ghostty: "a Ghostty window", wt: "a Windows Terminal window", headless: "the background (headless)" } as Record<string, string>)[l] ?? l,
   trust: "  first time in a folder (or with new hooks) it stops at a startup prompt such as \"trust this folder\"; the user has to answer it in that terminal (ocs never does).",
   rexHint: "  tip: with Rex installed, ocs spawn opens the session in a visible Rex pane and you can read its screen with rex capture.",
   rexSessionOnly: "ocs spawn: --rex-session only works with --via rex",
@@ -98,10 +98,10 @@ const en = {
 };
 
 const zh: typeof en = {
-  usage: "用法: ocs spawn <目录> [--host claude|codex] [--via rex|tmux|terminal|iterm|wt|headless] [--mode <权限模式>] [--title <标签名>] [--rex-session <id|名字>] [--no-report] [--json] -- <任务>|-\n      ocs spawned [--all] [--json]\n      ocs unwatch <会话>\n      ocs peek <会话> [--turns <条数> | --last-human] [--json]",
+  usage: "用法: ocs spawn <目录> [--host claude|codex] [--via rex|tmux|terminal|iterm|ghostty|wt|headless] [--mode <权限模式>] [--title <标签名>] [--rex-session <id|名字>] [--no-report] [--json] -- <任务>|-\n      ocs spawned [--all] [--json]\n      ocs unwatch <会话>\n      ocs peek <会话> [--turns <条数> | --last-human] [--json]",
   noDir: (dir) => `ocs spawn: 不是目录：${dir}`,
   badHost: (host) => `ocs spawn: 不认识的 --host ${host}（claude 或 codex）`,
-  badVia: (via) => `ocs spawn: 不认识的 --via ${via}（rex、tmux、terminal、iterm、wt 或 headless）`,
+  badVia: (via) => `ocs spawn: 不认识的 --via ${via}（rex、tmux、terminal、iterm、ghostty、wt 或 headless）`,
   viaUnavailable: (via) => `ocs spawn: 这台机器上用不了 --via ${via}`,
   launchFailed: (via, detail) => `ocs spawn: 打不开 ${via} 终端：${detail}`,
   notStarted: (via) => `ocs spawn: ${via} 终端开了，但 15 秒内 ocs 没在里面跑起来；去那个终端看看`,
@@ -114,7 +114,7 @@ const zh: typeof en = {
   log: (path) => `  日志：${path}`,
   report: (spawner) => `  你（${spawner}）会收到通知：它每干完一轮、自己又没跟你说过时一条，每停在一个要用户处理的提示上一条。ocs spawned 列出你开的会话；ocs unwatch <地址> 不再通知。`,
   modeClaudeOnly: "ocs spawn: --mode 只用于 --host claude",
-  where: (l, opened) => ({ rex: " Rex 面板里", tmux: ` tmux ${opened ?? ""} 里`, terminal: " Terminal 新窗口里", iterm: " iTerm 新窗口里", wt: " Windows Terminal 新窗口里", headless: "后台（无头）" } as Record<string, string>)[l] ?? l,
+  where: (l, opened) => ({ rex: " Rex 面板里", tmux: ` tmux ${opened ?? ""} 里`, terminal: " Terminal 新窗口里", iterm: " iTerm 新窗口里", ghostty: " Ghostty 新窗口里", wt: " Windows Terminal 新窗口里", headless: "后台（无头）" } as Record<string, string>)[l] ?? l,
   trust: "  第一次进某个目录（或者 hooks 有变化）会停在启动提示上，比如「信任文件夹」，要用户自己去那个终端里处理（ocs 不会替他点）。",
   rexHint: "  提示：装了 Rex 的话，ocs spawn 会把会话开在看得见的 Rex 面板里，还能用 rex capture 看它的屏幕。",
   rexSessionOnly: "ocs spawn: --rex-session 只能和 --via rex 一起用",
