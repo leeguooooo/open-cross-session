@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ocs spawned` says what each session is for: its `--title`, or the first sentence of the task. Sessions that wait for the user come first, then the blocked ones, and one that exited shows how its last round ended and why. `--json` has these as `name` and `last`, and `why` is now also filled for exited sessions.
+
 ## 0.9.58
 
 - `ocs spawn` collects repeated status lines with the same reason and includes them in the next notice. A change or an error still wakes the coordinator (#166).

@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSy
 import { join } from "node:path";
 import { spawnMessages } from "../src/i18n-spawn.ts";
 import {
-  listSpawns, muteSpawn, nextRound, recordWorkerReport, REPORT_NEAR_END_MS, reviveSpawnWatch, spawnedEntry, suppressedByReport, type SpawnState,
+  listSpawns, muteSpawn, nextRound, recordWorkerReport, REPORT_NEAR_END_MS, reviveSpawnWatch, spawnedEntry, spawnName, urgentFirst, suppressedByReport, type SpawnState,
   NEVER_WORKED_MS, NO_SESSION_MS, SPAWN_RUN_COMMAND, WAITING_MS, chooseRexSession, claimSpawnJob, claimSpawnWatch, cleanTitle, createSpawnJob, hostArgv, launchCommand, loadSpawnState,
   pickLauncher, resumeGraceMs, runSpawnRun, runSpawnWatch, saveSpawnState, screenOf, spawnMarker, spawnLabel, spawnNotice, spawnStep, type LauncherEnv, type SpawnWatch,
 } from "../src/spawn.ts";
@@ -656,4 +656,27 @@ test("#166: retry an exit summary only if its DM could not start, once", async (
     expect(state.held?.count).toBe(result === 0 ? undefined : 1);
     expect(state.noticeExit).toBe(result === "not-started" ? null : result);
   }
+});
+
+test("ocs spawned: each has a name, one that exited says how its last round ended, and who waits comes first", () => {
+  const home = tempDir("ocs-spawn-");
+  const env = { OCS_HOME: home };
+  const make = (prompt: string, title?: string, host: "claude" | "codex" = "claude") => createSpawnJob({ dir: home, host, prompt: prompt + spawnMessages("en").footer("claude-aaaa0001", true), spawner: "claude-aaaa0001", spawnerIsClaude: true, launcher: "rex", mode: null, lang: "en", ocsHome: home, ...(title ? { title } : {}) }, env);
+  const job = make("\n## 把导出接口改成分页。先看 v1.2 的文档\n第二行");
+  expect(spawnName(job)).toBe("把导出接口改成分页");
+  expect(spawnName(make("Fix the v1.2 export. Then test it"))).toBe("Fix the v1.2 export");
+  expect(spawnName(make("x\x1b[2J" + "y".repeat(90)))).toHaveLength(60);
+  expect(spawnName(make("anything", "Paging", "codex"))).toBe("Paging");
+  expect(spawnName(make("", undefined, "codex"))).toBe("");
+  claimSpawnJob(job.id, env);
+  const state = { id: job.id, wrapperPid: process.pid, childPid: process.pid, started: 1000, host: "claude" as const, dir: home, sessionId: job.sessionId, turn: "blocked" as const, why: "CI is\x1b[2J down", turnAt: 5000 };
+  saveSpawnState(state, env);
+  const at = (now: "idle" | "busy") => spawnedEntry(listSpawns(env)[0]!, env, 65_000, () => now);
+  const open = at("idle"), busy = at("busy");
+  expect(open).toMatchObject({ name: "把导出接口改成分页", state: "blocked", last: null });
+  saveSpawnState({ ...state, exited: true }, env);
+  const gone = at("idle");
+  expect(gone).toMatchObject({ state: "exited", last: "blocked", why: "CI is[2J down" });
+  const asks = { ...open, state: "needs-user" as const };
+  expect(urgentFirst([gone, busy, open, asks])).toEqual([asks, open, gone, busy]);
 });

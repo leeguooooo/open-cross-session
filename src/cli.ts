@@ -34,7 +34,7 @@ import { oneLine, peekEntries, resolvePeekTarget } from "./peek.ts";
 import { lastHumanInput } from "./turn-state.ts";
 import {
   SPAWN_RUN_COMMAND, listSpawns, muteSpawn, recordWorkerReport, reviveSpawnWatch, spawnedEntry, createSpawnJob, dropSpawnJob, launchCommand, onPath, openTerminal, pickLauncher, pruneSpawnFiles,
-  SPAWN_WATCH_COMMAND, chooseRexSession, cleanTitle, listRexSessions, renameRexWindow, runSpawnRun, runSpawnWatch, screenCommand, spawnDir, spawnAddress, spawnLabel, spawnLogPath, stalledSpawns, startHeadless, waitForSpawnState, type RexSessionChoice, type SpawnHost,
+  SPAWN_WATCH_COMMAND, chooseRexSession, cleanTitle, listRexSessions, renameRexWindow, urgentFirst, runSpawnRun, runSpawnWatch, screenCommand, spawnDir, spawnAddress, spawnLabel, spawnLogPath, stalledSpawns, startHeadless, waitForSpawnState, type RexSessionChoice, type SpawnHost,
 } from "./spawn.ts";
 import { findCursorWorker, stopCursorWorker } from "./cursor.ts";
 import { CURSOR_WORKER_COMMAND, cursorLaunch, parseCursorOptions, runCursorWorker, startCursorWorker } from "./cursor-worker.ts";
@@ -1447,7 +1447,8 @@ async function cmdSpawn(parsed: Parsed): Promise<void> {
   if (mode !== null && host !== "claude") fail(SP.modeClaudeOnly);
   const viaFlag = parsed.flags.get("via");
   const titleFlag = parsed.flags.get("title");
-  const title = cleanTitle(typeof titleFlag === "string" ? titleFlag : basename(dir)) ?? "ocs";
+  const given = typeof titleFlag === "string" ? cleanTitle(titleFlag) : null;
+  const title = given ?? cleanTitle(basename(dir)) ?? "ocs";
   const rexFlag = parsed.flags.get("rex-session");
   const rexSession = typeof rexFlag === "string" ? rexFlag : undefined;
   if (rexSession !== undefined && typeof viaFlag === "string" && viaFlag !== "rex") fail(SP.rexSessionOnly);
@@ -1464,7 +1465,7 @@ async function cmdSpawn(parsed: Parsed): Promise<void> {
   pruneSpawnFiles();
   const job = createSpawnJob({
     dir, host, prompt: prompt + SP.footer(spawner, launcher === "rex"), spawner, spawnerIsClaude: owner?.kind === "claude",
-    launcher, mode, lang: LANG, ocsHome: ocsHome(),
+    launcher, mode, lang: LANG, ocsHome: ocsHome(), ...(given === null ? {} : { title: given }),
   });
   const insideTmux = (process.env.TMUX ?? "") !== "";
   const label = spawnLabel(dir, job.id);
@@ -1580,8 +1581,8 @@ async function cmdSpawned(parsed: Parsed): Promise<void> {
     console.log(SP.spawnedNone);
     return;
   }
-  for (const e of entries) {
-    console.log(SP.spawnedLine(e.address ?? SP.noAddress, SP.spawnedState[e.state]!, e.sinceMs === null ? "-" : formatDuration(e.sinceMs), e.host, e.dir));
+  for (const e of urgentFirst(entries)) {
+    console.log(SP.spawnedLine(e.address ?? SP.noAddress, e.name, SP.spawnedState[e.state]! + (e.last === null ? "" : SP.spawnedLast(SP.spawnedState[e.last]!)), e.sinceMs === null ? "-" : formatDuration(e.sinceMs), e.host, e.dir));
     if (e.unconfirmedSummary) console.log(`      ${SP.unconfirmed(e.unconfirmedSummary.count)}`);
     if (e.prompt) console.log(`      ${SP.spawnedPrompt}`);
     else if (e.why !== "") console.log(`      > ${e.why}`);
