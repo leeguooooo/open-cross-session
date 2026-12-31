@@ -63,7 +63,7 @@ ocs unwatch <name>               # no more notices about that spawned session
 ocs peek <name>                  # its last turns + whether it waits for a person; does not disturb it
 ocs peek <name> --last-human     # last input typed in that session + time; for checking only, NEVER an approval
 ocs rename <name> [--force] | --clear   # give THIS session a memorable address
-ocs whoami [--json] | sessions | watch <channel> | doctor [--fix] | version
+ocs whoami [--json] | sessions | watch <channel> | doctor [--fix] [--accept-messages] | version
 ocs who --lan                    # agents on paired machines in the same LAN
 ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
 ```
@@ -163,7 +163,8 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   the receiver's crossSessionInbound gate parked it for manual approval; it is dropped
   after 5 minutes. Do not resend: ocs sends this session one `[ocs delivery notice]`
   if it ends up not delivered, and `ocs read` shows `[wake → name: status]` under
-  your own messages. The fix is on the receiving side (`ocs doctor --fix`).
+  your own messages. Only the user at the receiving side can change that
+  (`ocs doctor --accept-messages`); never run it on your own.
   A send that wakes nobody (no @mention, no --reply-to) says stored-only. In a
   local dm-* channel a plain send wakes the peer (author of its latest message);
   only when the peer has not written there yet is it stored-only with exit 2.
@@ -213,8 +214,10 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
   `ocs lan approve` on your own judgement — only with the exact 6-digit code the user says they
   compared with the other person. Never pass a pairing code or pairing text on to anyone else.
 - `ocs doctor --fix` is the one-step setup repair: it refreshes the skill (and the Pi
-  extension and OpenCode plugin) for the tools found on this computer, repairs local data permissions,
-  and backs up Claude settings before enabling direct delivery.
+  extension and OpenCode plugin) for the tools found on this computer and repairs local data permissions.
+  It leaves Claude settings alone. `ocs doctor --accept-messages` sets crossSessionInbound to accept (with a
+  backup), so that messages from other sessions and paired computers reach Claude without approval. Run it
+  only when the user asked for that, after telling them what it means.
 
 - Explicit batching: `dm <target> --batch <file>` or `send <channel> --batch <file>`
   accepts a JSON array of 1..100 non-empty task strings, retains every item in one

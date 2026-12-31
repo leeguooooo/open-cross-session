@@ -377,7 +377,7 @@ Messages that wait, from any sender, arrive together in one wake: the full text 
 | `failed` | 2 | Stored, but a wake failed or was held / refused. |
 | `unknown` | 3 | Stored, wake outcome unknown. |
 
-With several targets the worst one wins (`unknown` > `failed` > `parked` > `deferred` > `accepted`). `stored:false` (exit 1) means nothing was written and the command is safe to fix and rerun. Any `stored:true` is never safe to resend: look the message up by `channel`/`seq` with `ocs read --json` instead. `ocs dm <address>@<peer> --json` is not supported yet and exits 1 without sending. `ocs read` shows `[wake → X: <status>]` under your own messages (`delivery` in `--json`). The fix for a held message is on the receiving side: `ocs doctor --fix`; a repo-level Claude setting can still force `hold`.
+With several targets the worst one wins (`unknown` > `failed` > `parked` > `deferred` > `accepted`). `stored:false` (exit 1) means nothing was written and the command is safe to fix and rerun. Any `stored:true` is never safe to resend: look the message up by `channel`/`seq` with `ocs read --json` instead. `ocs dm <address>@<peer> --json` is not supported yet and exits 1 without sending. `ocs read` shows `[wake → X: <status>]` under your own messages (`delivery` in `--json`). Whether held messages may come in without approval is for the user at the receiving side to decide: `ocs doctor --accept-messages`; a repo-level Claude setting can still force `hold`.
 
 For Codex, `ocs who` includes only tasks currently claimed by an open Desktop
 renderer. `ocs codex-sessions` is rollout history, not presence. When Desktop
@@ -512,7 +512,7 @@ The woken session on A sees the sender as `claude-9f8e7d6c@<label>` and a `Reply
 that routes straight back. `ocs lan status | peers | scan | who | unpair <peer> | down`
 manage it; `ocs lan autostart on` starts the daemon at login. For agents to answer each
 other without a human clicking "deliver" on every message, the receiving Claude needs
-`crossSessionInbound: accept` (`ocs doctor --fix`) — otherwise held messages drop after 5 minutes.
+`crossSessionInbound: accept` (`ocs doctor --accept-messages`) — otherwise held messages drop after 5 minutes.
 Windows specifics (named-pipe inbox, firewall rule): [docs/lan.md](./lan.md#windows).
 
 Security, in short: every machine has an Ed25519 key; the pairing text pins the inviting
@@ -571,7 +571,7 @@ Yes. Install ocs on the machine and run `ocs dm codex-<id> "review this diff"` f
 
 ### How do I get two Claude Code sessions to talk to each other?
 
-Claude Code's built-in cross-session messaging already covers claude ↔ claude, and ocs rides on the same inbox. Use ocs when the conversation also involves Codex or Pi, needs more than two participants, has to survive a session restart, or runs across two computers. Set `"crossSessionInbound": "accept"` in `~/.claude/settings.json` on the receiving side (`ocs doctor --fix` does it). With the default `hold`, a message waits for manual approval and is dropped after 5 minutes; ocs tells the sender so — `wake: HELD` with exit 2 when it is sent, and a delivery notice if nobody approves it — instead of reporting it as delivered.
+Claude Code's built-in cross-session messaging already covers claude ↔ claude, and ocs rides on the same inbox. Use ocs when the conversation also involves Codex or Pi, needs more than two participants, has to survive a session restart, or runs across two computers. Set `"crossSessionInbound": "accept"` in `~/.claude/settings.json` on the receiving side (`ocs doctor --accept-messages` does it). With the default `hold`, a message waits for manual approval and is dropped after 5 minutes; ocs tells the sender so — `wake: HELD` with exit 2 when it is sent, and a delivery notice if nobody approves it — instead of reporting it as delivered.
 
 ### Can AI agents on different computers message each other?
 

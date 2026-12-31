@@ -209,7 +209,7 @@ describe("Claude 唤醒的投递回执：真 CLI + 真 helper", () => {
         '<cross-session-message from-name="ocs" from-mode="prompting">\n' +
           "[ocs delivery notice] seq 1 to worker-a in #chat was held for approval and NOT delivered: expired (Your held message expired without approval and was not delivered.).\n" +
           "The message is still in the channel log; worker-a will see it on `ocs inbox` / `ocs read chat`. Do not resend.\n" +
-          'Fix on the receiving side: `ocs doctor --fix` (sets "crossSessionInbound": "accept" in ~/.claude/settings.json). A repo-level setting can still force hold.\n' +
+          'For the person at the receiving side to decide: `ocs doctor --accept-messages` lets messages in without approval (sets "crossSessionInbound": "accept" in ~/.claude/settings.json). A repo-level setting can still force hold.\n' +
           "</cross-session-message>",
       );
       // 通知帧没有回执地址：收件箱策略还是 hold，但它不会被「扣留 → 再通知 → 再扣留…」
@@ -424,7 +424,7 @@ describe("helper 进程内行为", () => {
       const notice = userFrame(await f.inbox.nextFrame()).message.content;
       expect(notice).toContain("[ocs 投递通知] 发给 worker-a 的 #chat seq 1 被扣留待审，最终没有送达：unknown");
       expect(notice).toContain("请勿重发");
-      expect(notice).toContain("ocs doctor --fix");
+      expect(notice).toContain("ocs doctor --accept-messages");
       expect(loadWakeJob(j.id, f.env)).toBeNull();
     } finally {
       f.close();

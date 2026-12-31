@@ -343,7 +343,7 @@ CLI 在任何情况下都不自己再写一遍**——只有 helper 根本没派
 ```
 [ocs delivery notice] seq <N> to <target> in #<channel> was held for approval and NOT delivered: <status>[ (<reason>)].
 The message is still in the channel log; <target> will see it on `ocs inbox` / `ocs read <channel>`. Do not resend.
-Fix on the receiving side: `ocs doctor --fix` (sets "crossSessionInbound": "accept" in ~/.claude/settings.json). A repo-level setting can still force hold.
+For the person at the receiving side to decide: `ocs doctor --accept-messages` lets messages in without approval (sets "crossSessionInbound": "accept" in ~/.claude/settings.json). A repo-level setting can still force hold.
 ```
 
 中文：
@@ -351,7 +351,7 @@ Fix on the receiving side: `ocs doctor --fix` (sets "crossSessionInbound": "acce
 ```
 [ocs 投递通知] 发给 <target> 的 #<channel> seq <N> 被扣留待审，最终没有送达：<status>[（<reason>）]。
 消息还在频道日志里，<target> 跑 `ocs inbox` / `ocs read <channel>` 能看到。请勿重发。
-根治：在接收端跑 `ocs doctor --fix`（把 ~/.claude/settings.json 的 "crossSessionInbound" 设为 "accept"）。仓库级设置仍可能强制 hold。
+要不要改由接收端的用户决定：`ocs doctor --accept-messages` 让消息不用批准就进来（把 ~/.claude/settings.json 的 "crossSessionInbound" 设为 "accept"）。仓库级设置仍可能强制 hold。
 ```
 
 - 发送方 = 运行 `ocs` 的宿主会话（Claude / Codex / Pi），按各自载体投；不在任何会话里（裸 shell）

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `ocs doctor --fix` no longer changes Claude settings. Letting messages in without approval (`crossSessionInbound: accept`) is now a choice of its own, `ocs doctor --accept-messages`, and doctor says what it means. Computers where it is already set keep it.
+
 ## 0.9.60
 
 - ocs installed with Homebrew (`brew install leeguooooo/tap/ocs`) names Homebrew's fixed link in the login item of `ocs lan` and in the processes it starts later. Before, they named the folder of one version, which `brew upgrade` deletes.
