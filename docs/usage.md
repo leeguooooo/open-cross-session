@@ -403,7 +403,7 @@ message stays in the append-only log for recovery with `ocs inbox`.
 | `ocs notify-when-idle <name>` | One-shot: a `[Cross-session idle notice]` lands in your session when that Claude session next goes idle or exits (immediately if already idle; expires after 6h) |
 | `ocs spawn <dir> -- <task>` | Hand a task to a new Claude Code (`--host codex`: Codex) session in `<dir>`, opened in a visible terminal: a Rex pane first, then the current tmux, a Terminal/iTerm window, else headless (`--via` picks; `--via wt` for Windows Terminal). `--title` names the tab (default: the folder name); `--rex-session <id\|name>` picks the Rex session and creates a missing name. You get a notice each time it finishes a round without having told you itself (done, waiting for the user, blocked or unclear) and each time it stops at a prompt; the task asks it to `ocs dm` you at milestones. `--mode` passes a Claude permission mode you chose; `--no-report` skips both; `--json` |
 | `ocs peek <session>` | The last turns of a local session's own record (inputs, replies, tool calls) and whether it waits for a person; read-only. `--turns <n>`, `--json`. `--last-human`: the last input typed in that session and when, for checking only, not an approval |
-| `ocs spawned` | The sessions you opened with `ocs spawn`: state, idle time, what each waits for. `--all`, `--json` |
+| `ocs spawned` | The sessions you opened with `ocs spawn`: task, state, idle time, what each waits for. `--all`, `--json` |
 | `ocs unwatch <session>` | No more notices about that spawned session |
 | `ocs sessions` | List live Claude Code sessions |
 | `ocs codex-sessions` | List local Codex rollout history (`--limit <n>`); unlike `ocs who`, this does not imply the task is open or wakeable |

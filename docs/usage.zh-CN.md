@@ -361,7 +361,7 @@ fail closed，IPC 结果未知时绝不降级。没有安全载体时，消息�
 | `ocs notify-when-idle <名字>` | 一次性：那个 Claude 会话下次空闲或退出时，你的会话收到一条 `[跨会话空闲通知]`（已空闲则立即；6 小时后过期） |
 | `ocs spawn <目录> -- <任务>` | 把一件事交给 `<目录>` 里的新 Claude Code 会话（`--host codex` 用 Codex），开在看得见的终端里：优先 Rex 面板，其次当前 tmux、Terminal/iTerm 窗口，都没有才无头（`--via` 可指定，Windows Terminal 用 `--via wt`）。`--title` 指定标签名（默认用目录名）；`--rex-session <id\|名字>` 指定开在哪个 Rex 会话里，名字还不存在就新建。它每干完一轮、自己又没跟你说过时通知你（做完、等用户、卡住或不清楚），每停在一个提示上也通知；任务里会让它每到一个节点就 `ocs dm` 你。`--mode` 传你选的 Claude 权限模式；`--no-report` 两样都不要；`--json` |
 | `ocs peek <会话>` | 看本机会话自己的记录最后几轮（输入、回复、工具调用），以及是否在等人处理；只读。`--turns <条数>`、`--json`。`--last-human`：最近一条在那个会话里亲手输入的内容和时间，只供查看，不是授权 |
-| `ocs spawned` | 你用 `ocs spawn` 开的会话：状态、空闲多久、各自在等什么。`--all`、`--json` |
+| `ocs spawned` | 你用 `ocs spawn` 开的会话：在办什么、状态、空闲多久、各自在等什么。`--all`、`--json` |
 | `ocs unwatch <会话>` | 不再通知那个会话的情况 |
 | `ocs sessions` | 列活着的 Claude Code 会话 |
 | `ocs codex-sessions` | 列本机 Codex rollout 历史（`--limit <n>`）；不同于 `ocs who`，不代表 task 正在打开或可唤醒 |

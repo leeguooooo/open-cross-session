@@ -43,6 +43,8 @@ export interface SpawnJob {
   dir: string;
   host: SpawnHost;
   prompt: string;
+  /** 用户用 --title 给的名字；没给就没有（旧记录也没有）。 */
+  title?: string;
   /** 发起方的 ocs 地址；不在 agent 会话里发起时为 null（不通知、不让它回报）。 */
   spawner: string | null;
   /** 发起方是 Claude 会话：通知里才提 notify-when-idle（它只支持 Claude ↔ Claude）。 */
@@ -987,11 +989,26 @@ function startedWith(pid: number, spawned: number): boolean {
   return Date.now() - (((d! * 24 + h!) * 60 + min!) * 60 + s!) * 1000 - spawned < 60_000;
 }
 
+/** 列表里怎么称呼这件事：--title，没给就取任务正文的第一句。 */
+export function spawnName(job: Pick<SpawnJob, "title" | "prompt">): string {
+  const task = job.prompt.split("\n---\n")[0]!;
+  const line = task.split("\n").map((l) => oneLine(l, 1000).replace(/^[#>*\s-]+/, "")).find((l) => l !== "" && !l.startsWith("[ocs-spawn ")) ?? "";
+  return oneLine(job.title ?? (/^.*?(?:[。！？]|[.!?](?=\s|$))/.exec(line)?.[0] ?? line).replace(/[。.]$/, ""), 60);
+}
+
+/** 等用户的最前，卡住的其次，其余照原来的顺序；已退出的不提前。 */
+export function urgentFirst(entries: readonly SpawnedEntry[]): SpawnedEntry[] {
+  const rank = (e: SpawnedEntry) => (e.state === "needs-user" ? 0 : e.state === "blocked" ? 1 : 2);
+  return [...entries].sort((a, b) => rank(a) - rank(b));
+}
+
 export type SpawnedState = "starting" | "working" | "exited" | TurnStatus;
 export interface SpawnedEntry {
   unconfirmedSummary?: NonNullable<SpawnState["held"]>;
-  id: string; address: string | null; host: SpawnHost; dir: string; state: SpawnedState;
-  /** 它在等什么：worker 自己写的那句（对方可控的数据）；prompt = 终端里开着提示。 */
+  id: string; address: string | null; name: string; host: SpawnHost; dir: string; state: SpawnedState;
+  /** 已退出的：最后一轮记下的状态；没记过为 null。没退出的也是 null。 */
+  last: TurnStatus | null;
+  /** 它在等什么（已退出的：最后一轮说的）：worker 自己写的那句（对方可控的数据）；prompt = 终端里开着提示。 */
   why: string; prompt: boolean;
   /** 进入现在这个状态多久了；不知道为 null。 */
   sinceMs: number | null;
@@ -1013,8 +1030,9 @@ export function spawnedEntry({ job, state }: SpawnRecord, env: NodeJS.ProcessEnv
   return {
     ...(current === "exited" && state.notice === "exited" && state.held && job.spawner !== null && !muted
       ? { unconfirmedSummary: state.held } : {}),
-    id: job.id, address: spawnAddress(job, state), host: job.host, dir: job.dir, state: current,
-    why: session === "idle" ? oneLine(state.why ?? "", 300) : "", prompt,
+    id: job.id, address: spawnAddress(job, state), name: spawnName(job), host: job.host, dir: job.dir, state: current,
+    last: session === null ? state.turn ?? null : null,
+    why: session === "idle" || session === null ? oneLine(state.why ?? "", 300) : "", prompt,
     sinceMs: session === "idle" || session === null ? (state.turnAt === undefined ? null : now - state.turnAt) : null,
     started: state.started, rounds: state.rounds ?? 0, watching: alive && pidAlive(state.watcherPid ?? state.wrapperPid), muted, spawner: job.spawner,
   };
