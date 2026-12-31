@@ -377,7 +377,7 @@ Messages that wait, from any sender, arrive together in one wake: the full text 
 | `failed` | 2 | Stored, but a wake failed or was held / refused. |
 | `unknown` | 3 | Stored, wake outcome unknown. |
 
-With several targets the worst one wins (`unknown` > `failed` > `parked` > `deferred` > `accepted`). `stored:false` (exit 1) means nothing was written and the command is safe to fix and rerun. Any `stored:true` is never safe to resend: look the message up by `channel`/`seq` with `ocs read --json` instead. `ocs dm <address>@<peer> --json` is not supported yet and exits 1 without sending. `ocs read` shows `[wake → X: <status>]` under your own messages (`delivery` in `--json`). The fix for a held message is on the receiving side: `ocs doctor --fix`; a repo-level Claude setting can still force `hold`.
+With several targets the worst one wins (`unknown` > `failed` > `parked` > `deferred` > `accepted`). `stored:false` (exit 1) means nothing was written and the command is safe to fix and rerun. Any `stored:true` is never safe to resend: look the message up by `channel`/`seq` with `ocs read --json` instead. `ocs dm <address>@<peer> --json` is not supported yet and exits 1 without sending. `ocs read` shows `[wake → X: <status>]` under your own messages (`delivery` in `--json`). Whether held messages may come in without approval is for the user at the receiving side to decide: `ocs doctor --accept-messages`; a repo-level Claude setting can still force `hold`.
 
 For Codex, `ocs who` includes only tasks currently claimed by an open Desktop
 renderer. `ocs codex-sessions` is rollout history, not presence. When Desktop

@@ -338,7 +338,7 @@ ocs dm <ocs-who给出的目标地址> "你好" --as human
 | `failed` | 2 | 已落盘，但唤醒失败或被扣留 / 拒绝。 |
 | `unknown` | 3 | 已落盘，唤醒结果未知。 |
 
-多个目标时取最差的（`unknown` > `failed` > `parked` > `deferred` > `accepted`）。`stored:false`（退出码 1）表示什么都没写，改好参数重跑即可。只要 `stored:true` 就不能重发，要确认就用 `ocs read --json` 按 `channel`/`seq` 去查。`ocs dm <地址>@<对端> --json` 暂不支持，退出码 1，不发送。`ocs read` 会在自己发的消息下面显示 `[唤醒 → X: <状态>]`（`--json` 里是 `delivery`）。消息被扣留要在接收端解决：`ocs doctor --fix`；仓库级的 Claude 设置仍然可以强制 `hold`。
+多个目标时取最差的（`unknown` > `failed` > `parked` > `deferred` > `accepted`）。`stored:false`（退出码 1）表示什么都没写，改好参数重跑即可。只要 `stored:true` 就不能重发，要确认就用 `ocs read --json` 按 `channel`/`seq` 去查。`ocs dm <地址>@<对端> --json` 暂不支持，退出码 1，不发送。`ocs read` 会在自己发的消息下面显示 `[唤醒 → X: <状态>]`（`--json` 里是 `delivery`）。消息要不要不经批准就进来，由接收端的用户决定：`ocs doctor --accept-messages`；仓库级的 Claude 设置仍然可以强制 `hold`。
 
 Codex 侧，`ocs who` 只列当前被打开的 Desktop renderer 认领的 task；`ocs codex-sessions`
 只是 rollout 历史，不是在线状态。当 Desktop 明确返回 `unavailable`、`not-open` 或 `no-source`

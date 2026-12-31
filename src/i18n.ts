@@ -391,8 +391,10 @@ Usage:
       Experimental: start Claude Code with the ocs channel (messages arrive as <channel> events,
       no inbox hold, ocs_dm / ocs_send tools). See ocs claude --help.
   ocs doctor [--fix] [--accept-messages]
-      Health-check all wake paths; --fix safely repairs agent skills, the Pi extension,
-      data-directory permissions, and crossSessionInbound (backing up settings first).
+      Health-check all wake paths; --fix safely repairs agent skills, the Pi extension
+      and data-directory permissions. It leaves Claude settings alone.
+      --accept-messages lets messages from other sessions and paired computers reach Claude
+      without your approval (sets crossSessionInbound to accept, backing up settings first).
   ocs skill install [--for <tool,…>|all|auto]
       Install the skill, Pi extension and OpenCode 2.2.1+ plugin for the tools found on this
       computer. --for names tools it missed (remembered for upgrades); auto forgets them.
@@ -882,8 +884,9 @@ const zh: Catalog = {
       实验性：带 ocs channel 启动 Claude Code（消息以 <channel> 事件送达，不受收件箱扣留，
       带 ocs_dm / ocs_send 工具）。详见 ocs claude --help
   ocs doctor [--fix] [--accept-messages]
-      体检全部唤醒链；--fix 安全修复三端 skill、Pi 扩展、数据目录权限，
-      并在备份后把 crossSessionInbound 设为 accept
+      体检全部唤醒链；--fix 安全修复三端 skill、Pi 扩展、数据目录权限，不改 Claude 设置。
+      --accept-messages 让别的会话和已配对电脑发来的消息不经你批准就进入 Claude
+      （备份后把 crossSessionInbound 设为 accept）
   ocs skill install [--for <工具,…>|all|auto]
       给本机装了的工具安装 ocs skill、Pi 直投扩展和 OpenCode 2.2.1+ 插件。
       --for 指定漏认的工具（升级时也记得）；auto 清掉指定过的

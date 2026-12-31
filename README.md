@@ -179,7 +179,7 @@ Use the exact address from `ocs who`. For automation, `ocs who --json` exposes e
 
 | Host | Address | Setup |
 | --- | --- | --- |
-| Claude Code | `claude-<8hex>` or a name | For automatic inbound delivery, run `ocs doctor --accept-messages`. Messages then reach Claude without your approval. [Receipts](docs/delivery-receipts.md) |
+| Claude Code | `claude-<8hex>` or a name | For automatic inbound delivery, run `ocs doctor --accept-messages`. Messages then reach Claude without your approval, unless the repository sets `hold`. [Receipts](docs/delivery-receipts.md) |
 | Codex | `codex-<8hex>` | Keep the Desktop task open or use a supported terminal session. [Host requirements](docs/usage.md#who-can-be-woken) |
 | Pi | `pi-<8hex>` | Run `ocs skill install`, then reload or restart Pi. |
 | OpenCode | `opencode-ses_…` or `oc-<8hex>` | [Local plugin for 2.2.1+](docs/opencode.md) |
