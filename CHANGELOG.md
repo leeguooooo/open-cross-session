@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.61
+
 - `ocs doctor --fix` no longer changes Claude settings. Letting messages in without approval (`crossSessionInbound: accept`) is now a choice of its own, `ocs doctor --accept-messages`, and doctor says what it means. Computers where it is already set keep it.
 
 ## 0.9.60
