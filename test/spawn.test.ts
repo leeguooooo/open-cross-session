@@ -5,7 +5,7 @@ import { spawnMessages } from "../src/i18n-spawn.ts";
 import {
   listSpawns, muteSpawn, nextRound, recordWorkerReport, REPORT_NEAR_END_MS, reviveSpawnWatch, spawnedEntry, spawnName, urgentFirst, suppressedByReport, type SpawnState,
   NEVER_WORKED_MS, NO_SESSION_MS, SPAWN_RUN_COMMAND, WAITING_MS, chooseRexSession, claimSpawnJob, claimSpawnWatch, cleanTitle, createSpawnJob, hostArgv, launchCommand, loadSpawnState,
-  pickLauncher, resumeGraceMs, runSpawnRun, runSpawnWatch, saveSpawnState, screenOf, spawnMarker, spawnLabel, spawnNotice, spawnStep, type LauncherEnv, type SpawnWatch,
+  ghosttyTakesInput, pickLauncher, resumeGraceMs, runSpawnRun, runSpawnWatch, saveSpawnState, screenOf, spawnMarker, spawnLabel, spawnNotice, spawnStep, type LauncherEnv, type SpawnWatch,
 } from "../src/spawn.ts";
 import { lastHumanInput, lastTurn, parseTurnStatus, type LastTurn } from "../src/turn-state.ts";
 import { tempDir, autoCleanupTempDirs } from "./tmp";
@@ -17,7 +17,7 @@ const ID = "11111111-2222-4333-8444-555555555555";
 
 const envOf = (over: Partial<LauncherEnv> & { bins?: string[]; up?: boolean } = {}): LauncherEnv => ({
   platform: over.platform ?? "linux", env: over.env ?? {},
-  has: (bin) => (over.bins ?? []).includes(bin), rexUp: () => over.up ?? true,
+  has: (bin) => (over.bins ?? []).includes(bin), rexUp: () => over.up ?? true, ghostty: over.ghostty ?? (() => false),
 });
 
 test("launcher: Rex first when its server is up, then the current tmux, then a terminal window, then headless", () => {
@@ -33,9 +33,25 @@ test("launcher: Rex first when its server is up, then the current tmux, then a t
   expect(pickLauncher("screen", envOf({}))).toEqual({ ok: false, reason: "bad" });
 });
 
+test("Ghostty: when spawn runs inside it or it is asked for, not inside cmux, and not one that takes no scripts", () => {
+  const has = () => true, at = (env: Record<string, string>, ghostty = has) => pickLauncher(undefined, envOf({ platform: "darwin", env, ghostty }));
+  expect(at({ TERM_PROGRAM: "ghostty", __CFBundleIdentifier: "com.mitchellh.ghostty" })).toEqual({ ok: true, launcher: "ghostty" });
+  expect(at({ TERM_PROGRAM: "ghostty", __CFBundleIdentifier: "com.cmuxterm.app" })).toEqual({ ok: true, launcher: "terminal" });
+  expect(at({ TERM_PROGRAM: "ghostty" }, () => false)).toEqual({ ok: true, launcher: "terminal" });
+  expect(at({ TERM_PROGRAM: "Apple_Terminal" })).toEqual({ ok: true, launcher: "terminal" });
+  expect(pickLauncher("ghostty", envOf({ platform: "darwin", ghostty: has }))).toEqual({ ok: true, launcher: "ghostty" });
+  expect(pickLauncher("ghostty", envOf({ platform: "darwin" }))).toEqual({ ok: false, reason: "unavailable" });
+  expect(pickLauncher("ghostty", envOf({ platform: "linux", ghostty: has }))).toEqual({ ok: false, reason: "unavailable" });
+  const app = tempDir("ghostty-");
+  expect(ghosttyTakesInput(app)).toBe(false);
+  mkdirSync(join(app, "Contents", "Resources"), { recursive: true });
+  writeFileSync(join(app, "Contents", "Resources", "Ghostty.sdef"), '<property name="initial input" code="GScI"/>');
+  expect(ghosttyTakesInput(app)).toBe(true);
+});
+
 test("terminals only ever run <ocs> _spawn-run <id>: the task is not in any launcher command", () => {
   const self = ["/opt/o c s/bin's/ocs"];
-  for (const l of ["rex", "tmux", "terminal", "iterm", "wt"] as const) {
+  for (const l of ["rex", "tmux", "terminal", "iterm", "ghostty", "wt"] as const) {
     for (const inside of [true, false]) {
       const c = launchCommand(l, self, ID, "/work/dir", spawnLabel("/work/dir", ID), inside, "/home/o c s/.ocs")!;
       const all = [c.cmd, ...c.args].join("\n");
@@ -56,7 +72,7 @@ test("the screen read for the notice is the one spawn opened, never an inherited
   const env = { REX_BLOCK: "block:spawner", TMUX_PANE: "%9" };
   expect(screenOf("rex", env)).toEqual({ screen: { kind: "rex", block: "block:spawner" } });
   expect(screenOf("tmux", env)).toEqual({ screen: { kind: "tmux", pane: "%9" } });
-  for (const l of ["headless", "terminal", "iterm", "wt"] as const) expect(screenOf(l, env)).toEqual({});
+  for (const l of ["headless", "terminal", "iterm", "ghostty", "wt"] as const) expect(screenOf(l, env)).toEqual({});
 });
 
 test("host argv: the task is one argument after --, and ocs adds no permission bypass", () => {

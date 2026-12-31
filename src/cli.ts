@@ -33,7 +33,7 @@ import { spawnMessages } from "./i18n-spawn.ts";
 import { oneLine, peekEntries, resolvePeekTarget } from "./peek.ts";
 import { lastHumanInput } from "./turn-state.ts";
 import {
-  SPAWN_RUN_COMMAND, listSpawns, muteSpawn, recordWorkerReport, reviveSpawnWatch, spawnedEntry, createSpawnJob, dropSpawnJob, launchCommand, onPath, openTerminal, pickLauncher, pruneSpawnFiles,
+  SPAWN_RUN_COMMAND, listSpawns, muteSpawn, recordWorkerReport, reviveSpawnWatch, spawnedEntry, createSpawnJob, dropSpawnJob, ghosttyTakesInput, launchCommand, onPath, openTerminal, pickLauncher, pruneSpawnFiles,
   SPAWN_WATCH_COMMAND, chooseRexSession, cleanTitle, listRexSessions, renameRexWindow, urgentFirst, runSpawnRun, runSpawnWatch, screenCommand, spawnDir, spawnAddress, spawnLabel, spawnLogPath, stalledSpawns, startHeadless, waitForSpawnState, type RexSessionChoice, type SpawnHost,
 } from "./spawn.ts";
 import { findCursorWorker, stopCursorWorker } from "./cursor.ts";
@@ -1458,6 +1458,7 @@ async function cmdSpawn(parsed: Parsed): Promise<void> {
   const picked = pickLauncher(via, {
     platform: process.platform, env: process.env, has: (bin) => onPath(bin),
     rexUp: () => spawnSync("rex", ["ls", "--autostart=false"], { stdio: "ignore", timeout: 3000 }).status === 0,
+    ghostty: ghosttyTakesInput,
   });
   if (!picked.ok) fail(picked.reason === "bad" ? SP.badVia(String(via)) : SP.viaUnavailable(String(via)));
   const launcher = picked.launcher;

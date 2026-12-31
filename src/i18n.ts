@@ -361,7 +361,7 @@ Usage:
       One-shot: get a notice in this session when that Claude session next goes
       idle or exits (fires at once if already idle; expires after 6h).
       Also available as --notify-when-idle on send/dm (send first, then subscribe).
-  ocs spawn <dir> [--host claude|codex] [--via rex|tmux|terminal|iterm|wt|headless] [--mode <mode>] [--no-report] [--json] -- <task>|-
+  ocs spawn <dir> [--host claude|codex] [--via rex|tmux|terminal|iterm|ghostty|wt|headless] [--mode <mode>] [--no-report] [--json] -- <task>|-
       Hand a task to a NEW session in <dir>, opened in a visible terminal (a Rex pane first, then
       the current tmux, a terminal window, else headless; --via wt for Windows Terminal). The task asks it to ocs dm you at each
       milestone; you get a notice when it finishes a round without having told you itself (done, waiting for the
@@ -862,7 +862,7 @@ const zh: Catalog = {
       一次性订阅：那个 Claude 会话下次空闲或退出时通知本会话
       （订阅时已空闲则立即通知；6 小时后过期）
       send/dm 也可带 --notify-when-idle（先发消息再订阅）
-  ocs spawn <目录> [--host claude|codex] [--via rex|tmux|terminal|iterm|wt|headless] [--mode <权限模式>] [--no-report] [--json] -- <任务>|-
+  ocs spawn <目录> [--host claude|codex] [--via rex|tmux|terminal|iterm|ghostty|wt|headless] [--mode <权限模式>] [--no-report] [--json] -- <任务>|-
       把一件事交给 <目录> 里的新会话，开在看得见的终端里（优先 Rex 面板，其次当前 tmux、终端窗口，
       都没有才无头；Windows Terminal 用 --via wt）。任务里会让它每到一个节点就 ocs dm 你；它每干完
       一轮、自己又没跟你说过时通知你（做完、等用户、卡住或不清楚），停在要用户处理的提示上时也通知
