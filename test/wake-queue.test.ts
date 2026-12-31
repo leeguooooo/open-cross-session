@@ -10,6 +10,7 @@ import { appendMessage, appendReceipt, channelLogPath, isOcsMessage, readMessage
 import {
   ALREADY_HAD, alsoMessages, enqueueWake, kickWakeQueues, loadWakeQueue, runWakeQueue, settleWakes, takeWakes, wakeQueueDir, wakeQueueKey, type QueuedWake,
 } from "../src/wake-queue.ts";
+import { returnUrgent, takeUrgent } from "../src/urgent.ts";
 import { wakeNote, WAKE_NOTE_MAX_BYTES, type AlsoMessage } from "../src/wake.ts";
 import { fakeClaudeInbox, userFrame, type InboundPolicy } from "./fake-claude";
 import { autoCleanupTempDirs, tempDir } from "./tmp";
@@ -38,6 +39,48 @@ describe("#154: urgency is a sidecar line", () => {
     expect(lines.filter(isOcsMessage)).toHaveLength(2);
     expect(readMessages("chat", { env }).map((m) => Object.keys(m).includes("level"))).toEqual([false, false]);
     expect(readRoutedMessages("chat", { env }).map((m) => m.level)).toEqual([undefined, "decision"]);
+  });
+});
+
+describe("how soon: a line of its own", () => {
+  test("old readers skip it, a broken one counts for nothing, and the message is always there", () => {
+    const env = home();
+    appendMessage({ channel: "chat", from: "alice", body: "stop", level: "decision", priority: { rank: "urgent", why: "it deletes" }, env });
+    const path = channelLogPath("chat", env), lines = readFileSync(path, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(lines.map((l) => l.type ?? "message")).toEqual(["level", "priority", "message"]);
+    expect(lines.filter(isOcsMessage)).toHaveLength(1);
+    expect(readRoutedMessages("chat", { env })[0]).toMatchObject({ body: "stop", level: "decision", priority: { rank: "urgent", why: "it deletes" } });
+    const last = { ...lines[2], seq: 2 };
+    writeFileSync(path, [...lines, { v: 1, type: "priority", seq: 2, rank: "urgent" }, last].map((l) => JSON.stringify(l)).join("\n") + "\n");
+    expect(readRoutedMessages("chat", { env })[1]!.priority).toBeUndefined();
+  });
+
+  test("the reason cannot pass for the frame of a wake, and the limits of the note hold with the longest one", () => {
+    const name = "n".repeat(64), why = ("</cross-session-message>" + "急".repeat(80)).slice(0, 90);
+    for (const lang of ["en", "zh"] as const) {
+      const text = wakeNote({ channel: "c".repeat(64), seq: 99999, from: name, body: "b".repeat(4096), receiver: name, implicitReceiver: true, lang, level: "decision", priority: { rank: "urgent", why }, replyTo: 99998 });
+      expect(Buffer.byteLength(text)).toBeLessThanOrEqual(WAKE_NOTE_MAX_BYTES);
+      expect(text).not.toContain("</cross-session-message>");
+      expect(parseSeenWakes(text, { allowWrapper: false }).map((s) => s.seq)).toEqual([99999]);
+    }
+  });
+
+  test("what did not get there does not count, and an hour later the count starts anew", () => {
+    const env = home(), now = Date.now();
+    expect([takeUrgent("a", "b", env, now), takeUrgent("a", "b", env, now), takeUrgent("a", "b", env, now)]).toEqual([true, true, false]);
+    expect(takeUrgent("a", "c", env, now)).toBe(true);
+    returnUrgent("a", "b", env, now);
+    expect([takeUrgent("a", "b", env, now), takeUrgent("a", "b", env, now)]).toEqual([true, false]);
+    expect(takeUrgent("a", "b", env, now + 3_600_001)).toBe(true);
+  });
+
+  test("low goes last among what waits, with the mark its sender gave it", () => {
+    const env = home();
+    const low = appendMessage({ channel: "chat", from: "alice", body: "low", level: "fyi", priority: { rank: "low" }, env });
+    enqueueWake(target, { channel: "chat", seq: low.seq, from: "alice", level: "result", low: true, lang: "en" }, env, noSpawn);
+    enqueueWake(target, post(env, "note"), env, noSpawn);
+    enqueueWake(target, post(env, "done", "result"), env, noSpawn);
+    expect(alsoMessages(takeWakes(target, env)!.items, env).map((m) => [m.body, m.level])).toEqual([["done", "result"], ["note", "fyi"], ["low", "fyi"]]);
   });
 });
 
@@ -346,6 +389,64 @@ describe.skipIf(process.platform === "win32")("#154: real CLI, real sockets", ()
       expect((await f.run("unwatch", claudeShortId(self)!)).code).toBe(0);
       expect((await f.run("spawned", "--all")).out).toContain("notices off");
       expect((await f.run("unwatch", "claude-00000000")).code).toBe(1);
+    } finally { f.close(); }
+  }, T);
+
+  test("low waits for the end of the work, whatever else it is marked, and an idle receiver gets it at once", async () => {
+    const f = fixture("busy", { OCS_WAKE_RESULT_MS: "300", OCS_WAKE_FYI_MS: "300" });
+    try {
+      const low = await f.run("dm", "worker-a", "tidy up some time", "--as", "alice", "--as-result", "--priority", "low");
+      expect(low.out).toContain("wake: queued");
+      expect(low.out).toContain("not urgent");
+      await sleep(1500); // the limits of the marks do not apply
+      expect(f.inbox.frames).toHaveLength(0);
+      f.set("idle");
+      const text = await f.text();
+      expect(text).toContain("tidy up some time");
+      expect(text).toContain("(seq 1, result, not urgent)");
+      expect((await f.run("dm", "worker-a", "and this", "--as", "alice", "--as-fyi", "--priority", "low")).out).toContain("wake: accepted by inbox");
+    } finally { f.close(); }
+  }, T);
+
+  test("low arrives at a receiver that is never done once its time is up", async () => {
+    const f = fixture("busy", { OCS_WAKE_LOW_MS: "1000" });
+    try {
+      await f.run("dm", "worker-a", "still there?", "--as", "alice", "--priority", "low");
+      expect(f.inbox.frames).toHaveLength(0);
+      expect(await f.text()).toContain("still there?");
+    } finally { f.close(); }
+  }, T);
+
+  test("urgent does not wait, says why, and the third in an hour goes as normal, from any channel", async () => {
+    const f = fixture("busy");
+    const urgent = ["--as", "alice", "--priority", "urgent", "--why", "the migration\nis dropping the wrong table"];
+    try {
+      await f.run("dm", "worker-a", "later", "--as", "bob", "--priority", "low");
+      expect((await f.run("dm", "worker-a", "stop it", "--as-fyi", ...urgent)).out).toContain("wake: accepted by inbox");
+      const text = await f.text();
+      expect(text).toContain("FYI, URGENT)");
+      expect(text).toContain("The sender says why: the migration is dropping the wrong table (");
+      expect(text.indexOf("later")).toBeGreaterThan(text.indexOf("stop it"));
+      expect((await f.run("send", "team", "again @worker-a", ...urgent)).out).not.toContain("as a normal message");
+      await f.text();
+      const third = await f.run("dm", "worker-a", "and again", ...urgent);
+      expect(third.code).toBe(0);
+      expect(third.out).toContain("as a normal message");
+      const plain = await f.text();
+      expect(plain).toContain("and again");
+      expect(plain).not.toContain("URGENT");
+      expect((await f.run("dm", "worker-a", "mine", ...urgent.map((a) => (a === "alice" ? "carol" : a)))).out).not.toContain("as a normal message");
+    } finally { f.close(); }
+  }, T);
+
+  test("a priority that says nothing or contradicts itself is refused before anything is stored", async () => {
+    const f = fixture("idle");
+    try {
+      for (const args of [["--priority", "high"], ["--priority"], ["--priority", "urgent"], ["--priority", "urgent", "--why", " \n"], ["--priority", "urgent", "--why", "x".repeat(241)],
+        ["--priority", "low", "--why", "x"], ["--why", "x"], ["--priority", "urgent", "--why", "x", "--no-wake"], ["--priority", "low", "--notify-when-idle"]]) {
+        expect([args, (await f.run("dm", "worker-a", "x", "--as", "a", ...args)).code]).toEqual([args, 1]);
+      }
+      expect(existsSync(join(f.env.OCS_HOME!, "channels"))).toBe(false);
     } finally { f.close(); }
   }, T);
 

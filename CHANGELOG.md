@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `ocs dm` and `ocs send` take `--priority urgent|normal|low`: how soon the receiver should deal with a message, apart from what it is. `low` waits until the receiver is done with its work (at most about 2 hours) and comes along with an earlier wake if there is one. `urgent` needs `--why "<reason>"`, goes at once and asks the receiver to handle it first; one session can send another at most 2 an hour, and more go as normal. Leaving it out changes nothing.
+- Binding an old DM channel with `--inherit` while the new one already has messages keeps the marks (`--as-result` and so on) and no longer loses the marked messages.
+
 ## 0.9.63
 
 - `ocs spawn` can open the new session in Ghostty: with `--via ghostty`, or by itself when it runs inside Ghostty and there is no Rex or tmux (#169). Before, that opened a Terminal window.

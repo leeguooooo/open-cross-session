@@ -403,6 +403,11 @@ describe("已配对对端的请求", () => {
       expect(plain).toContain("(seq 3)"); // 首行没有多出认不得的轻重
       expect(plain).toContain("plain");
       expect(readRoutedMessages(fyi.reply.channel, { env: a.env }).map((m) => m.level)).toEqual(["fyi", "decision", undefined]);
+      // Renaming itself gets a sender no more urgent ones: this computer counts by the key.
+      const stop = (from: string) => sendRemoteDm(peer, b.identity, { from, from_key: "claude-12345678", to: "worker-a", body: "stop", lang: "en", priority: { rank: "urgent", why: "it deletes" } }, b.env);
+      await stop("alice"); await stop("bob"); await stop("carol");
+      const got = (await waitFor(() => (worker.frames.length >= 5 ? worker.frames : undefined))).slice(2).map(content);
+      expect(got.map((t) => t.includes("URGENT"))).toEqual([true, true, false]);
     } finally {
       worker.close();
       await server.close();

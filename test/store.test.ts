@@ -74,6 +74,8 @@ describe("stable DM channel bindings (#10)", () => {
       to_identity: "name:a-ee",
       body: "new b",
       reply_to: 1,
+      level: "decision",
+      priority: { rank: "urgent", why: "it deletes" },
       env,
     });
     const merged = appendDmMessage({
@@ -93,7 +95,7 @@ describe("stable DM channel bindings (#10)", () => {
     expect(mergedMessages[3]!.reply_to).toBe(3);
     expect(readRoutedMessages(merged.channel, { env }).slice(2, 4)).toMatchObject([
       { from_identity: "name:a-ee", to_identity: "name:b-ff" },
-      { from_identity: "name:b-ff", to_identity: "name:a-ee" },
+      { from_identity: "name:b-ff", to_identity: "name:a-ee", level: "decision", priority: { rank: "urgent", why: "it deletes" } },
     ]);
     expect(readMessages("dm-old-a", { env }).map((message) => message.body)).toEqual(["old a", "old b"]);
     expect(readMessages("dm-stable-used", { env }).map((message) => message.body)).toEqual(["new a", "new b"]);

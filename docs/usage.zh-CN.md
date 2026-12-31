@@ -317,6 +317,14 @@ ocs dm <ocs-who给出的目标地址> "你好" --as human
 | `--as-result` | 结果 | 对方空闲就立刻；正忙就等它这一轮结束，最多约 2 分钟 |
 | `--as-fyi` | 仅供知晓 | 跟着它下一次叫醒一起到，最晚约 5 分钟 |
 
+另外用 `--priority` 说急不急，写了就按它来，和上面标的是什么无关：
+
+| 参数 | 什么时候叫醒对方 |
+|---|---|
+| `--priority urgent --why "<理由>"` | 立刻，并请对方先处理这条，理由也写给它看。不马上停就会弄坏东西时才用。同一对会话一小时最多 2 条，多出的按正常的送，也会告诉你。它打断不了正在跑的命令，也不算授权 |
+| `--priority normal` | 按上表，和不写一样 |
+| `--priority low` | 对方空闲就立刻；正忙就等它忙完，或者跟着别的叫醒一起到，最晚约 2 小时 |
+
 等着的几条不管是谁发的，都合成一次叫醒：放得下的带全文，放不下的每条一行，附上读全文的命令。消息本身当场就存好了，`ocs inbox` 和 `ocs read` 马上看得到，等的只是提醒。负责计时的小进程要是没了，提醒会晚到：`ocs who`、`ocs inbox`、`ocs spawned` 和下一次叫醒都会把过点的补发出去。配对的电脑上如果是旧版 ocs，会忽略标记，立刻叫醒。
 
 ### 脚本调用 send/dm
@@ -354,7 +362,7 @@ fail closed，IPC 结果未知时绝不降级。没有安全载体时，消息�
 | `ocs bar` | 给状态栏等程序用：一次给出所有活着的 Claude 会话的 id、名字、未读数和局域网状态（JSON） |
 | `ocs whoami` | 看自动识别出的发送者身份；`--json [--session <id>]` 描述宿主会话（`{host, id, name, session, addresses}`） |
 | `ocs rename <名字>` | 给当前会话起个好记的地址，短 id 照样能用。`--force` 接管别的会话占着的名字；`--clear` 删掉 |
-| `ocs dm <名字或id> <内容>` | 直发并唤醒一个 agent；唯一 Claude 工作区重启后继续使用同一频道。`--inherit <旧dm频道>` 一次性绑定 v0.3.4 前的历史；`--notify-when-idle`；`--as-decision`、`--as-result`、`--as-fyi` 见[消息的轻重](#消息的轻重) |
+| `ocs dm <名字或id> <内容>` | 直发并唤醒一个 agent；唯一 Claude 工作区重启后继续使用同一频道。`--inherit <旧dm频道>` 一次性绑定 v0.3.4 前的历史；`--notify-when-idle`；`--as-decision`、`--as-result`、`--as-fyi` 和 `--priority` 见[消息的轻重](#消息的轻重) |
 | `ocs inbox` | 只列能安全归属给当前身份的未读线程；`--json` 供自动化使用，`--session <claude-session-id>` 按 id 解析指定 Claude 会话（给不在 Claude 进程树里的状态栏用） |
 | `ocs send <ch> <body>` | 追加消息，`@` 触发唤醒，`--reply-to <seq>` 同时唤醒那条的作者；`--as` 只用于覆盖自动身份。`--codex` 与 `--codex-source` 接受完整 thread ID，也接受 `ocs who` 给出的唯一 `codex-<8hex>` 短地址。另支持 `--no-wake`、`--notify-when-idle`。`send`/`dm` 支持 `--json`，见[脚本调用 send/dm](#脚本调用-senddm) |
 | `ocs read <ch>` | 从游标读新消息并推进。自己发的折叠成一行（`--include-self` 完整显示；`--json` 带 `self`）；`--as` 覆盖身份。另支持 `--since`、`--peek` |

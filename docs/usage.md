@@ -356,6 +356,14 @@ Mark a message on `ocs dm` or `ocs send` so it wakes the receiver only when it s
 | `--as-result` | a result | at once if idle; if busy, when its turn ends, at most about 2 minutes later |
 | `--as-fyi` | good to know | with its next wake, at the latest in about 5 minutes |
 
+Separately, `--priority` says how soon, whatever the mark:
+
+| Flag | When the receiver is woken |
+|---|---|
+| `--priority urgent --why "<reason>"` | at once, and it is asked to handle this before going on, with your reason. Only for what breaks unless it stops now. At most 2 an hour from one session to another; more are sent as normal, and you are told. It interrupts no running command and is no permission |
+| `--priority normal` | as in the table above; the same as leaving it out |
+| `--priority low` | at once if idle; if busy, when it is done, or along with another wake, at most about 2 hours later |
+
 Messages that wait, from any sender, arrive together in one wake: the full text of as many as fit, then one line with the read command for each of the rest. The message itself is stored at once, so `ocs inbox` and `ocs read` show it right away; only the reminder waits. If the small background process that keeps the time dies, the reminder can be late: `ocs who`, `ocs inbox`, `ocs spawned` and the next wake send what is overdue. An older ocs on a paired computer ignores the mark and wakes at once.
 
 ### Scripting send/dm
@@ -396,7 +404,7 @@ message stays in the append-only log for recovery with `ocs inbox`.
 | `ocs bar` | For status bars and other programs: id, name and unread count of every live Claude session plus the LAN state, as one JSON object |
 | `ocs whoami` | Print the auto-detected sender identity; `--json [--session <id>]` describes the host session (`{host, id, name, session, addresses}`) |
 | `ocs rename <name>` | Give this session a memorable address; its short id keeps working. `--force` takes over a name held by another session; `--clear` removes it |
-| `ocs dm <name-or-id> <text>` | Message + wake one agent; unique Claude workspaces keep one channel across restarts. `--inherit <old-dm-channel>` binds pre-v0.3.4 history once; `--notify-when-idle`; `--as-decision`, `--as-result`, `--as-fyi`: see [Urgency](#urgency) |
+| `ocs dm <name-or-id> <text>` | Message + wake one agent; unique Claude workspaces keep one channel across restarts. `--inherit <old-dm-channel>` binds pre-v0.3.4 history once; `--notify-when-idle`; `--as-decision`, `--as-result`, `--as-fyi`, `--priority`: see [Urgency](#urgency) |
 | `ocs inbox` | List unread threads that can be safely attributed to the current identity; `--json` for automation, `--session <claude-session-id>` to resolve one Claude session by id (for status bars outside Claude's process tree) |
 | `ocs send <ch> <body>` | Append to a channel; `@` mentions wake, `--reply-to <seq>` also wakes that seq's author. `--as` is only an override. `--codex` and `--codex-source` accept a full thread ID or the unambiguous `codex-<8hex>` printed by `ocs who`. Also supports `--no-wake` and `--notify-when-idle`. `send`/`dm` take `--json`: see [Scripting send/dm](#scripting-senddm) |
 | `ocs read <ch>` | Read new messages since your cursor, then advance it. Your own messages fold to one line (`--include-self` shows them; `--json` adds `self`). `--as` overrides identity; also supports `--since`, `--peek` |

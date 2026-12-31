@@ -1,8 +1,9 @@
 import { listOpenCodeSessions, opencodeTargetName, wakeOpenCodeSession } from "./opencode.ts";
 import { startDeliveryObservation, writeTraffic, type TrafficOutcome } from "./traffic.ts";
-import { alsoMessages, enqueueWake, SESSION_ENV_KEYS, settleWakes, takeWakes, targetLabel, wakeTargetState, type TakenWakes } from "./wake-queue.ts";
+import { alsoMessages, enqueueWake, SESSION_ENV_KEYS, settleWakes, takeWakes, targetLabel, wakeQueueKey, wakeTargetState, type TakenWakes } from "./wake-queue.ts";
 import { formatDuration } from "./idle.ts";
 import { appendReceipt, readReceipts, type MessageLevel } from "./store.ts";
+import { returnUrgent, takeUrgent, URGENT_PER_HOUR } from "./urgent.ts";
 // 投递阶梯（消息此前已落盘，这里只负责唤醒）。
 //
 // 本来内联在 cli.ts 里、直接 console.log + 改退出码；局域网守护进程收到远端 DM 后要走
@@ -107,25 +108,33 @@ export type DeliveredHook = (target: NoticeSender, input: { channel: string; seq
 let deliveredHook: DeliveredHook | null = null;
 export function setDeliveredHook(hook: DeliveredHook | null): void { deliveredHook = hook; }
 
-type QueueableInput = Pick<WakeInput, "channel" | "seq" | "from" | "replyTo" | "dmReplyTarget" | "lang" | "level" | "also" | "rawNote">;
+type QueueableInput = Pick<WakeInput, "channel" | "seq" | "from" | "replyTo" | "dmReplyTarget" | "lang" | "level" | "priority" | "sentBy" | "also" | "rawNote">;
 
 /**
  * 各宿主投递的统一入口（#154，docs/wake-protocol.md §8）：「仅供知晓」和对方正忙时的「结果」先进待叫醒清单；
  * 其余立刻发，并把清单里等着的一起带走。ocs 自己的通知（rawNote）不掺和。
+ * 标了急不急的（§8.1）按它来：急的立刻发，不急的只等对方忙完；急的次数用完了就当没标。
  */
 async function queued<I extends QueueableInput>(target: NoticeSender, label: string, input: I, M: Catalog, sink: DeliverySink, env: NodeJS.ProcessEnv,
   send: (input: I, sink: DeliverySink) => Promise<boolean>): Promise<boolean> {
   if (input.rawNote !== undefined) return send(input, sink);
-  if (input.level === "fyi" || input.level === "result") {
+  const by = input.sentBy ?? input.from, to = wakeQueueKey(target) ?? label;
+  if (input.priority?.rank === "urgent" && !takeUrgent(by, to, env)) {
+    sink.log(M.urgentLimit(label, URGENT_PER_HOUR));
+    input = { ...input, priority: undefined };
+  }
+  const urgent = input.priority?.rank === "urgent", low = input.priority?.rank === "low";
+  if (!urgent && (low || input.level === "fyi" || input.level === "result")) {
     const state = await wakeTargetState(target, env);
-    if (state === "busy" || (state === "idle" && input.level === "fyi")) {
+    if (state === "busy" || (state === "idle" && !low && input.level === "fyi")) {
       const wait = enqueueWake(target, {
-        channel: input.channel, seq: input.seq, from: input.from, level: input.level, lang: input.lang ?? "en",
+        channel: input.channel, seq: input.seq, from: input.from, lang: input.lang ?? "en",
+        ...(low ? { level: "result", low } : { level: input.level as "result" | "fyi" }),
         ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
         ...(input.dmReplyTarget === undefined ? {} : { dmReplyTarget: input.dmReplyTarget }),
       }, env);
       if (wait !== null) {
-        sink.log(M.wakeQueued(label, input.level, formatDuration(wait)));
+        sink.log(low ? M.wakeQueuedLow(label, formatDuration(wait)) : M.wakeQueued(label, input.level!, formatDuration(wait)));
         sink.pending?.("deferred");
         deliveredHook?.(target, input, true);
         return true;
@@ -140,6 +149,7 @@ async function queued<I extends QueueableInput>(target: NoticeSender, label: str
     reached = await send(taken === null ? input : { ...input, also: alsoMessages(taken.items, env) }, watched);
     result = !reached ? "failed" : outcome();
   } finally {
+    if (urgent && result === "failed") returnUrgent(by, to, env);
     if (taken !== null) { if (result === "sent" && !watched.refused()) recordTaken(taken, input, env); settleWakes(taken, result, env); }
   }
   deliveredHook?.(target, input, reached && result === "sent" && !watched.refused());
