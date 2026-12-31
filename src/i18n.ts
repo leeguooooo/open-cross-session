@@ -224,6 +224,8 @@ interface Catalog {
   failWatchUsage: string;
   failReplyTo: string;
   failSince: string;
+  failDeliverySeq: string;
+  failDeliveryNone(channel: string, seq: number): string;
   failInterval: string;
   failLimit: string;
   whoClaudeHeader: string;
@@ -348,6 +350,9 @@ Usage:
       outcome unknown. Do not resend either: the stored #channel/seq is the correlation key.
   ocs stats [channel] [--json]
       Local message outcomes and batching counters; not model turns or tokens.
+  ocs delivery <channel> <seq> [--json]
+      Where one message you sent is: waiting (due: when it is to go out), sending, handed, held, not-delivered, unknown,
+      or none (no wake on record). "handed" is not "read".
 
   ocs read <channel> [--as <name>] [--since <seq>] [--json] [--peek] [--include-self]
       Read new messages since your cursor, then advance it (--peek: don't).
@@ -688,6 +693,8 @@ Details: https://github.com/leeguooooo/open-cross-session/blob/main/docs/lan.md`
   failWatchUsage: "usage: ocs watch <channel>",
   failReplyTo: "--reply-to must be a positive integer seq",
   failSince: "--since must be a non-negative integer",
+  failDeliverySeq: "seq must be a positive integer",
+  failDeliveryNone: (channel, seq) => `#${channel} has no message with seq ${seq}`,
   failInterval: "--interval-ms must be >= 50",
   failLimit: "--limit must be a positive integer",
   whoClaudeHeader: "Claude Code sessions (wake: @name-or-id / ocs dm <name-or-id>)",
@@ -845,6 +852,9 @@ const zh: Catalog = {
       两者都不要重发：已落盘的 #channel/seq 就是追查键
   ocs stats [channel] [--json]
       查看本机的消息投递结果和批处理统计。
+  ocs delivery <channel> <seq> [--json]
+      查一条消息到哪了：waiting 在排队（due 是预定时间）、sending、handed 已交出、held 被扣、
+      not-delivered 没进对话、unknown 结果不明、none 没有唤醒记录。handed 不等于已读。
   ocs read <channel> [--as <name>] [--since <seq>] [--json] [--peek] [--include-self]
       从上次游标读新消息并推进游标；--peek 只读不推进
       自己发的消息默认折叠成一行，--include-self 完整显示
@@ -1164,6 +1174,8 @@ ${lanMessages("zh").help}
   failWatchUsage: "用法: ocs watch <channel>",
   failReplyTo: "--reply-to 必须是正整数 seq",
   failSince: "--since 必须是非负整数",
+  failDeliverySeq: "seq 必须是正整数",
+  failDeliveryNone: (channel, seq) => `#${channel} 里没有 seq ${seq} 这条消息`,
   failInterval: "--interval-ms 必须 >= 50",
   failLimit: "--limit 必须是正整数",
   whoClaudeHeader: "Claude Code 会话（唤醒: @名字或id / ocs dm <名字或id>）",

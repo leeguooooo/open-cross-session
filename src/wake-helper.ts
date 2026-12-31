@@ -22,10 +22,13 @@ import {
 } from "./claude-receipt.ts";
 import { collectingSink, deliverNotice } from "./deliver.ts";
 import { messages } from "./i18n.ts";
+import { parseSeenWakes, seenKey } from "./seen-wakes.ts";
 import { appendReceipt, type OcsReceiptStatus } from "./store.ts";
 import { neutralizeWakeBody } from "./wake.ts";
 import { loadWakeJob, removeWakeJob, saveWakeJob, type FirstPhase, type WakeJob } from "./wake-receipt.ts";
 
+/** 一起到、但没放下全文的那几条。 */
+export const MENTIONED_ONLY = "only mentioned, the text is in ocs read";
 /** 等终态期间多久看一眼目标还在不在。 */
 export const RECEIPT_TARGET_POLL_MS = 2000;
 export const RECEIPT_TARGET_POLL_MS_ENV = "OCS_RECEIPT_TARGET_POLL_MS";
@@ -46,17 +49,16 @@ export interface WakeHelperOptions {
 }
 
 function record(job: WakeJob, status: OcsReceiptStatus, detail: string | undefined, env: NodeJS.ProcessEnv): void {
-  try {
-    appendReceipt({
-      channel: job.channel,
-      seq: job.seq,
-      to: job.target.name,
-      status,
-      ...(detail === undefined ? {} : { detail }),
-      env,
-    });
-  } catch {
-    // 旁车帧只是展示信息：写不进去（锁超时、磁盘满）不许影响唤醒本身和对发送方的报告。
+  // 一起到的每条各记一行（#172）：它们的发送方当时只听到「排队了」。没带全文的写明只提了一句。
+  const inFull = new Set(parseSeenWakes(job.note, { allowWrapper: false }).map((s) => seenKey(s.channel, s.seq)));
+  const also = (Array.isArray(job.also) ? job.also : []).map((m) => ({ ...m, note: inFull.has(seenKey(m.channel, m.seq)) ? undefined : MENTIONED_ONLY }));
+  for (const m of [{ channel: job.channel, seq: job.seq, note: undefined }, ...also]) {
+    const said = [detail, m.note].filter((x) => x !== undefined).join("; ");
+    try {
+      appendReceipt({ channel: m.channel, seq: m.seq, to: job.target.name, status, ...(said === "" ? {} : { detail: said }), env });
+    } catch {
+      // 旁车帧只是展示信息：写不进去（锁超时、磁盘满）不许影响唤醒本身和对发送方的报告。
+    }
   }
 }
 

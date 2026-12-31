@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Every message that leaves the wake queue in a combined wake now gets its own delivery receipt. Before, only the first message of a combined wake had one, and the sender of the others was never told what became of them (#172).
+- New `ocs delivery <channel> <seq> --json`: where one message is. It answers `waiting` (with the time it is due), `sending`, `handed`, `held`, `not-delivered`, `unknown` or `none`. It only reads, and `handed` does not mean read.
+
 ## 0.9.61
 
 - `ocs doctor --fix` no longer changes Claude settings. Letting messages in without approval (`crossSessionInbound: accept`) is now a choice of its own, `ocs doctor --accept-messages`, and doctor says what it means. Computers where it is already set keep it.

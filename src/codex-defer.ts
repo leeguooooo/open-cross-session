@@ -26,7 +26,7 @@ import { writeTraffic } from "./traffic.ts";
 // agent 处理了它，但这里本来就只在决定要不要再发一条提醒，判错的代价是多一条唤醒，不是丢消息。
 
 import { spawnDetached } from "./detach.ts";
-import { closeSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync, appendFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { codexRolloutPath, codexThreadLivePid } from "./codex-queue.ts";
@@ -91,6 +91,15 @@ function isEntry(value: unknown): value is DeferredWakeEntry {
     typeof v.deferredAt === "string" &&
     (v.replyTo === undefined || Number.isInteger(v.replyTo)) &&
     (v.dmReplyTarget === undefined || typeof v.dmReplyTarget === "string");
+}
+
+/** 这条消息在哪些 Codex 会话自己的积压里（只读，给 `ocs delivery`）。 */
+export function codexDeferredAt(channel: string, seq: number, env: NodeJS.ProcessEnv = process.env): string[] {
+  let files: string[];
+  try { files = readdirSync(codexWakesDir(env)); } catch { return []; }
+  const end = `.${channel}.json`;
+  return files.filter((f) => f.endsWith(end)).map((f) => f.slice(0, -end.length))
+    .filter((thread) => loadDeferredCodexWake(thread, channel, env)?.pending.some((p) => p.seq === seq) === true);
 }
 
 export function loadDeferredCodexWake(

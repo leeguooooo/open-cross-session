@@ -46,6 +46,7 @@ ocs dm <name-or-id> "<text>" --project <project>  # refuse unless the target wor
 ocs dm <name> "<text>" --no-wake # stored only; peer must read/inbox later
 ocs dm <name> --batch tasks.json # JSON array of related tasks, one message/delivery
 ocs stats [channel] --json        # observed message outcomes and batch counts
+ocs delivery <channel> <seq>      # where one message is: waiting, sending, handed, held, not-delivered, unknown, none (never "read")
 ocs dm <name> "<text>" --inherit <old-dm-channel>  # one-time history binding
 ocs inbox                        # unread threads attributable to this identity
 ocs send <channel> "<text>"      # post into a channel; @<name> wakes that agent
