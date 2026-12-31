@@ -77,7 +77,7 @@ When a held message ends up not delivered, the helper sends one notice to **the 
 ```
 [ocs delivery notice] seq <N> to <target> in #<channel> was held for approval and NOT delivered: <status>[ (<reason>)].
 The message is still in the channel log; <target> will see it on `ocs inbox` / `ocs read <channel>`. Do not resend.
-Fix on the receiving side: `ocs doctor --fix` (sets "crossSessionInbound": "accept" in ~/.claude/settings.json). A repo-level setting can still force hold.
+For the person at the receiving side to decide: `ocs doctor --accept-messages` lets messages in without approval (sets "crossSessionInbound": "accept" in ~/.claude/settings.json). A repo-level setting can still force hold.
 ```
 
 - The sender is the host session that ran `ocs` (Claude, Codex or Pi). From a plain shell there is nobody to notify, and the `held` line says so.

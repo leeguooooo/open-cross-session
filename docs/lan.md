@@ -242,7 +242,7 @@ UDP 组播 `239.255.67.83:47891`（不用 mDNS，不和系统 mDNSResponder / av
   这时规则要带上 Public，并用 `-RemoteAddress <本网段>` 收窄范围，不要整体改网络类型。
 - `crossSessionInbound` 默认 hold：远端消息进收件箱后 5 分钟没人点投递就被丢弃。Windows 上没有投递回执
   （回执地址得是命名管道并带认证材料），发送方看到的仍是「已投递收件箱」；macOS / Linux 接收端会如实报
-  「被扣留」。要让 agent 之间自动往来，设 `"crossSessionInbound": "accept"`（`ocs doctor --fix`）；
+  「被扣留」。要让 agent 之间自动往来，设 `"crossSessionInbound": "accept"`（`ocs doctor --accept-messages`）；
   代价是已配对机器发来的消息不经人确认就进入 agent。
 
 ## macOS 防火墙

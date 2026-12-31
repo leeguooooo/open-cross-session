@@ -390,7 +390,7 @@ Usage:
   ocs claude [--] [<claude args…>]
       Experimental: start Claude Code with the ocs channel (messages arrive as <channel> events,
       no inbox hold, ocs_dm / ocs_send tools). See ocs claude --help.
-  ocs doctor [--fix]
+  ocs doctor [--fix] [--accept-messages]
       Health-check all wake paths; --fix safely repairs agent skills, the Pi extension,
       data-directory permissions, and crossSessionInbound (backing up settings first).
   ocs skill install [--for <tool,…>|all|auto]
@@ -432,7 +432,7 @@ Data directory: ~/.ocs (override with OCS_HOME). Language: OCS_LANG=en|zh.`,
   deliveryNotice: ({ seq, target, channel, status, reason }) =>
     `[ocs delivery notice] seq ${seq} to ${target} in #${channel} was held for approval and NOT delivered: ${status}${reason ? ` (${reason})` : ""}.\n` +
     `The message is still in the channel log; ${target} will see it on \`ocs inbox\` / \`ocs read ${channel}\`. Do not resend.\n` +
-    `Fix on the receiving side: \`ocs doctor --fix\` (sets "crossSessionInbound": "accept" in ~/.claude/settings.json). A repo-level setting can still force hold.`,
+    `For the person at the receiving side to decide: \`ocs doctor --accept-messages\` lets messages in without approval (sets "crossSessionInbound": "accept" in ~/.claude/settings.json). A repo-level setting can still force hold.`,
   readDelivery: (target, status) => `[wake → ${target}: ${status}]`,
   wakeNoteHeader: ({ sender, channel, seq, replyTo, ago, earlier, level }) => {
     const parts = [`seq ${seq}`];
@@ -556,7 +556,7 @@ Data directory: ~/.ocs (override with OCS_HOME). Language: OCS_LANG=en|zh.`,
   doctorInboundFixFailed: (error) => `crossSessionInbound fix failed: ${error}`,
   doctorInboundBad: (value) =>
     `crossSessionInbound = ${value} — injected messages queue for manual approval and are silently dropped after 5 minutes. ` +
-    'Run `ocs doctor --fix` to set "accept" (backs up the file), or edit ~/.claude/settings.json yourself',
+    '`ocs doctor --accept-messages` sets "accept" in ~/.claude/settings.json (backs up the file). Messages from other sessions, and from paired computers, then reach Claude without your approval. `--fix` does not change this',
   doctorSkills: "Agent skills",
   doctorSkillsOk: (tools) => `version-matched ocs skill installed for ${tools}`,
   doctorNotInstalled: (tool) => `${tool} was not found on this computer; skipped`,
@@ -881,7 +881,7 @@ const zh: Catalog = {
   ocs claude [--] [<claude 参数…>]
       实验性：带 ocs channel 启动 Claude Code（消息以 <channel> 事件送达，不受收件箱扣留，
       带 ocs_dm / ocs_send 工具）。详见 ocs claude --help
-  ocs doctor [--fix]
+  ocs doctor [--fix] [--accept-messages]
       体检全部唤醒链；--fix 安全修复三端 skill、Pi 扩展、数据目录权限，
       并在备份后把 crossSessionInbound 设为 accept
   ocs skill install [--for <工具,…>|all|auto]
@@ -917,7 +917,7 @@ ${lanMessages("zh").help}
   deliveryNotice: ({ seq, target, channel, status, reason }) =>
     `[ocs 投递通知] 发给 ${target} 的 #${channel} seq ${seq} 被扣留待审，最终没有送达：${status}${reason ? `（${reason}）` : ""}。\n` +
     `消息还在频道日志里，${target} 跑 \`ocs inbox\` / \`ocs read ${channel}\` 能看到。请勿重发。\n` +
-    `根治：在接收端跑 \`ocs doctor --fix\`（把 ~/.claude/settings.json 的 "crossSessionInbound" 设为 "accept"）。仓库级设置仍可能强制 hold。`,
+    `要不要改由接收端的用户决定：\`ocs doctor --accept-messages\` 让消息不用批准就进来（把 ~/.claude/settings.json 的 "crossSessionInbound" 设为 "accept"）。仓库级设置仍可能强制 hold。`,
   readDelivery: (target, status) => `[唤醒 → ${target}: ${status}]`,
   wakeNoteHeader: ({ sender, channel, seq, replyTo, ago, earlier, level }) => {
     const parts = [`seq ${seq}`];
@@ -1034,7 +1034,7 @@ ${lanMessages("zh").help}
   doctorInboundFixFailed: (error) => `crossSessionInbound 修复失败：${error}`,
   doctorInboundBad: (value) =>
     `crossSessionInbound = ${value} — 注入会进待审队列，5 分钟无人处理即静默丢弃。` +
-    "跑 `ocs doctor --fix` 一键设为 accept（写前自动备份），或手动改 ~/.claude/settings.json",
+    "`ocs doctor --accept-messages` 会在 ~/.claude/settings.json 里设为 accept（写前自动备份），之后别的会话和已配对电脑发来的消息不经你批准就进入 Claude。`--fix` 不改这一项",
   doctorSkills: "Agent 技能",
   doctorSkillsOk: (tools) => `已安装版本匹配的 ocs skill：${tools}`,
   doctorNotInstalled: (tool) => `本机没找到 ${tool}，跳过`,

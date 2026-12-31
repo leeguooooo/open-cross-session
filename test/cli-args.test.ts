@@ -164,7 +164,9 @@ describe("命令级参数 schema", () => {
     });
     const stdout = proc.stdout.toString();
     expect({ code: proc.exitCode, stderr: proc.stderr.toString() }).toEqual({ code: 0, stderr: "" });
-    expect(JSON.parse(readFileSync(settings, "utf8"))).toHaveProperty("crossSessionInbound", "accept");
+    // 放不放消息直接进来由用户单独选，--fix 不替用户决定。
+    expect(existsSync(settings)).toBe(false);
+    expect(stdout).toContain("ocs doctor --accept-messages");
     expect(existsSync(claudeSkill)).toBe(true);
     expect(lstatSync(claudeSkill).isSymbolicLink()).toBe(false);
     expect(readFileSync(sharedSkill, "utf8")).toBe("old shared cache\n");
@@ -178,5 +180,20 @@ describe("命令级参数 schema", () => {
     expect(stdout).toContain("updated the ocs skill for Claude Code, Codex, Pi, OpenCode, Grok");
     expect(stdout).toContain("direct-wake extension installed");
     expect(stdout).toContain("owner-only permissions");
+  }, T);
+
+  test("doctor --accept-messages 只在用户要求时放消息直接进来，别的设置不动", () => {
+    const root = tempDir("ocs-doctor-accept-");
+    const settings = join(root, "claude-settings.json");
+    mkdirSync(join(root, "bin"));
+    writeFileSync(join(root, "bin", "claude"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    writeFileSync(settings, '{"model":"x"}');
+    const doctor = (...args: string[]) => Bun.spawnSync(["bun", join(import.meta.dir, "..", "src", "cli.ts"), "doctor", ...args], {
+      env: { ...process.env, PATH: join(root, "bin") + ":" + process.env.PATH, HOME: root, CODEX_HOME: join(root, "codex"), OCS_HOME: join(root, "ocs"), OCS_CLAUDE_SETTINGS_PATH: settings, OCS_LANG: "en", OCS_UPGRADE_CHECK: "0" },
+    }).stdout.toString();
+    expect(doctor()).toContain("without your approval");
+    expect(readFileSync(settings, "utf8")).toBe('{"model":"x"}');
+    expect(doctor("--accept-messages")).toContain("crossSessionInbound set to accept (backup:");
+    expect(JSON.parse(readFileSync(settings, "utf8"))).toEqual({ model: "x", crossSessionInbound: "accept" });
   }, T);
 });

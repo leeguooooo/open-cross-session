@@ -181,7 +181,7 @@ ocs dm reviewer@mini "能在 macOS 上跑一下登录测试吗？"
 
 | 助手 | 地址 | 接入方式 |
 | --- | --- | --- |
-| Claude Code | `claude-<8hex>` 或自定义名称 | 如需自动接收消息，`ocs doctor --fix` 可将 `crossSessionInbound` 设为 `accept`。[回执说明](docs/delivery-receipts.md) |
+| Claude Code | `claude-<8hex>` 或自定义名称 | 如需自动接收消息，运行 `ocs doctor --accept-messages`，之后消息不经你批准就进入 Claude。[回执说明](docs/delivery-receipts.md) |
 | Codex | `codex-<8hex>` | 保持桌面任务打开，或使用支持的终端会话。[接收条件](docs/usage.zh-CN.md#能唤醒谁) |
 | Pi | `pi-<8hex>` | 运行 `ocs skill install`，然后重新加载或重启 Pi |
 | OpenCode | `opencode-ses_…` 或 `oc-<8hex>` | 安装 [2.2.1 及以上版本的本地插件](docs/opencode.md) |

@@ -1,6 +1,6 @@
 // 读写 ~/.claude/settings.json 的 crossSessionInbound 键。
 //
-// 这是唯一允许写 Claude Code 配置的地方，且只在用户显式 `ocs doctor --fix` 时执行
+// 这是唯一允许写 Claude Code 配置的地方，且只在用户显式 `ocs doctor --accept-messages` 时执行（`--fix` 不碰）
 // （注入模块 claude-inject.ts 的红线「绝不写入任何 Claude Code 的文件」不变——那条
 // 管的是投递路径，这里是用户主动请求的一次性配置变更，写前先备份）。
 // 上游先例：AgentParty #844 接入包同样把 crossSessionInbound 设为 accept。

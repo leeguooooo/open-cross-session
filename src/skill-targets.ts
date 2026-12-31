@@ -42,7 +42,7 @@ export function toolInstalled(target: SkillTarget, env: NodeJS.ProcessEnv = proc
   if (SESSION_ENV[target].some((key) => (env[key] ?? "") !== "")) return true;
   switch (target) {
     case "claude":
-      // settings.json 及其备份可能是 `ocs doctor --fix` 写的。
+      // settings.json 及其备份可能是 `ocs doctor --accept-messages`（以前是 `--fix`）写的。
       return bin("claude", local, join(home, ".claude", "local")) || existsSync(join(home, ".claude.json")) ||
         [join(home, ".claude"), ...abs(env.CLAUDE_CONFIG_DIR)].some((dir) => hasOther(dir, ["skills", "settings.json*"]));
     case "codex":

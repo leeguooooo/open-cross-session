@@ -438,7 +438,7 @@ ocs dm claude-1a2b3c4d@mini "帮我看下 CI 为什么挂了"
 A 上被唤醒的会话看到发送者是 `claude-9f8e7d6c@<label>`，`Reply:` 行直接回到 B。
 `ocs lan status | peers | scan | who | unpair <对端> | down` 管理配对和守护进程，
 `ocs lan autostart on` 让守护进程登录后自动启动。想让两边 agent 自动互回、不用每条都有人点「投递」，
-接收方 Claude 要设 `crossSessionInbound: accept`（`ocs doctor --fix`），否则被扣住的消息 5 分钟后就丢了。
+接收方 Claude 要设 `crossSessionInbound: accept`（`ocs doctor --accept-messages`），否则被扣住的消息 5 分钟后就丢了。
 Windows 的注意事项（命名管道收件箱、防火墙规则）见 [docs/lan.md](./lan.md#windows)。
 
 安全要点：每台机器一把 Ed25519 身份密钥；配对文字钉死发起方的公钥指纹，发起方要等两边屏幕显示
@@ -483,7 +483,7 @@ SSH 免密方向决定角色。如果只有机器 B 能连接机器 A，那么 B
 
 ### 怎么让两个 Claude Code 会话互相对话？
 
-Claude Code 自带的 cross-session 已经能让 Claude 和 Claude 互发消息，ocs 也是走同一个收件箱。对话里还有 Codex 或 Pi、需要两个以上参与者、要在会话重启后接着聊，或者跨两台电脑时，用 ocs。接收端要在 `~/.claude/settings.json` 里设 `"crossSessionInbound": "accept"`（`ocs doctor --fix` 会设）。默认的 `hold` 下，消息要等人手动批准，5 分钟没人处理就丢；这时 ocs 不会报成已送达：发送时显示 `wake: 被扣留` 并以退出码 2 结束，最终没人批准再给发送方发一条投递通知。
+Claude Code 自带的 cross-session 已经能让 Claude 和 Claude 互发消息，ocs 也是走同一个收件箱。对话里还有 Codex 或 Pi、需要两个以上参与者、要在会话重启后接着聊，或者跨两台电脑时，用 ocs。接收端要在 `~/.claude/settings.json` 里设 `"crossSessionInbound": "accept"`（`ocs doctor --accept-messages` 会设）。默认的 `hold` 下，消息要等人手动批准，5 分钟没人处理就丢；这时 ocs 不会报成已送达：发送时显示 `wake: 被扣留` 并以退出码 2 结束，最终没人批准再给发送方发一条投递通知。
 
 ### 不同电脑上的 AI agent 能互发消息吗？
 
