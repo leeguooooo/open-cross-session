@@ -10,9 +10,12 @@ import {
   IDLE_SUB_TTL_MS,
   idleSubsDir,
   loadIdleSubscription,
+  noteToldSubscriber,
   pendingIdleSubscriptions,
   runIdleWatch,
   saveIdleSubscription,
+  TOLD_PLAIN_MS,
+  TOLD_RESULT_MS,
 } from "../src/idle.ts";
 import { OCS_HOME_ENV } from "../src/store.ts";
 import { autoCleanupTempDirs, tempDir } from "./tmp";
@@ -135,6 +138,58 @@ describe("notify-when-idle watcher", () => {
       f.setTarget("idle");
       expect(content(await f.nextFrame())).toContain("worker-b is now idle");
       expect((await watcher)?.state).toBe("fired");
+    } finally {
+      f.close();
+    }
+  });
+
+  test("a target that has just written itself is not reported a second time", async () => {
+    const f = fixture();
+    try {
+      f.setTarget("busy", Date.now());
+      const { sub } = subscribe(f);
+      const watcher = runIdleWatch(sub.id, { env: f.env, pollMs: 20 });
+      await sleep(80);
+      noteToldSubscriber("tgt-sess", "sub-sess", undefined, f.env);
+      f.setTarget("idle", Date.now());
+      expect((await watcher)?.state).toBe("fired");
+      expect(f.frames).toEqual([]);
+      expect(pendingIdleSubscriptions(f.env)).toEqual([]);
+    } finally {
+      f.close();
+    }
+  });
+
+  test("what it wrote long before, or to somebody else, does not count", async () => {
+    for (const [from, to, level, end] of [["tgt-sess", "sub-sess", undefined, TOLD_PLAIN_MS + 1000], ["tgt-sess", "sub-sess", "result", TOLD_RESULT_MS + 1000],
+      ["tgt-sess", "sub-sess", "fyi", 0], ["tgt-sess", "another", "result", 0], ["another", "sub-sess", "result", 0]] as const) {
+      const f = fixture();
+      try {
+        f.setTarget("busy", Date.now());
+        const { sub } = subscribe(f);
+        const watcher = runIdleWatch(sub.id, { env: f.env, pollMs: 20 });
+        await sleep(80);
+        noteToldSubscriber(from, to, level, f.env);
+        f.setTarget("idle", Date.now() + end);
+        expect(content(await f.nextFrame())).toContain("worker-b is now idle");
+        await watcher;
+      } finally {
+        f.close();
+      }
+    }
+  });
+
+  test("a target that exits is reported also when it wrote just before", async () => {
+    const f = fixture();
+    try {
+      f.setTarget("busy", Date.now());
+      const { sub } = subscribe(f);
+      const watcher = runIdleWatch(sub.id, { env: f.env, pollMs: 20 });
+      await sleep(80);
+      noteToldSubscriber("tgt-sess", "sub-sess", undefined, f.env);
+      f.removeTarget();
+      expect(content(await f.nextFrame())).toContain("exited before going idle");
+      await watcher;
     } finally {
       f.close();
     }

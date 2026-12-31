@@ -11,7 +11,7 @@
 
 import { spawnDetached } from "./detach.ts";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   injectChannelMessage,
@@ -20,7 +20,7 @@ import {
   type NativeClaudeSession,
 } from "./claude-inject.ts";
 import { messages, type Lang } from "./i18n.ts";
-import { ocsHome } from "./store.ts";
+import { ocsHome, type MessageLevel } from "./store.ts";
 import { findSelfClaudePid, neutralizeWakeBody, parentPidOf, truncateUtf8, WAKE_BODY_INLINE_MAX_BYTES } from "./wake.ts";
 import { claudeTurnResult, type WakeRef } from "./turn-result.ts";
 import { findClaudeChannel, sendViaClaudeChannel } from "./claude-channel.ts";
@@ -85,6 +85,30 @@ function subPath(id: string, env?: NodeJS.ProcessEnv): string {
 }
 
 const ID_RE = /^[0-9a-f-]{36}$/;
+
+/**
+ * 忙完前这么久以内，目标自己给订阅方发过消息，就不再为它忙完另外叫醒一次。标了「结果」「要决定」的
+ * 说的就是结局；没标的可能只是「开始了」，要紧挨着忙完才算；「仅供知晓」不算。
+ */
+export const TOLD_RESULT_MS = 2 * 60_000;
+export const TOLD_PLAIN_MS = 20_000;
+/** 单独一个文件：订阅记录由 watcher 写，发消息的进程不去碰它。内容是轻重，时间就是文件的修改时间。 */
+const toldPath = (id: string, env?: NodeJS.ProcessEnv) => join(idleSubsDir(env), `${id}.told`);
+
+/** `from` 会话刚把一条消息交给了 `to` 会话。 */
+export function noteToldSubscriber(from: string, to: string, level: MessageLevel | undefined, env?: NodeJS.ProcessEnv): void {
+  if (level === "fyi") return;
+  for (const sub of pendingIdleSubscriptions(env)) {
+    if (sub.target.sessionId === from && sub.subscriber.sessionId === to) writeFileSync(toldPath(sub.id, env), level ?? "", { mode: 0o600 });
+  }
+}
+
+function toldLately(sub: IdleSubscription, env: NodeJS.ProcessEnv, idleSince: number): boolean {
+  try {
+    const path = toldPath(sub.id, env);
+    return idleSince - statSync(path).mtimeMs < (readFileSync(path, "utf8") === "" ? TOLD_PLAIN_MS : TOLD_RESULT_MS);
+  } catch { return false; }
+}
 
 export function loadIdleSubscription(id: string, env?: NodeJS.ProcessEnv): IdleSubscription | null {
   if (!ID_RE.test(id)) return null;
@@ -370,6 +394,12 @@ export async function runIdleWatch(
       if (result === null && sub.wake !== undefined && observeIdleTarget(sub.target, env).kind !== "idle") {
         // 等 transcript 的那几百毫秒里目标又忙起来了（或读不到了）：这次 idle 不算，接着盯。
         continue;
+      }
+      if (toldLately(sub, env, seen.statusUpdatedAt ?? now)) {
+        // 它自己已经说过了，再来一条只是把同一件事叫醒两次。
+        sub = { ...sub, state: "fired", detail: "the target had just written itself" };
+        saveIdleSubscription(sub, env);
+        return sub;
       }
       return finish(result === null ? notice : idleNoticeWithResult(notice, sub.target.name, result, sub.lang), "fired");
     }

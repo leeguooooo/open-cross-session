@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFile
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CLAUDE_NATIVE_SESSIONS_DIR_ENV } from "../src/claude-inject.ts";
-import { IDLE_POLL_MS_ENV } from "../src/idle.ts";
+import { CLAUDE_NATIVE_SESSIONS_DIR_ENV, listNativeSessions } from "../src/claude-inject.ts";
+import { createIdleSubscription, IDLE_POLL_MS_ENV } from "../src/idle.ts";
 import { appendDmMessage, appendMessage, loadCursor, readMessages, readRoutedMessages, OCS_HOME_ENV } from "../src/store.ts";
 import { autoCleanupTempDirs, tempDir } from "./tmp";
 
@@ -736,6 +736,21 @@ describe("notify-when-idle（#5）端到端：真脱离终端的 watcher", () =>
       expect(second).toContain("[Cross-session idle notice] worker-a is now idle.");
       await sleep(200);
       expect(f.frames.length).toBe(2);
+    } finally {
+      f.close();
+    }
+  }, T);
+
+  test("a message to the session that waits for this one is noted with its level", async () => {
+    const f = fixture();
+    try {
+      const live = listNativeSessions(f.env);
+      const { sub } = createIdleSubscription({ target: live.find((s) => s.name === "tester")!, subscriber: live.find((s) => s.name === "worker-a")!, lang: "en", env: f.env });
+      const told = join(f.home, "idle-subs", sub.id + ".told");
+      expect((await run(f, ["dm", "worker-a", "started", "--as-fyi"])).code).toBe(0);
+      expect(existsSync(told)).toBe(false);
+      expect((await run(f, ["dm", "worker-a", "which one?", "--as-decision"])).code).toBe(0);
+      expect(readFileSync(told, "utf8")).toBe("decision");
     } finally {
       f.close();
     }
