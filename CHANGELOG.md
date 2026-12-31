@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.63
+
 - `ocs spawn` can open the new session in Ghostty: with `--via ghostty`, or by itself when it runs inside Ghostty and there is no Rex or tmux (#169). Before, that opened a Terminal window.
 
 ## 0.9.62
