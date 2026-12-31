@@ -206,8 +206,28 @@ describe("#172: where a message is", () => {
     expect(state(env, item.seq)).toBe("handed");
     enqueueWake(target, item, env, noSpawn);
     expect(state(env, item.seq)).toBe("waiting");
+    // Another session with the same name has it: this one still waits.
+    appendReceipt({ channel: "chat", seq: item.seq, to: "worker-a", status: "accepted", env });
+    expect(state(env, item.seq)).toBe("waiting");
+    settleWakes(takeWakes(target, env)!, "sent", env, noSpawn);
     appendReceipt({ channel: "chat", seq: item.seq, to: "worker-a", status: "refused", env });
     expect(state(env, item.seq)).toBe("not-delivered");
+  });
+
+  test("a sender that died is unknown, and a busy Codex session's own backlog is waiting", () => {
+    const env = home();
+    const item = post(env, "one");
+    enqueueWake(target, item, env, noSpawn);
+    takeWakes(target, env);
+    const path = join(wakeQueueDir(env), key + ".json"), q = JSON.parse(readFileSync(path, "utf8")) as { inflight: Array<{ at: number }> };
+    q.inflight[0]!.at -= 3_600_000;
+    writeFileSync(path, JSON.stringify(q), { mode: 0o600 });
+    expect(state(env, item.seq)).toBe("unknown");
+    const thread = "01a2ca9d-f9dd-7e08-a992-f29ff370deb9", other = post(env, "two");
+    mkdirSync(join(env.OCS_HOME!, "codex-wakes"), { recursive: true });
+    writeFileSync(join(env.OCS_HOME!, "codex-wakes", thread + ".chat.json"), JSON.stringify({ v: 1, threadId: thread, channel: "chat", since: new Date().toISOString(), lang: "en",
+      pending: [{ seq: other.seq, from: "alice", deferredAt: new Date().toISOString() }] }), { mode: 0o600 });
+    expect(deliveryOf("chat", other.seq, env)).toMatchObject({ state: "waiting", targets: [{ to: "codex-" + thread }] });
   });
 });
 

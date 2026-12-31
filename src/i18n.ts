@@ -351,7 +351,7 @@ Usage:
   ocs stats [channel] [--json]
       Local message outcomes and batching counters; not model turns or tokens.
   ocs delivery <channel> <seq> [--json]
-      Where one message you sent is: waiting (due), sending, handed, held, not-delivered, unknown,
+      Where one message you sent is: waiting (due: when it is to go out), sending, handed, held, not-delivered, unknown,
       or none (no wake on record). "handed" is not "read".
 
   ocs read <channel> [--as <name>] [--since <seq>] [--json] [--peek] [--include-self]
@@ -853,7 +853,7 @@ const zh: Catalog = {
   ocs stats [channel] [--json]
       查看本机的消息投递结果和批处理统计。
   ocs delivery <channel> <seq> [--json]
-      查一条消息到哪了：waiting 在排队（due 是最晚时间）、sending、handed 已交出、held 被扣、
+      查一条消息到哪了：waiting 在排队（due 是预定时间）、sending、handed 已交出、held 被扣、
       not-delivered 没进对话、unknown 结果不明、none 没有唤醒记录。handed 不等于已读。
   ocs read <channel> [--as <name>] [--since <seq>] [--json] [--peek] [--include-self]
       从上次游标读新消息并推进游标；--peek 只读不推进

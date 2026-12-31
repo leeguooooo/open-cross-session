@@ -2,6 +2,7 @@
 // 「已交出」是宿主收下了，不是对方读了（铁律 4）。
 
 import { readMessages, readReceipts, type OcsReceiptStatus } from "./store.ts";
+import { codexDeferredAt } from "./codex-defer.ts";
 import { queuedAt } from "./wake-queue.ts";
 
 export type DeliveryState = "waiting" | "sending" | "held" | "handed" | "not-delivered" | "unknown" | "none";
@@ -20,7 +21,10 @@ export function deliveryOf(channel: string, seq: number, env: NodeJS.ProcessEnv 
   if (!readMessages(channel, { env }).some((m) => m.seq === seq)) return null;
   // 先看清单、后看回执：中间送到了，看见的就是回执。
   const queued = queuedAt(channel, seq, env).map((q): DeliveryTarget => ({ to: q.to, state: q.state, ...(q.due === undefined ? {} : { due: new Date(q.due).toISOString() }) }));
+  // Codex 忙的时候并进它自己的积压，等这一轮结束。
+  for (const thread of codexDeferredAt(channel, seq, env)) queued.push({ to: `codex-${thread}`, state: "waiting" });
   const receipts = (readReceipts(channel, { env }).get(seq) ?? []).map((r): DeliveryTarget => ({ to: r.to, state: OF[r.status], at: r.ts, ...(r.detail === undefined ? {} : { detail: r.detail }) }));
-  const targets = [...receipts, ...queued.filter((q) => !receipts.some((r) => r.to === q.to))];
+  const targets = [...receipts, // 正在发、结果不明的，有了回执就以回执为准。还在等的一定没送到：同名的是另一个会话。
+    ...queued.filter((q) => q.state === "waiting" || !receipts.some((r) => r.to === q.to))];
   return { channel, seq, state: ORDER.find((s) => targets.some((t) => t.state === s)) ?? "none", targets };
 }

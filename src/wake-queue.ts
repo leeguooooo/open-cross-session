@@ -313,8 +313,9 @@ export function queuedAt(channel: string, seq: number, env: NodeJS.ProcessEnv = 
   let files: string[];
   try { files = readdirSync(wakeQueueDir(env)); } catch { return []; }
   return files.filter((f) => f.endsWith(".json")).flatMap((f): Array<{ to: string; state: "waiting" | "sending" | "unknown"; due?: number }> => {
-    const q = loadWakeQueue(f.slice(0, -5), env);
-    if (q === null) return [];
+    const kept = loadWakeQueue(f.slice(0, -5), env);
+    if (kept === null) return [];
+    const q = tidy(kept, Date.now());
     const to = targetLabel(q.target), at = { channel, seq };
     if (q.inflight.some((b) => b.items.some((i) => same(i, at)))) return [{ to, state: "sending" as const }];
     const item = q.pending.find((p) => same(p, at));
