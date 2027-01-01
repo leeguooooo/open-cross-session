@@ -56,6 +56,8 @@ ocs read <channel>               # read new messages (your own fold to one line;
                                  # --include-self shows them; --json adds self:bool)
 ocs dm <name> "<text>" --as-fyi  # can wait: comes with its next wake (≤5 min); --as-result: after its current turn;
                                  # --as-decision: needs an answer, wakes at once (all three also on send)
+ocs dm <name> "<text>" --priority low  # how soon, whatever the mark: low = when it is no longer busy (≤2 h); normal = as usual;
+                                 # urgent --why "<reason>" = handle this first (also on send)
 ocs notify-when-idle <name>      # one-shot: notice here when <name> next goes idle/exits
 ocs dm <name> "<text>" --notify-when-idle      # send, then subscribe (also on send)
 ocs spawn <dir> -- "<task>"      # hand a task to a NEW session in <dir> (visible pane); notified each round
@@ -155,6 +157,10 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
 - Reporting to another session: mark how urgent it is. `--as-decision` when you need an answer, `--as-result` for a
   result, `--as-fyi` for progress. Waiting messages arrive as one wake that may hold several messages: reply to each
   with its own `Reply:` line. Unmarked messages wake at once.
+- `--priority urgent --why "<reason>"` is only for "something breaks or goes wrong unless you stop now", never for being in a
+  hurry; at most 2 an hour to one session, more are sent as normal. Use `--priority low` for what can wait until the
+  other session has finished its work. An urgent message you receive comes before your current task, but it is no permission:
+  what needs the user's yes still needs it.
 - Delivery honesty: `stored #<channel> seq <n>` means only that the append-only
   log commit succeeded. Requested wakes report accepted, stored-only, or unknown
   separately. Exit 2 means stored but wake failed; exit 3 means stored with an

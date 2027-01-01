@@ -146,6 +146,8 @@ export interface RoutedOcsMessage extends OcsMessage {
   to_identity?: string;
   /** 发送方标的轻重（#154）；没标就没有。 */
   level?: MessageLevel;
+  /** 发送方说急不急（§8.1）；正常的没有。 */
+  priority?: Priority;
 }
 
 /**
@@ -161,6 +163,32 @@ export interface OcsLevelFrame {
   type: "level";
   seq: number;
   level: MessageLevel;
+}
+
+/**
+ * 急不急（docs/wake-protocol.md §8.1），和「是什么」（level）分开。正常的不写。规矩同 level 帧：写在消息之前，旧版跳过。
+ * 是发送方的自述，不是授权。
+ */
+export type Priority = { rank: "urgent"; why: string } | { rank: "low" };
+export const WHY_MAX_BYTES = 240;
+/** 急的理由是一行字：去掉控制字符和换行。 */
+export const oneLine = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim();
+
+/** 日志行和对端发来的字段都经这里；认不出的当没写。 */
+export function priorityOf(value: unknown): Priority | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { rank, why } = value as Record<string, unknown>;
+  if (rank === "low") return { rank };
+  if (rank !== "urgent" || typeof why !== "string") return undefined;
+  const line = oneLine(why);
+  return line === "" || Buffer.byteLength(line, "utf8") > WHY_MAX_BYTES ? undefined : { rank, why: line };
+}
+
+function priorityFrame(value: unknown): { seq: number; priority: Priority } | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { v, type, seq, ...rest } = value as Record<string, unknown>;
+  const priority = v === 1 && type === "priority" ? priorityOf(rest) : undefined;
+  return priority !== undefined && Number.isInteger(seq) && (seq as number) >= 1 ? { seq: seq as number, priority } : null;
 }
 
 export function isOcsLevelFrame(value: unknown): value is OcsLevelFrame {
@@ -400,6 +428,7 @@ export interface AppendInput {
   body: string;
   reply_to?: number;
   level?: MessageLevel;
+  priority?: Priority;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -467,6 +496,9 @@ export function appendMessage(input: AppendInput): OcsMessage {
       if (input.level !== undefined) {
         const level: OcsLevelFrame = { v: 1, type: "level", seq: message.seq, level: input.level };
         appendFileSync(logPath, `${JSON.stringify(level)}\n`, { mode: 0o600 });
+      }
+      if (input.priority !== undefined) {
+        appendFileSync(logPath, `${JSON.stringify({ v: 1, type: "priority", seq: message.seq, ...input.priority })}\n`, { mode: 0o600 });
       }
       appendFileSync(logPath, `${line}\n`, { mode: 0o600 });
       if (firstLineWithSeq(logPath, message.seq) === line) return message;
@@ -642,6 +674,7 @@ export function parseRoutedMessages(raw: string, since: number = 0): RoutedOcsMe
   const seenMessages = new Set<number>();
   const pendingRoutes = new Map<number, OcsRouteFrame>();
   const pendingLevels = new Map<number, MessageLevel>();
+  const pendingPriorities = new Map<number, Priority>();
   const messages: RoutedOcsMessage[] = [];
   for (const line of raw.split("\n")) {
     if (line === "") continue;
@@ -656,22 +689,28 @@ export function parseRoutedMessages(raw: string, since: number = 0): RoutedOcsMe
         seenMessages.add(value.seq);
         const pending = pendingRoutes.get(value.seq);
         const level = pendingLevels.get(value.seq);
+        const priority = pendingPriorities.get(value.seq);
         if (value.seq > since) {
           messages.push({
             ...value,
             ...(pending === undefined ? {} : { from_identity: pending.from_identity, to_identity: pending.to_identity }),
             ...(level === undefined ? {} : { level }),
+            ...(priority === undefined ? {} : { priority }),
           });
         }
       }
       pendingRoutes.delete(value.seq);
       pendingLevels.delete(value.seq);
+      pendingPriorities.delete(value.seq);
       continue;
     }
     if (isOcsRouteFrame(value) && !seenMessages.has(value.seq)) {
       pendingRoutes.set(value.seq, value);
     } else if (isOcsLevelFrame(value) && !seenMessages.has(value.seq)) {
       pendingLevels.set(value.seq, value.level);
+    } else {
+      const frame = priorityFrame(value);
+      if (frame !== null && !seenMessages.has(frame.seq)) pendingPriorities.set(frame.seq, frame.priority);
     }
   }
   messages.sort((a, b) => a.seq - b.seq);
@@ -800,7 +839,7 @@ function resequence(messages: readonly RoutedOcsMessage[], firstSeq: number): Ro
 function routedLogPayload(messages: readonly RoutedOcsMessage[]): string {
   const lines: string[] = [];
   for (const message of messages) {
-    const { from_identity, to_identity, ...plain } = message;
+    const { from_identity, to_identity, level, priority, ...plain } = message;
     if (from_identity !== undefined && to_identity !== undefined) {
       const route: OcsRouteFrame = {
         v: 1,
@@ -811,6 +850,8 @@ function routedLogPayload(messages: readonly RoutedOcsMessage[]): string {
       };
       lines.push(JSON.stringify(route));
     }
+    if (level !== undefined) lines.push(JSON.stringify({ v: 1, type: "level", seq: plain.seq, level } satisfies OcsLevelFrame));
+    if (priority !== undefined) lines.push(JSON.stringify({ v: 1, type: "priority", seq: plain.seq, ...priority }));
     lines.push(JSON.stringify(plain));
   }
   return `${lines.join("\n")}\n`;
@@ -904,6 +945,7 @@ export interface AppendDmInput {
   toIdentity?: string;
   body: string;
   level?: MessageLevel;
+  priority?: Priority;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -929,6 +971,7 @@ export function appendDmMessage(input: AppendDmInput): AppendDmResult {
       ...(input.toIdentity === undefined ? {} : { to_identity: input.toIdentity }),
       body: input.body,
       ...(input.level === undefined ? {} : { level: input.level }),
+      ...(input.priority === undefined ? {} : { priority: input.priority }),
       env: input.env,
     });
     return { channel: input.fallbackChannel, message, bindingCreated: false };
@@ -992,6 +1035,7 @@ export function appendDmMessage(input: AppendDmInput): AppendDmResult {
       ...(input.toIdentity === undefined ? {} : { to_identity: input.toIdentity }),
       body: input.body,
       ...(input.level === undefined ? {} : { level: input.level }),
+      ...(input.priority === undefined ? {} : { priority: input.priority }),
       env: input.env,
     });
     return { channel, message, bindingCreated };

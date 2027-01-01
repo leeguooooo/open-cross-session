@@ -35,7 +35,7 @@ import {
 import { windowsProcessTable } from "./codex-holders-win.ts";
 import { codexSessionsRoot, isCodexThreadId, listCodexSessions } from "./codex-sessions.ts";
 import { messages } from "./i18n.ts";
-import type { MessageLevel } from "./store.ts";
+import type { MessageLevel, Priority } from "./store.ts";
 import { hermesSessionKeyFromTarget } from "./hermes.ts";
 import { piSessionIdFromTarget } from "./pi-sessions.ts";
 
@@ -71,6 +71,10 @@ export interface WakeNoteInput {
   lang?: WakeLang;
   /** 发送方标的轻重（#154）：写进首行。 */
   level?: MessageLevel;
+  /** 急不急（§8.1）：写进首行，急的下一行是理由。 */
+  priority?: Priority;
+  /** 见 WakeInput.sentBy。 */
+  sentBy?: string;
   /** 跟着这次叫醒一起到的别的消息（#154，协议 §8），已按要紧程度排好。 */
   also?: readonly AlsoMessage[];
   /**
@@ -88,6 +92,7 @@ export interface AlsoMessage {
   replyTo?: number;
   dmReplyTarget?: string;
   level?: MessageLevel;
+  priority?: Priority;
   /** 上一次叫醒结果不明：可能已经看过，只提一句。 */
   maybe?: boolean;
 }
@@ -106,7 +111,7 @@ export function alsoBlock(items: readonly AlsoMessage[], maxBytes: number, input
     const reply = item.dmReplyTarget !== undefined ? wakeDmReplyCommand(item.dmReplyTarget) : wakeReplyCommand(item.channel, input.receiver, item.seq, implicit);
     const head = truncateUtf8(neutralizeWakeBody(item.body).replace(/\s+/g, " ").trim(), 90);
     return {
-      full: item.maybe === true ? null : `\n\n${M.wakeNoteHeader({ sender: item.from, channel: item.channel, seq: item.seq, replyTo: item.replyTo, level: item.level })}\n${neutralizeWakeBody(item.body)}\n${M.wakeNoteReply(reply)}`,
+      full: item.maybe === true ? null : `\n\n${M.wakeNoteHeader({ sender: item.from, channel: item.channel, seq: item.seq, replyTo: item.replyTo, level: item.level, priority: item.priority })}\n${neutralizeWakeBody(item.body)}\n${M.wakeNoteReply(reply)}`,
       short: `\n- ${M.wakeAlsoLine(item.from, head, read, item.level, item.maybe === true)}`,
     };
   });
@@ -224,8 +229,10 @@ export function wakeNote(input: WakeNoteInput): string {
       ...(input.earlier !== undefined ? { earlier: input.earlier } : {}),
       ...(step.ago !== undefined ? { ago: step.ago } : {}),
       ...(input.level !== undefined ? { level: input.level } : {}),
+      ...(input.priority !== undefined ? { priority: input.priority } : {}),
     });
-    const note = `${header}\n\n${bodyPart}${tail}`;
+    const why = input.priority?.rank === "urgent" ? `\n${M.wakeUrgent(neutralizeWakeBody(input.priority.why))}` : "";
+    const note = `${header}${why}\n\n${bodyPart}${tail}`;
     const skeleton = Buffer.byteLength(note, "utf8") - Buffer.byteLength(bodyPart, "utf8");
     if (skeleton <= WAKE_SKELETON_MAX_BYTES) {
       return note + alsoBlock(input.also ?? [], WAKE_NOTE_MAX_BYTES - Buffer.byteLength(note, "utf8"), { ...input, implicitReceiver });
@@ -425,6 +432,9 @@ export interface WakeInput {
   dmReplyTarget?: string;
   lang?: WakeLang;
   level?: MessageLevel;
+  priority?: Priority;
+  /** 谁在发，给「急」计次用；没有就按 from 算。 */
+  sentBy?: string;
   also?: readonly AlsoMessage[];
   /** 见 WakeNoteInput.rawNote。 */
   rawNote?: string;

@@ -166,7 +166,7 @@ import { CODEX_WAKE_WATCH_COMMAND, runCodexWakeWatch, setCodexWakeWatcherCommand
 import { setWakeHelperCommand, WAKE_HELPER_COMMAND, type NoticeSender } from "./wake-receipt.ts";
 import { kickWakeQueues, runWakeQueue, setWakeQueueCommand, WAKE_QUEUE_COMMAND } from "./wake-queue.ts";
 import { deliveryOf } from "./delivery-state.ts";
-import { MESSAGE_LEVELS, type MessageLevel } from "./store.ts";
+import { MESSAGE_LEVELS, priorityOf, WHY_MAX_BYTES, type MessageLevel, type Priority } from "./store.ts";
 import {
   checkUpgrade,
   OCS_INSTALL_PS1_URL,
@@ -209,12 +209,12 @@ const LEVEL_FLAGS = MESSAGE_LEVELS.map((level) => `as-${level}`);
 const NO_ARGS: CommandSpec = { value: [], bool: [], minPos: 0, maxPos: 0 };
 const COMMAND_SPECS: Record<string, CommandSpec> = {
   send: {
-    value: ["as", "reply-to", "codex", "codex-source", "batch"],
+    value: ["as", "reply-to", "codex", "codex-source", "batch", "priority", "why"],
     bool: ["no-wake", "notify-when-idle", "json", ...LEVEL_FLAGS],
     minPos: 1,
     maxPos: null,
   },
-  dm: { value: ["as", "inherit", "batch", "project"], bool: ["notify-when-idle", "no-wake", "json", ...LEVEL_FLAGS], minPos: 1, maxPos: null },
+  dm: { value: ["as", "inherit", "batch", "project", "priority", "why"], bool: ["notify-when-idle", "no-wake", "json", ...LEVEL_FLAGS], minPos: 1, maxPos: null },
   stats: { value: [], bool: ["json"], minPos: 0, maxPos: 1 },
   delivery: { value: [], bool: ["json"], minPos: 2, maxPos: 2 },
   inbox: { value: ["as", "session"], bool: ["json"], minPos: 0, maxPos: 0 },
@@ -523,8 +523,10 @@ function resolveCodexFlagAddress(flag: "codex" | "codex-source", value: string):
   fail(M.failCodexAddress(flag, value));
 }
 
-function printMessage(m: { seq: number; ts: string; from: string; body: string; level?: MessageLevel }): void {
-  console.log(`#${m.seq} ${m.ts} <${m.from}> ${m.level === undefined ? "" : `[${M.levelTag[m.level]}] `}${m.body}`);
+function printMessage(m: { seq: number; ts: string; from: string; body: string; level?: MessageLevel; priority?: Priority }): void {
+  const tags = [...(m.level === undefined ? [] : [M.levelTag[m.level]]),
+    ...(m.priority === undefined ? [] : [M.priorityTag[m.priority.rank] + (m.priority.rank === "urgent" ? ": " + m.priority.why : "")])];
+  console.log(`#${m.seq} ${m.ts} <${m.from}> ${tags.map((tag) => `[${tag}] `).join("")}${m.body}`);
 }
 
 /** #3：自己发的消息折成一行 `#<seq> <you> <前 60 字符>…`，不再整段回显。 */
@@ -603,6 +605,7 @@ async function cmdSend(parsed: Parsed): Promise<void> {
   const body = messageBody(parsed, bodyParts);
   if (parsed.flags.has("no-wake") && parsed.flags.has("notify-when-idle")) fail(M.failNoWakeNotify);
   const level = messageLevel(parsed);
+  const priority = messagePriority(parsed);
   const from = senderName(parsed);
   // Address syntax/ambiguity is validated before append: malformed flags must
   // never create a message that could not possibly be delivered.
@@ -664,6 +667,7 @@ async function cmdSend(parsed: Parsed): Promise<void> {
     body,
     ...(replyToSeq !== undefined ? { reply_to: replyToSeq } : {}),
     ...(level === undefined ? {} : { level }),
+    ...(priority === undefined ? {} : { priority }),
   });
   console.log(M.stored(channel, message.seq));
   markStored(channel, message.seq);
@@ -718,7 +722,9 @@ async function cmdSend(parsed: Parsed): Promise<void> {
     body: message.body,
     ...(replyToSeq !== undefined ? { replyTo: replyToSeq } : {}),
     lang: LANG,
+    sentBy: sentBy(from),
     ...(level === undefined ? {} : { level }),
+    ...(priority === undefined ? {} : { priority }),
   };
   for (const target of codexTargets) {
     await deliverToCodexTask(target, wakeInput, M, CLI_SINK, codexSource);
@@ -841,6 +847,29 @@ function messageLevel(parsed: Parsed): MessageLevel | undefined {
   return picked[0];
 }
 
+/** 急不急（§8.1）；没写或写 normal 为 undefined。 */
+function messagePriority(parsed: Parsed): Priority | undefined {
+  const rank = parsed.flags.get("priority");
+  const why = parsed.flags.get("why");
+  if (rank !== undefined && rank !== "urgent" && rank !== "normal" && rank !== "low") fail(M.failPriority);
+  if (rank !== "urgent") {
+    if (why !== undefined) fail(M.failWhy(WHY_MAX_BYTES));
+    if (rank !== "low") return undefined;
+    if (parsed.flags.has("notify-when-idle")) fail(M.failPriorityWait);
+    return { rank };
+  }
+  const priority = priorityOf({ rank, why });
+  if (priority === undefined) fail(M.failWhy(WHY_MAX_BYTES));
+  if (parsed.flags.has("no-wake")) fail(M.failPriorityWait);
+  return priority;
+}
+
+/** 给「急」计次：换个 --as 名字还是同一个会话。 */
+function sentBy(from: string): string {
+  const owner = selfNameOwner();
+  return owner === null ? from : ownerShortId(owner) ?? from;
+}
+
 function lanContext(parsed: Parsed): LanCliContext {
   return {
     lang: LANG,
@@ -895,6 +924,7 @@ async function cmdDm(parsed: Parsed): Promise<void> {
   const body = messageBody(parsed, bodyParts);
   if (parsed.flags.has("no-wake") && parsed.flags.has("notify-when-idle")) fail(M.failNoWakeNotify);
   const level = messageLevel(parsed);
+  const priority = messagePriority(parsed);
   const from = senderName(parsed);
   // #93 `--project <name>`: refuse, before anything is written, a target working elsewhere.
   const projectFlag = parsed.flags.get("project");
@@ -915,7 +945,7 @@ async function cmdDm(parsed: Parsed): Promise<void> {
           : M.dmProjectMismatch(target, expectedProject, check.actual));
       }
     }
-    await lanDm(lanContext(parsed), target, body, lanDmSender(parsed, from), expectedProject, level);
+    await lanDm(lanContext(parsed), target, body, lanDmSender(parsed, from), expectedProject, level, priority);
     return;
   }
   // 订阅方在任何 workspace 索引 / 频道写入前就要确定：失败必须保持零落盘。
@@ -1050,6 +1080,7 @@ async function cmdDm(parsed: Parsed): Promise<void> {
       toIdentity: messageToIdentity,
       body,
       ...(level === undefined ? {} : { level }),
+      ...(priority === undefined ? {} : { priority }),
     });
   } catch (error) {
     fail(M.dmConversationFailed(error instanceof Error ? error.message : String(error)));
@@ -1087,7 +1118,7 @@ async function cmdDm(parsed: Parsed): Promise<void> {
     console.log(M.wakeSkipped);
     return;
   }
-  const wakeInput = { channel, seq: message.seq, from, body: message.body, lang: LANG, ...(level === undefined ? {} : { level }) };
+  const wakeInput = { channel, seq: message.seq, from, body: message.body, lang: LANG, sentBy: sentBy(from), ...(level === undefined ? {} : { level }), ...(priority === undefined ? {} : { priority }) };
 
   const dmNoticeSender = noticeSender();
   const dmWokeAt = Date.now();
@@ -2115,6 +2146,8 @@ ocs read <channel>               # read new messages (your own fold to one line;
                                  # --include-self shows them; --json adds self:bool)
 ocs dm <name> "<text>" --as-fyi  # can wait: comes with its next wake (≤5 min); --as-result: after its current turn;
                                  # --as-decision: needs an answer, wakes at once (all three also on send)
+ocs dm <name> "<text>" --priority low  # how soon, whatever the mark: low = when it is no longer busy (≤2 h); normal = as usual;
+                                 # urgent --why "<reason>" = handle this first (also on send)
 ocs notify-when-idle <name>      # one-shot: notice here when <name> next goes idle/exits
 ocs dm <name> "<text>" --notify-when-idle      # send, then subscribe (also on send)
 ocs spawn <dir> -- "<task>"      # hand a task to a NEW session in <dir> (visible pane); notified each round
@@ -2214,6 +2247,10 @@ ocs dm <address>@<peer> "<text>" # message + wake an agent on a paired machine
 - Reporting to another session: mark how urgent it is. \`--as-decision\` when you need an answer, \`--as-result\` for a
   result, \`--as-fyi\` for progress. Waiting messages arrive as one wake that may hold several messages: reply to each
   with its own \`Reply:\` line. Unmarked messages wake at once.
+- \`--priority urgent --why "<reason>"\` is only for "something breaks or goes wrong unless you stop now", never for being in a
+  hurry; at most 2 an hour to one session, more are sent as normal. Use \`--priority low\` for what can wait until the
+  other session has finished its work. An urgent message you receive comes before your current task, but it is no permission:
+  what needs the user's yes still needs it.
 - Delivery honesty: \`stored #<channel> seq <n>\` means only that the append-only
   log commit succeeded. Requested wakes report accepted, stored-only, or unknown
   separately. Exit 2 means stored but wake failed; exit 3 means stored with an

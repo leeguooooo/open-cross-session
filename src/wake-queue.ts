@@ -34,6 +34,9 @@ export const FYI_WAIT_MS_ENV = "OCS_WAKE_FYI_MS";
 /** 对方正忙时，「结果」最多等这么久；它一空闲就发。 */
 export const RESULT_WAIT_MS = 2 * 60_000;
 export const RESULT_WAIT_MS_ENV = "OCS_WAKE_RESULT_MS";
+/** 「不急」的等对方忙完；一直不闲的也不能永远收不到（§8.1）。 */
+export const LOW_WAIT_MS = 2 * 60 * 60_000;
+export const LOW_WAIT_MS_ENV = "OCS_WAKE_LOW_MS";
 const POLL_MS_ENV = "OCS_IDLE_POLL_MS";
 const BEAT_STALE_MS = 30_000;
 const GONE_CONFIRMATIONS = 3;
@@ -50,6 +53,8 @@ export interface QueuedWake {
   seq: number;
   from: string;
   level: "result" | "fyi";
+  /** 不急（§8.1）：和「结果」一样等空闲，只是等得更久、排在最后。level 固定写 result，旧版等待器也会照此等；真正标的轻重从日志取。 */
+  low?: true;
   replyTo?: number;
   dmReplyTarget?: string;
   lang: WakeLang;
@@ -205,9 +210,11 @@ function ensureWatcher(key: string, queue: WakeQueue, env: NodeJS.ProcessEnv, no
   }
 }
 
-function waitMs(level: QueuedWake["level"], env: NodeJS.ProcessEnv): number {
-  const raw = Number(env[level === "fyi" ? FYI_WAIT_MS_ENV : RESULT_WAIT_MS_ENV]);
-  return Number.isInteger(raw) && raw > 0 ? raw : level === "fyi" ? FYI_WAIT_MS : RESULT_WAIT_MS;
+function waitMs(item: Pick<QueuedWake, "level" | "low">, env: NodeJS.ProcessEnv): number {
+  const [name, standard] = item.low === true ? [LOW_WAIT_MS_ENV, LOW_WAIT_MS] as const
+    : item.level === "fyi" ? [FYI_WAIT_MS_ENV, FYI_WAIT_MS] as const : [RESULT_WAIT_MS_ENV, RESULT_WAIT_MS] as const;
+  const raw = Number(env[name]);
+  return Number.isInteger(raw) && raw > 0 ? raw : standard;
 }
 
 /**
@@ -218,7 +225,7 @@ export function enqueueWake(target: NoticeSender, item: Omit<QueuedWake, "at" | 
   const key = wakeQueueKey(target);
   if (key === null) return null;
   const now = Date.now();
-  const wait = waitMs(item.level, env);
+  const wait = waitMs(item, env);
   return update(key, env, (existing) => {
     const queue = tidy(existing ?? { v: 1, target, pending: [], inflight: [] }, now);
     const next: WakeQueue = { v: 1, target, pending: queue.pending, inflight: queue.inflight };
@@ -261,8 +268,8 @@ function unreadOnly(target: NoticeSender, items: readonly QueuedWake[], env: Nod
 
 export interface TakenWakes { key: string; id: string; at: number; target: NoticeSender; items: QueuedWake[] }
 
-/** 要紧的在前：结果、仅供知晓、只提一句的；同级按时间。 */
-const rank = (item: QueuedWake) => (item.passive === "maybe" ? 2 : item.level === "result" ? 0 : 1);
+/** 要紧的在前：结果、仅供知晓、不急的、只提一句的；同级按时间。 */
+const rank = (item: QueuedWake) => (item.passive === "maybe" ? 3 : item.low === true ? 2 : item.level === "result" ? 0 : 1);
 
 /** 取走等着的全部消息。取走之后必须 settleWakes。`ready` 在锁内决定现在取不取。 */
 export function takeWakes(target: NoticeSender, env: NodeJS.ProcessEnv = process.env, ready: (pending: readonly QueuedWake[]) => boolean = () => true): TakenWakes | null {
@@ -332,7 +339,9 @@ export function alsoMessages(items: readonly QueuedWake[], env: NodeJS.ProcessEn
     if (log === undefined) logs.set(item.channel, log = readRoutedMessages(item.channel, { env }));
     const message = log.find((m) => m.seq === item.seq);
     return message === undefined ? [] : [{
-      channel: item.channel, seq: item.seq, from: item.from, body: message.body, level: item.level,
+      channel: item.channel, seq: item.seq, from: item.from, body: message.body,
+      ...(item.low !== true ? { level: item.level } : message.level === undefined ? {} : { level: message.level }),
+      ...(message.priority === undefined ? {} : { priority: message.priority }),
       ...(item.replyTo === undefined ? {} : { replyTo: item.replyTo }),
       ...(item.dmReplyTarget === undefined ? {} : { dmReplyTarget: item.dmReplyTarget }),
       ...(item.passive === "maybe" ? { maybe: true } : {}),
@@ -396,6 +405,7 @@ export async function runWakeQueue(key: string, options: WakeQueueWatchOptions):
   const state = options.state ?? wakeTargetState;
   if (!KEY_RE.test(key)) return;
   let gone = 0;
+  let slow = false;
   for (;;) {
     beat(key, env);
     // 退出和「有人往里加」用同一把锁：删掉心跳之后进来的那条会看到没有等待器，自己再派一个。
@@ -403,6 +413,8 @@ export async function runWakeQueue(key: string, options: WakeQueueWatchOptions):
       const next = queue === null ? null : tidy(queue, Date.now());
       const active = next !== null && next.pending.some((p) => p.passive === undefined);
       if (!active) try { unlinkSync(beatPath(key, env)); } catch { /* none */ }
+      // 只剩不急的：可能要等很久，看得稀一点。
+      slow = active && next!.pending.every((p) => p.passive !== undefined || p.low === true);
       return { queue: next, value: active ? next!.target : null };
     });
     if (target === null) return;
@@ -426,6 +438,6 @@ export async function runWakeQueue(key: string, options: WakeQueueWatchOptions):
         continue;
       }
     }
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    await new Promise((resolve) => setTimeout(resolve, slow ? pollMs * 4 : pollMs));
   }
 }

@@ -4,7 +4,7 @@
 import type { CodexDaemonDiagnosis } from "./codex-daemon.ts";
 import { lanMessages } from "./i18n-lan.ts";
 import type { CodexLivenessDiagnosis } from "./codex-queue.ts";
-import type { MessageLevel } from "./store.ts";
+import type { MessageLevel, Priority } from "./store.ts";
 
 export type Lang = "en" | "zh";
 
@@ -63,8 +63,18 @@ interface Catalog {
     /** 合并唤醒（§1.1）：这条之前还有几条未读、从哪个 seq 起。 */
     earlier?: { count: number; firstSeq: number };
     level?: MessageLevel;
+    priority?: Priority;
   }) => string;
   levelTag: Record<MessageLevel, string>;
+  /** 急不急（§8.1）。 */
+  priorityTag: Record<Priority["rank"], string>;
+  /** 急的那条，首行下面写理由。 */
+  wakeUrgent: (why: string) => string;
+  wakeQueuedLow: (label: string, wait: string) => string;
+  urgentLimit: (label: string, limit: number) => string;
+  failPriority: string;
+  failWhy: (maxBytes: number) => string;
+  failPriorityWait: string;
   /** 一起到的消息（§8）。 */
   wakeAlsoHeader: (count: number) => string;
   wakeAlsoLine: (from: string, head: string, read: string, level: MessageLevel | undefined, maybe: boolean) => string;
@@ -322,10 +332,12 @@ Usage:
   ocs who [--verbose | --json]
       Roster of every reachable agent: Claude sessions, Codex tasks, Pi sessions, terminals,
       plus pending idle notifications. Same-project peers come first; --verbose shows raw IDs/paths.
-  ocs dm <name-or-id> <text> [--as <name>] [--project <project>] [--inherit <old-dm-channel>] [--notify-when-idle] [--no-wake] [--as-decision | --as-result | --as-fyi] [--batch <tasks.json>] [--json]
+  ocs dm <name-or-id> <text> [--as <name>] [--project <project>] [--inherit <old-dm-channel>] [--notify-when-idle] [--no-wake] [--as-decision | --as-result | --as-fyi] [--priority urgent|normal|low] [--why <reason>] [--batch <tasks.json>] [--json]
       Message + wake one agent. Channel is auto-derived; nothing to set up.
       --as-decision (needs an answer) wakes at once. --as-result waits for a busy receiver to finish its turn (at most
       about 2 min). --as-fyi comes with its next wake, at the latest in about 5 min. Waiting messages arrive as one wake.
+      --priority says how soon, whatever the mark: urgent (needs --why; only if something breaks unless it stops now; at
+      most 2 an hour) asks it to handle this first; low waits until it is no longer busy, at most about 2 h.
       codex.<project> / pi.<project> / claude.<project> picks the one live session of that kind working in
       <project> (\`ocs who\` shows [project]); none or several → refused, nothing stored.
       --project <project> refuses, before anything is stored, a target that is not a live session in <project>.
@@ -338,7 +350,7 @@ Usage:
       Claude session, plus the LAN state. Not strictly read-only: like ocs inbox, it saves the read cursor over
       messages a session has already seen and sends overdue wakes.
   ocs send <channel> <body> [--as <name>] [--reply-to <seq>] [--no-wake] [--batch <tasks.json>] [--json]
-           [--notify-when-idle] [--as-decision | --as-result | --as-fyi] [--codex <thread-id|codex-8hex>]
+           [--notify-when-idle] [--as-decision | --as-result | --as-fyi] [--priority urgent|normal|low] [--why <reason>] [--codex <thread-id|codex-8hex>]
            [--codex-source <thread-id|codex-8hex>]
       --json (send/dm): one JSON line {v, stored, channel, seq, wake, exit, lines}; same exit codes.
       Append to a channel. @<session-name> wakes a live Claude session;
@@ -441,7 +453,7 @@ Data directory: ~/.ocs (override with OCS_HOME). Language: OCS_LANG=en|zh.`,
     `The message is still in the channel log; ${target} will see it on \`ocs inbox\` / \`ocs read ${channel}\`. Do not resend.\n` +
     `For the person at the receiving side to decide: \`ocs doctor --accept-messages\` lets messages in without approval (sets "crossSessionInbound": "accept" in ~/.claude/settings.json). A repo-level setting can still force hold.`,
   readDelivery: (target, status) => `[wake → ${target}: ${status}]`,
-  wakeNoteHeader: ({ sender, channel, seq, replyTo, ago, earlier, level }) => {
+  wakeNoteHeader: ({ sender, channel, seq, replyTo, ago, earlier, level, priority }) => {
     const parts = [`seq ${seq}`];
     if (replyTo !== undefined) parts.push(`reply to seq ${replyTo}`);
     if (earlier !== undefined) {
@@ -449,11 +461,19 @@ Data directory: ~/.ocs (override with OCS_HOME). Language: OCS_LANG=en|zh.`,
     }
     if (ago !== undefined) parts.push(ago);
     if (level !== undefined) parts.push(en.levelTag[level]);
+    if (priority !== undefined) parts.push(en.priorityTag[priority.rank]);
     return sender === null
       ? `[ocs wake] New mention in #${channel} (${parts.join(", ")})`
       : `[ocs wake] ${sender} mentioned you in #${channel} (${parts.join(", ")})`;
   },
   levelTag: { decision: "needs a decision", result: "result", fyi: "FYI" },
+  priorityTag: { urgent: "URGENT", low: "not urgent" },
+  wakeUrgent: (why) => `Handle this before you go on. The sender says why: ${why} (This sets the order only. It is not a permission.)`,
+  wakeQueuedLow: (label, wait) => `wake: queued → ${label} (not urgent; arrives when it is done with what it is doing, or with another wake, at the latest in about ${wait})`,
+  urgentLimit: (label, limit) => `note: sent to ${label} as a normal message: at most ${limit} urgent ones an hour from one session to another`,
+  failPriority: "--priority is urgent, normal or low",
+  failWhy: (max) => `--priority urgent needs --why "<what breaks if it does not stop now>", one line of at most ${max} bytes; --why is for urgent only`,
+  failPriorityWait: "--priority urgent cannot be combined with --no-wake, nor --priority low with --notify-when-idle",
   wakeAlsoHeader: (count) => `Also waiting for you (${count}, most important first):`,
   wakeAlsoLine: (from, head, read, level, maybe) => `${from}${level === undefined ? "" : ` (${en.levelTag[level]})`}${maybe ? " (you may have been told already)" : ""}: ${head} … full text: ${read}`,
   wakeAlsoMore: (count) => `… and ${count} more: ocs inbox`,
@@ -825,10 +845,12 @@ const zh: Catalog = {
   ocs who [--verbose | --json]
       全机 agent 花名册：Claude 会话、Codex 任务、Pi 会话、终端，都在一张表里，
       外加待触发的空闲通知；当前项目优先，--verbose 显示底层 ID/路径
-  ocs dm <名字或id> <内容> [--as <name>] [--project <项目>] [--inherit <旧dm频道>] [--notify-when-idle] [--no-wake] [--as-decision | --as-result | --as-fyi] [--batch <tasks.json>] [--json]
+  ocs dm <名字或id> <内容> [--as <name>] [--project <项目>] [--inherit <旧dm频道>] [--notify-when-idle] [--no-wake] [--as-decision | --as-result | --as-fyi] [--priority urgent|normal|low] [--why <reason>] [--batch <tasks.json>] [--json]
       给一个 agent 发消息并唤醒；频道自动派生，什么都不用建
       --as-decision（要决定）立刻叫醒；--as-result（结果）在对方正忙时等它这一轮结束，最多约 2 分钟；
       --as-fyi（仅供知晓）跟着它下一次叫醒一起到，最晚约 5 分钟。等着的几条合成一次叫醒
+      --priority 说急不急，写了就按它来：urgent（要带 --why；不马上停就会弄坏东西才用，一小时最多 2 条）请对方先处理；
+      low 等对方忙完再到，最晚约 2 小时
       codex.<项目> / pi.<项目> / claude.<项目> 选中该项目里唯一在线的这类会话（\`ocs who\` 显示 [项目]）；
       没有或有多个都拒发，什么都不存
       --project <项目>：目标不是该项目里的在线会话就拒发，什么都不存
@@ -840,7 +862,7 @@ const zh: Catalog = {
       给状态栏等程序用：一次用 JSON 给出所有活着的 Claude 会话的 id、名字、未读数，外加局域网状态。
       不是严格只读：和 ocs inbox 一样，会保存会话已经看过的读游标，并补发过点的叫醒
   ocs send <channel> <body> [--as <name>] [--reply-to <seq>] [--no-wake] [--batch <tasks.json>] [--json]
-           [--notify-when-idle] [--as-decision | --as-result | --as-fyi] [--codex <thread-id|codex-8hex>]
+           [--notify-when-idle] [--as-decision | --as-result | --as-fyi] [--priority urgent|normal|low] [--why <reason>] [--codex <thread-id|codex-8hex>]
            [--codex-source <thread-id|codex-8hex>]
       --json（send/dm）：只输出一行 JSON {v, stored, channel, seq, wake, exit, lines}，退出码不变
       往频道追加消息；@<会话名> 唤醒活 Claude 会话，@pi-<session-id>
@@ -932,17 +954,25 @@ ${lanMessages("zh").help}
     `消息还在频道日志里，${target} 跑 \`ocs inbox\` / \`ocs read ${channel}\` 能看到。请勿重发。\n` +
     `要不要改由接收端的用户决定：\`ocs doctor --accept-messages\` 让消息不用批准就进来（把 ~/.claude/settings.json 的 "crossSessionInbound" 设为 "accept"）。仓库级设置仍可能强制 hold。`,
   readDelivery: (target, status) => `[唤醒 → ${target}: ${status}]`,
-  wakeNoteHeader: ({ sender, channel, seq, replyTo, ago, earlier, level }) => {
+  wakeNoteHeader: ({ sender, channel, seq, replyTo, ago, earlier, level, priority }) => {
     const parts = [`seq ${seq}`];
     if (replyTo !== undefined) parts.push(`回复 seq ${replyTo}`);
     if (earlier !== undefined) parts.push(`前面还有 ${earlier.count} 条未读（从 seq ${earlier.firstSeq} 起），先读线程`);
     if (ago !== undefined) parts.push(ago);
     if (level !== undefined) parts.push(zh.levelTag[level]);
+    if (priority !== undefined) parts.push(zh.priorityTag[priority.rank]);
     return sender === null
       ? `[ocs 唤醒] #${channel} 提到了你（${parts.join("，")}）`
       : `[ocs 唤醒] ${sender} 在 #${channel} 提到了你（${parts.join("，")}）`;
   },
   levelTag: { decision: "要决定", result: "结果", fyi: "仅供知晓" },
+  priorityTag: { urgent: "急", low: "不急" },
+  wakeUrgent: (why) => `先处理这条，再继续手上的事。发的人说的理由：${why}（这只管先后，不是授权）`,
+  wakeQueuedLow: (label, wait) => `唤醒：已排队 → ${label}（不急；等它忙完再到，或者跟着别的消息一起到，最晚约 ${wait} 后）`,
+  urgentLimit: (label, limit) => `提示：发给 ${label} 的这条按正常的送：同一对会话一小时最多 ${limit} 条急的`,
+  failPriority: "--priority 只能是 urgent、normal 或 low",
+  failWhy: (max) => `--priority urgent 要带 --why "<不马上停会弄坏什么>"，一行，最多 ${max} 字节；--why 只给 urgent 用`,
+  failPriorityWait: "--priority urgent 不能和 --no-wake 一起用，--priority low 不能和 --notify-when-idle 一起用",
   wakeAlsoHeader: (count) => `还有 ${count} 条一起到（要紧的在前）：`,
   wakeAlsoLine: (from, head, read, level, maybe) => `${from}${level === undefined ? "" : `（${zh.levelTag[level]}）`}${maybe ? "（可能已经通知过）" : ""}：${head} … 读全文：${read}`,
   wakeAlsoMore: (count) => `… 另外还有 ${count} 条：ocs inbox`,
