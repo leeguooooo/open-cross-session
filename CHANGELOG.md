@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.64
+
 - `notify-when-idle` no longer wakes you a second time for what the session has just told you itself: with a result or a question in the two minutes before it goes idle, or any other message in the last 20 seconds, there is no idle notice.
 
 ## 0.9.63
